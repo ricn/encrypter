@@ -1,0 +1,21 @@
+# Offline implementation threat model
+
+The asset is an original file shared with named people or kept for the owner. The account reading key enables daily access. The 24 words recreate a permanent recovery recipient and the root authority. Loss of the words and every device can make the data unrecoverable. Disclosure of the words compromises identity control and historical confidentiality. A sender copy gives the original sender an additional decryption path.
+
+The CLI uses an independently verified root pin, signed device membership and a device signature over the content and audience. A self-consistent contact can belong to an impostor. A cached card is only as current as the updates the sender received. Signed evidence establishes no trusted signing time. A recipient can retain, redistribute or re-encrypt plaintext. A recovered membership generation must be reconciled explicitly with contacts that already have a pin.
+
+## Local protection
+
+On macOS, device credentials use a generic password item in the user's Keychain. On Linux, the user session's Secret Service stores the credentials. Both use the service name `com.mooseoft.encrypter.device.v1` and a fingerprint/generation account identifier. On Windows, user-scoped DPAPI seals the credentials with the fingerprint/generation as optional entropy. The explicit headless fallback is a separate age scrypt vault with write cost and maximum accepted log work factor 17. The account reading secret is independently age-encrypted to the device's wrapping key. The daily record contains device credentials and the sealed reading key. Paper words and paper-derived private keys exist only during setup or recovery.
+
+The home directory contains private relationship data and trust decisions. Keep it in an owner-controlled directory. Application-created Unix directories use mode 0700 and private data files use 0600. Local software running as the user may access unlocked credentials, change trust pins, roll back a complete state directory, capture terminal scrollback or copy decrypted data. The implementation makes no hardware-backed or forensic erasure claim. Inspect the OS crash-report, swap, backup and terminal-recording settings when evaluating a deployment.
+
+## Files and failures
+
+The application reads one source handle, signs the bytes consumed and authenticates the final age chunk. Decryption spools into a private temporary file before export. The regular file publisher stages on the destination filesystem and uses a no-clobber commit. It syncs file data before publication and syncs the containing directory on Unix. Normal errors clean up temporary output. A kill or power failure during final publication can leave a private temporary file, and a post-publication sync error can leave the destination present. Secure deletion, guaranteed power-loss durability on every filesystem and startup cleanup for abandoned destination staging remain release work.
+
+State mutations take an exclusive home lock and publish complete files. A failed enrollment can leave an unreferenced credential in the native store. Identity restoration and file recovery are individually retryable. When enrollment succeeds and a selected archive fails, the restored profile remains available for a new attempt.
+
+## Current evidence
+
+The test suite covers independent derivation and raw-age vectors, clean-home recovery, digest/signature/framing mutations, untrusted senders, audience checks, branch reconciliation, destination aliases and competing publishers. The implementation supports one root-authorized device per generation. Production approval also needs independent format review, native-store and fault testing on packaged platforms, fuzzing and external usability testing. [Architecture and release gates](../ARCHITECTURE.md)

@@ -1,0 +1,353 @@
+use crate::encrypt_age;
+use anyhow::{Context, Result, ensure};
+use mooseoft_identity::{Card, Device, check_hex, signed};
+use rand::{RngCore, rngs::OsRng};
+use serde_tuple::{Deserialize_tuple, Serialize_tuple};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    io::{self, Read, Write},
+};
+
+pub const MAGIC: &[u8; 8] = b"MOOSEPK\x01";
+const FRAME: usize = 65536;
+const KIND: &str = "mooseoft.file.v1";
+const MAX_AUDIENCE: usize = 32;
+
+#[derive(Clone, Serialize_tuple, Deserialize_tuple)]
+pub struct Audience {
+    pub root: String,
+    pub head: String,
+    pub reading: String,
+    pub recovery: String,
+    pub retained: bool,
+}
+
+impl Audience {
+    fn new(card: &Card, retained: bool) -> Self {
+        Self {
+            root: card.fingerprint().into(),
+            head: card.head().into(),
+            reading: card.state().reading.clone(),
+            recovery: card.state().recovery.clone(),
+            retained,
+        }
+    }
+}
+
+pub fn check_basename(name: &str) -> Result<()> {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    ensure!(
+        !name.is_empty()
+            && name.len() <= 255
+            && !name.ends_with([' ', '.'])
+            && !name.chars().any(|c| c.is_control()
+                || "/\\:*?\"<>|".contains(c)
+                || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+            && !matches!(
+                stem.as_str(),
+                "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+            )
+            && !["COM", "LPT"].iter().any(|prefix| stem
+                .strip_prefix(prefix)
+                .is_some_and(|s| "123456789¹²³".contains(s) && s.chars().count() == 1)),
+        "unsafe display basename"
+    );
+    Ok(())
+}
+
+#[derive(Serialize_tuple, Deserialize_tuple)]
+pub struct Manifest {
+    kind: String,
+    package_id: String,
+    sender: String,
+    signing: String,
+    head: String,
+    audience: Vec<Audience>,
+    pub name: String,
+    pub length: u64,
+    hash: String,
+}
+
+pub struct VerifiedPackage {
+    pub sender: Card,
+    pub manifest: Manifest,
+}
+
+impl VerifiedPackage {
+    pub fn role(&self, root: &str) -> Option<&Audience> {
+        self.manifest.audience.iter().find(|a| a.root == root)
+    }
+}
+
+pub fn protect(
+    mut source: impl Read,
+    out: impl Write,
+    name: &str,
+    sender: &Card,
+    device: &Device,
+    intended: &[Card],
+    keep_copy: bool,
+) -> Result<()> {
+    device.validate(sender)?;
+    check_basename(name)?;
+    ensure!(
+        !intended.is_empty() && intended.len() <= MAX_AUDIENCE,
+        "expected 1 to 32 recipients"
+    );
+    let mut audience = BTreeMap::new();
+    for card in intended {
+        if let Some(previous) = audience.insert(card.fingerprint(), Audience::new(card, false)) {
+            ensure!(
+                previous.head == card.head(),
+                "conflicting recipient snapshots"
+            );
+        }
+    }
+    if keep_copy {
+        audience
+            .entry(sender.fingerprint())
+            .or_insert_with(|| Audience::new(sender, true));
+    }
+    let audience: Vec<_> = audience.into_values().collect();
+    ensure!(
+        audience.len() <= MAX_AUDIENCE,
+        "too many recipients including retained copy"
+    );
+    let mut recipients = Vec::new();
+    for entry in &audience {
+        for addr in [&entry.reading, &entry.recovery] {
+            let key = addr.parse().map_err(anyhow::Error::msg)?;
+            if !recipients.contains(&key) {
+                recipients.push(key);
+            }
+        }
+    }
+    encrypt_age(&recipients, out, |stream| {
+        stream.write_all(MAGIC)?;
+        let mut hash = Sha256::new();
+        let mut length = 0u64;
+        let mut frame = vec![0; FRAME];
+        loop {
+            let n = match source.read(&mut frame) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                result => result?,
+            };
+            if n == 0 {
+                break;
+            }
+            write_block(stream, &frame[..n])?;
+            hash.update(&frame[..n]);
+            length = length.checked_add(n as u64).context("file too large")?;
+        }
+        write_block(stream, &[])?;
+        let mut id = [0u8; 16];
+        OsRng.try_fill_bytes(&mut id)?;
+        let manifest = Manifest {
+            kind: KIND.into(),
+            package_id: hex::encode(id),
+            sender: sender.fingerprint().into(),
+            signing: sender.state().signing.clone(),
+            head: sender.head().into(),
+            audience,
+            name: name.into(),
+            length,
+            hash: hex::encode(hash.finalize()),
+        };
+        write_block(stream, &signed::sign(&manifest, &device.signer())?)?;
+        write_block(stream, sender.evidence())
+    })
+}
+
+fn write_block(out: &mut dyn Write, data: &[u8]) -> Result<()> {
+    out.write_all(&u32::try_from(data.len())?.to_be_bytes())?;
+    Ok(out.write_all(data)?)
+}
+fn size(source: &mut impl Read, max: usize) -> Result<usize> {
+    let mut len = [0; 4];
+    source.read_exact(&mut len)?;
+    let n = u32::from_be_bytes(len) as usize;
+    ensure!(n <= max, "package block exceeds limit");
+    Ok(n)
+}
+fn record(source: &mut impl Read) -> Result<Vec<u8>> {
+    let mut bytes = vec![0; size(source, signed::MAX_RECORD)?];
+    source.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// The sink must be private staging. Its bytes are untrusted until this function
+/// succeeds and the caller authorizes the signed audience and sender.
+pub fn verify_into_staging(
+    mut source: impl Read,
+    mut staging: impl Write,
+) -> Result<VerifiedPackage> {
+    let mut magic = [0; 8];
+    source.read_exact(&mut magic)?;
+    ensure!(&magic == MAGIC, "expected a signed Mooseoft v1 package");
+    let mut hash = Sha256::new();
+    let mut length = 0u64;
+    let mut frame = vec![0; FRAME];
+    loop {
+        let n = size(&mut source, FRAME)?;
+        if n == 0 {
+            break;
+        }
+        source.read_exact(&mut frame[..n])?;
+        length = length.checked_add(n as u64).context("file too large")?;
+        hash.update(&frame[..n]);
+        staging.write_all(&frame[..n])?;
+    }
+    let signed_manifest = signed::Signed::parse(&record(&mut source)?)?;
+    let sender = Card::verify(&record(&mut source)?)?;
+    ensure!(source.read(&mut [0])? == 0, "trailing package data");
+    signed_manifest.verify(&sender.signer()?)?;
+    let manifest: Manifest = signed_manifest.payload()?;
+    ensure!(
+        manifest.kind == KIND
+            && manifest.sender == sender.fingerprint()
+            && manifest.head == sender.head()
+            && manifest.signing == sender.state().signing,
+        "invalid sender authorization"
+    );
+    ensure!(
+        manifest.length == length && manifest.hash == hex::encode(hash.finalize()),
+        "file digest or length mismatch"
+    );
+    check_hex::<16>(&manifest.package_id)?;
+    check_basename(&manifest.name)?;
+    ensure!(
+        !manifest.audience.is_empty()
+            && manifest.audience.len() <= MAX_AUDIENCE
+            && manifest.audience.windows(2).all(|w| w[0].root < w[1].root),
+        "invalid audience"
+    );
+    ensure!(
+        manifest.audience.iter().any(|a| !a.retained),
+        "missing intended recipient"
+    );
+    for a in &manifest.audience {
+        check_hex::<32>(&a.root)?;
+        check_hex::<32>(&a.head)?;
+        for addr in [&a.reading, &a.recovery] {
+            mooseoft_identity::recipient_bytes(addr)?;
+        }
+        ensure!(
+            a.reading != a.recovery && (!a.retained || a.root == manifest.sender),
+            "invalid signed recipient role"
+        );
+        if a.root == manifest.sender {
+            ensure!(
+                a.head == sender.head()
+                    && a.reading == sender.state().reading
+                    && a.recovery == sender.state().recovery,
+                "invalid sender recipient snapshot"
+            );
+        }
+    }
+    Ok(VerifiedPackage { sender, manifest })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::open_age;
+    use mooseoft_identity::{Recovery, new_phrase};
+    use std::io::Cursor;
+
+    #[test]
+    fn empty_and_chunk_boundaries_verify_with_both_keys() -> Result<()> {
+        let owner = Recovery::derive(&new_phrase()?)?;
+        let (device, card) = Device::enroll(&owner, "Alice")?;
+        for n in [0, 1, FRAME - 1, FRAME, FRAME + 1, FRAME * 2] {
+            let data = vec![83; n];
+            let encrypt = || {
+                let mut out = Vec::new();
+                protect(
+                    &data[..],
+                    &mut out,
+                    "document",
+                    &card,
+                    &device,
+                    std::slice::from_ref(&card),
+                    true,
+                )?;
+                Ok::<_, anyhow::Error>(out)
+            };
+            let out = encrypt()?;
+            assert_ne!(out, encrypt()?);
+            for key in [&device.reading(), &owner.reading] {
+                let mut recovered = Vec::new();
+                let package = verify_into_staging(open_age(&out[..], key)?, &mut recovered)?;
+                assert_eq!(recovered, data);
+                assert!(
+                    package
+                        .role(card.fingerprint())
+                        .is_some_and(|r| !r.retained)
+                );
+            }
+            assert!(
+                verify_into_staging(open_age(&out[..out.len() - 1], &owner.reading)?, io::sink())
+                    .is_err()
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_packages_and_substituted_evidence_are_rejected() -> Result<()> {
+        let owner = Recovery::derive(&new_phrase()?)?;
+        let (device, card) = Device::enroll(&owner, "Alice")?;
+        let mut out = Vec::new();
+        protect(
+            &b"invoice"[..],
+            &mut out,
+            "a.txt",
+            &card,
+            &device,
+            std::slice::from_ref(&card),
+            true,
+        )?;
+        let mut inner = Vec::new();
+        open_age(&out[..], &owner.reading)?.read_to_end(&mut inner)?;
+        let reject = |bytes: &[u8]| assert!(verify_into_staging(bytes, io::sink()).is_err());
+        for offset in [0, 8, 12, inner.len() - 1] {
+            let mut damaged = inner.clone();
+            damaged[offset] ^= 0x40;
+            reject(&damaged);
+        }
+        let mut extra = inner.clone();
+        extra.push(0);
+        reject(&extra);
+        reject(&inner[..inner.len() - 1]);
+        reject(b"ordinary unframed age plaintext");
+
+        let prefix = &inner[..8 + 4 + 7 + 4]; // magic, frame, content, end marker
+        let mut tail = Cursor::new(&inner[prefix.len()..]);
+        let record = record(&mut tail)?;
+        let other = Device::enroll(&owner, "Other")?.1;
+        for case in 0..7 {
+            let mut m: Manifest = signed::Signed::parse(&record)?.payload()?;
+            let mut evidence = card.evidence();
+            match case {
+                0 => m.length += 1,
+                1 => m.hash = "00".repeat(32),
+                2 => m.name = "../outside".into(),
+                3 => m.signing = other.state().signing.clone(),
+                4 => m.audience[0].reading = other.state().reading.clone(),
+                5 => evidence = other.evidence(),
+                _ => m.audience[0].retained = true,
+            }
+            let mut modified = prefix.to_vec();
+            write_block(&mut modified, &signed::sign(&m, &device.signer())?)?;
+            write_block(&mut modified, evidence)?;
+            reject(&modified);
+        }
+        Ok(())
+    }
+}

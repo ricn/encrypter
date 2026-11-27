@@ -1,0 +1,89 @@
+# Mooseoft Encrypter
+
+Mooseoft is an offline Rust CLI for signing, encrypting and recovering files. You can protect a file for yourself, share an encrypted copy with verified contacts over any file-delivery channel, and recover it from the ciphertext and your 24 words.
+
+This is a development implementation of the offline milestones. Use disposable data while evaluating it. The architecture lists independent review and recovery gates for production use. Live peer-to-peer delivery, device linking, membership rotation and the graphical clients are later milestones. [Architecture](ARCHITECTURE.md) · [Security status](SECURITY.md)
+
+## Build and try it
+
+Install Rust via rustup, then run these commands from the repository root.
+
+```sh
+cargo build --locked --release
+cargo install --locked --path apps/cli
+mooseoft identity create --name Alice
+mooseoft encrypt report.pdf --out parcel.moose.age
+mooseoft decrypt parcel.moose.age --out reopened.pdf
+```
+
+Setup displays the numbered recovery words on the controlling terminal and asks you to confirm two positions. Record the fingerprint and the words privately. Anyone holding the words controls this identity and can open its recoverable archives. Keep at least one independent copy of the ciphertext.
+
+The default device store uses macOS Keychain, Windows user-scoped DPAPI or Linux Secret Service. On a headless machine, use `identity create --name Alice --vault` to choose an age scrypt vault. Recovery accepts the same option. Secrets are entered on a controlling terminal. The vault passphrase only unlocks that installation.
+
+Use `--home DIR` or `MOOSEOFT_HOME` for an isolated data directory. `identity list` shows the installed fingerprints. With multiple profiles, pass `--identity FULL_FINGERPRINT` to commands that use a profile. Use `identity show` to see its public age keys and recovery-generation checkpoint.
+
+## Share a signed file
+
+Alice and Bob each create their own identity and export a public card.
+
+```sh
+mooseoft contact export --out alice.contact
+```
+
+After exchanging cards, Alice runs the following commands. The verification prompt expects the full fingerprint Bob supplies in person or over an independently trusted channel.
+
+```sh
+mooseoft contact import bob.contact
+mooseoft contact verify Bob
+mooseoft encrypt report.pdf --to Bob --out parcel.moose.age
+```
+
+Bob imports and verifies Alice's card the same way. After receiving the ciphertext, he runs `mooseoft decrypt parcel.moose.age --out report.pdf`. Output paths must be new. Repeat `--to` for multiple contacts. Alice also receives a decryptable retained copy by default. She can omit it with `--no-sender-copy`.
+
+A card authorizes offline encryption for 30 days from issue. Export and import a fresh card to renew it. A different root-signed membership head pauses encryption for that contact. Compare the fingerprint, generation and head with the owner using `identity show`. Use `contact verify NAME --fingerprint FP --generation GEN --head HEAD` to choose the confirmed branch. `contact list` retains the observed checkpoints.
+
+## Recover from paper
+
+On a clean installation, recover the identity and a personal encrypted copy in one session.
+
+```sh
+mooseoft identity recover --name Bob --file parcel.moose.age --out restored.moose.age --review
+mooseoft decrypt restored.moose.age --out report.pdf --review
+```
+
+Compare the recovered fingerprint with the paper backup. The first command enrolls fresh operational keys and verifies the archive before wrapping its original signed package for the replacement device. The second opens the new copy with daily credentials. Re-import and verify Alice's card to restore her trusted name.
+
+For identity-only recovery, omit the file options. For a file found later, `decrypt INPUT --recovery --archive --out NEW` creates another personal archive. For a one-time plaintext export, `decrypt INPUT --recovery --out NEW --review` works with just the paper and ciphertext.
+
+By default, decryption requires a verified sender. `--review` displays applicable sender warnings and requires a separate terminal confirmation before export. Integrity failures and ineligible recipients always block export. Eligible owners can recover files even after losing their address book.
+
+## Pipes and plain age files
+
+Use `-` as the input or output path for file commands. Signed stdin defaults to the display name `document`. Override it with `encrypt --name NAME`. Decryption verifies the complete input in private staging before writing to a file or stdout. Allow temporary disk space for the recovered content and its destination copy.
+
+```sh
+mooseoft raw encrypt report.pdf --recipient age1... --out report.age
+mooseoft raw decrypt report.age --identity-file key.txt --out original.pdf
+```
+
+Raw mode carries the original bytes and provides age integrity only. It supports native X25519 age identity files containing one key, the active device's reading key, or `raw decrypt --recovery`. Raw encryption wraps exactly the public recipients you supply. A standard age decrypt of a signed file returns the inner package.
+
+The CLI writes trust reports and errors to stderr. Exit code 0 means success, 2 means invalid command syntax, 3 means no matching file key, 4 means the signed audience excludes the active identity, and 5 means sender review is required. Other failures use 1.
+
+## Workspace and verification
+
+| Package | Responsibility |
+| --- | --- |
+| `mooseoft-identity` | Recovery derivation, device credentials, membership proofs and signed records |
+| `mooseoft-file` | Streaming X25519 age, signed framing, digest and signature checks |
+| `mooseoft-platform` | Device stores, headless vault, staging and conditional file publication |
+| `mooseoft-app` | Profile selection, contact trust, recipient resolution, export policy and recovery |
+| `apps/cli` | Command parsing, private prompts, streams and terminal output |
+
+```sh
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace --release
+```
+
+The test suite includes the published identity vector, an archive from Go age, a historical signed package and clean-home recovery. CI runs the workspace tests on macOS, Windows and Linux and exchanges raw files with the reference age CLI. [Identity profile](docs/formats/identity-v1.md) · [Signed package](docs/formats/package-v1.md) · [Threat model](docs/threat-model.md)

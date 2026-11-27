@@ -1,0 +1,37 @@
+[workspace]
+members = ["crates/*", "apps/cli"]
+default-members = ["apps/cli"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+mooseoft-identity = { path = "crates/mooseoft-identity" }
+mooseoft-file = { path = "crates/mooseoft-file" }
+mooseoft-platform = { path = "crates/mooseoft-platform" }
+mooseoft-app = { path = "crates/mooseoft-app" }
+age = "0.11.5"
+anyhow = "1"
+bech32 = "0.11"
+bip39 = { version = "2.2", features = ["zeroize"] }
+ciborium = "0.2"
+clap = { version = "4.5", features = ["derive", "env"] }
+coset = "0.4.2"
+directories = "6"
+ed25519-dalek = { version = "2.2", features = ["rand_core", "zeroize"] }
+hex = "0.4"
+hkdf = "0.12"
+keyring = { version = "3.6.3", default-features = false }
+rand = "0.8"
+rpassword = "7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_tuple = "1"
+sha2 = "0.10"
+tempfile = "3"
+thiserror = "2"
+zeroize = { version = "1", features = ["derive"] }

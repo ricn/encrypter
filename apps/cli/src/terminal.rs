@@ -1,0 +1,125 @@
+use anyhow::{Context, Result, ensure};
+use mooseoft_app::{Device, Profile, Recovery, Report, SecretString, new_phrase, parse_phrase};
+use rand::seq::index;
+use std::{fs::OpenOptions, io::Write};
+use zeroize::Zeroizing;
+
+fn prompt(message: &str) -> Result<Zeroizing<String>> {
+    Ok(Zeroizing::new(
+        rpassword::prompt_password(message).context("a controlling terminal is required")?,
+    ))
+}
+
+pub fn grouped(id: &str) -> String {
+    id.as_bytes()
+        .chunks(4)
+        .map(|part| String::from_utf8_lossy(part))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub fn create_owner() -> Result<Recovery> {
+    let words = new_phrase()?;
+    let owner = Recovery::derive(&words)?;
+    let mut tty = OpenOptions::new()
+        .write(true)
+        .open(if cfg!(windows) { "CONOUT$" } else { "/dev/tty" })
+        .context("open a private terminal to record the paper backup")?;
+    writeln!(
+        tty,
+        "Mooseoft Encrypter · English recovery v1\nFingerprint  {}\nAnyone with these words controls the identity and can open its recoverable archives. Record them in order.",
+        grouped(&owner.fingerprint())
+    )?;
+    for (i, word) in words.words().enumerate() {
+        writeln!(tty, "{:2}. {}", i + 1, word)?;
+    }
+    tty.flush()?;
+    for position in index::sample(&mut rand::rngs::OsRng, 24, 2) {
+        let answer = prompt(&format!("Enter backup word {}: ", position + 1))?;
+        ensure!(
+            Some(answer.trim()) == words.words().nth(position),
+            "backup confirmation failed"
+        );
+    }
+    Ok(owner)
+}
+
+pub fn recover_owner() -> Result<Recovery> {
+    let phrase = prompt("Enter the 24 English recovery words: ")?;
+    let owner = Recovery::derive(&parse_phrase(&phrase)?)?;
+    eprintln!("Recovered fingerprint  {}", grouped(&owner.fingerprint()));
+    Ok(owner)
+}
+
+pub fn confirm(message: &str) -> Result<()> {
+    ensure!(prompt(message)?.trim() == "yes", "operation canceled");
+    Ok(())
+}
+
+pub fn new_vault(enabled: bool) -> Result<Option<SecretString>> {
+    if !enabled {
+        return Ok(None);
+    }
+    let password = prompt("Choose a vault passphrase: ")?;
+    ensure!(!password.is_empty(), "a vault passphrase is required");
+    ensure!(
+        *password == *prompt("Repeat the vault passphrase: ")?,
+        "passphrases differ"
+    );
+    Ok(Some(SecretString::from(password.as_str().to_owned())))
+}
+
+pub fn unlock(profile: &Profile) -> Result<Device> {
+    let password = if profile.is_vault() {
+        Some(SecretString::from(
+            prompt("Vault passphrase: ")?.as_str().to_owned(),
+        ))
+    } else {
+        None
+    };
+    profile.unlock(password)
+}
+
+pub fn fingerprint() -> Result<String> {
+    Ok(normalize(&prompt(
+        "Enter the full fingerprint obtained independently from the owner: ",
+    )?))
+}
+pub fn normalize(id: &str) -> String {
+    id.split_ascii_whitespace()
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
+pub fn review(report: &Report, interactive: bool) -> Result<()> {
+    if report.warnings.is_empty() {
+        eprintln!(
+            "Verified sender  {}",
+            report
+                .trusted_name
+                .as_deref()
+                .unwrap_or(&report.fingerprint)
+        );
+    } else {
+        for warning in &report.warnings {
+            eprintln!("{warning}");
+        }
+    }
+    eprintln!(
+        "Sender fingerprint  {}\nSigning device  {}\nMembership head  {}",
+        grouped(&report.fingerprint),
+        report.signing_device,
+        report.head
+    );
+    if report.retained_copy {
+        eprintln!("Your retained copy");
+    }
+    if !report.warnings.is_empty() {
+        if interactive {
+            confirm("Export with the displayed warnings? Type yes to proceed: ")?;
+        } else {
+            report.require_verified()?;
+        }
+    }
+    Ok(())
+}

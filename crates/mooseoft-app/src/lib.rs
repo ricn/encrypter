@@ -1,0 +1,17 @@
+//! Offline workflows shared by the CLI and future clients.
+mod contacts;
+mod files;
+mod profile;
+pub use age::secrecy::SecretString;
+pub use contacts::*;
+pub use files::*;
+pub use mooseoft_identity::{Card, Device, Recovery, new_phrase, parse_phrase, x25519};
+pub use mooseoft_platform::{bounded_read, default_home, publish};
+pub use profile::*;
+
+use anyhow::Result;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn now() -> Result<u64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
+}

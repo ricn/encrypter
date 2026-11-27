@@ -1,0 +1,2 @@
+*.age binary
+/testdata/age/message.txt text eol=lf
