@@ -4,6 +4,8 @@ Mooseoft is an offline Rust CLI for signing, encrypting and recovering files. Yo
 
 This is a development implementation of the offline milestones. Use disposable data while evaluating it. The architecture lists independent review and recovery gates for production use. Live peer-to-peer delivery, device linking, membership rotation and the graphical clients are later milestones. [Architecture](ARCHITECTURE.md) · [Security status](SECURITY.md)
 
+![Alice encrypts field-note.txt for Bob. Bob decrypts parcel.age, sees Alice listed as the verified sender, and reads the original note.](docs/cli-demo.gif)
+
 ## Build and try it
 
 Install Rust via rustup, then run these commands from the repository root.
