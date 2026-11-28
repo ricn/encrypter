@@ -1,7 +1,10 @@
 use anyhow::{Context, Result, ensure};
 use mooseoft_app::{Device, Profile, Recovery, Report, SecretString, new_phrase, parse_phrase};
 use rand::seq::index;
-use std::{fs::OpenOptions, io::Write};
+use std::{
+    fs::OpenOptions,
+    io::{IsTerminal, Write},
+};
 use zeroize::Zeroizing;
 
 fn prompt(message: &str) -> Result<Zeroizing<String>> {
@@ -81,45 +84,43 @@ pub fn unlock(profile: &Profile) -> Result<Device> {
 }
 
 pub fn fingerprint() -> Result<String> {
-    Ok(normalize(&prompt(
+    mooseoft_app::parse_fingerprint(&prompt(
         "Enter the full fingerprint obtained independently from the owner: ",
-    )?))
-}
-pub fn normalize(id: &str) -> String {
-    id.split_ascii_whitespace()
-        .collect::<String>()
-        .to_ascii_lowercase()
+    )?)
 }
 
 pub fn review(report: &Report, interactive: bool) -> Result<()> {
-    if report.warnings.is_empty() {
-        eprintln!(
+    let status = if report.warnings.is_empty() {
+        format!(
             "Verified sender  {}",
             report
                 .trusted_name
                 .as_deref()
                 .unwrap_or(&report.fingerprint)
-        );
+        )
     } else {
-        for warning in &report.warnings {
-            eprintln!("{warning}");
-        }
-    }
-    eprintln!(
-        "Sender fingerprint  {}\nSigning device  {}\nMembership head  {}",
+        report.warnings.join("\n")
+    };
+    let mut details = format!(
+        "{status}\nSender fingerprint  {}\nSigning device  {}\nMembership head  {}",
         grouped(&report.fingerprint),
         report.signing_device,
         report.head
     );
     if report.retained_copy {
-        eprintln!("Your retained copy");
+        details.push_str("\nYour retained copy");
     }
-    if !report.warnings.is_empty() {
-        if interactive {
-            confirm("Export with the displayed warnings? Type yes to proceed: ")?;
-        } else {
-            report.require_verified()?;
+
+    if interactive && !report.warnings.is_empty() {
+        // The controlling terminal can differ from stderr. Keep redirected reports
+        // available to callers and bind the decision to the details shown at the prompt.
+        if !std::io::stderr().is_terminal() {
+            eprintln!("{details}");
         }
+        return confirm(&format!(
+            "{details}\nExport with the displayed warnings? Type yes to proceed: "
+        ));
     }
-    Ok(())
+    eprintln!("{details}");
+    report.require_verified()
 }

@@ -140,7 +140,7 @@ fn contacts(action: Contact, profile: &Profile) -> Result<()> {
             head,
         } => {
             let id = match fingerprint {
-                Some(s) => terminal::normalize(&s),
+                Some(s) => app::parse_fingerprint(&s)?,
                 None => terminal::fingerprint()?,
             };
             profile.verify_contact(&contact, &id, generation.as_deref().zip(head.as_deref()))?;
@@ -155,7 +155,11 @@ fn run(cli: Cli) -> Result<()> {
         Some(path) => path,
         None => app::default_home()?,
     };
-    let active_id = cli.identity.as_deref().map(terminal::normalize);
+    let active_id = cli
+        .identity
+        .as_deref()
+        .map(app::parse_fingerprint)
+        .transpose()?;
     let active = || Profile::select(&home, active_id.as_deref());
     let stdout = io::stdout();
     match cli.command {

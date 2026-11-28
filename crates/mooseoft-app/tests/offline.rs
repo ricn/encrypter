@@ -253,3 +253,40 @@ fn opens_retained_go_and_signed_archives_using_only_public_test_words() -> Resul
     assert_eq!(&out, message);
     Ok(())
 }
+
+#[test]
+fn archive_recovery_rejects_invalid_framing_before_reading_the_tail() -> Result<()> {
+    let home = tempdir()?;
+    let recovery = owner()?;
+    let profile = Profile::create(home.path(), "Owner", &recovery, pass())?;
+    let device = profile.unlock(pass())?;
+    let key = recovery.reading.to_public();
+    let reader = ReaderIdentity::recovery(recovery, Some(&profile))?;
+    let dest = home.path().join("archive");
+    for (prefix, expected) in [
+        (&b"raw data"[..], "expected a signed Mooseoft v1 package"),
+        (
+            &b"MOOSEPK\x01\xff\xff\xff\xff"[..],
+            "package block exceeds limit",
+        ),
+    ] {
+        let mut plaintext = vec![0u8; 1024 * 1024];
+        plaintext[..prefix.len()].copy_from_slice(prefix);
+        let encrypted = age::encrypt(&key, &plaintext)?;
+        let mut input = std::io::Cursor::new(&encrypted);
+        let result = reader.recover_archive(&mut input, &dest, &device, |_| {
+            panic!("reviewed invalid package")
+        });
+        assert_eq!(
+            result
+                .err()
+                .expect("invalid package was accepted")
+                .to_string(),
+            expected
+        );
+        // Allow age to authenticate its first 64 KiB chunk and buffer ciphertext.
+        assert!(input.position() <= 128 * 1024);
+        assert!(!dest.exists());
+    }
+    Ok(())
+}

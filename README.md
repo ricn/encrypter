@@ -40,9 +40,9 @@ mooseoft contact verify Bob
 mooseoft encrypt report.pdf --to Bob --out parcel.moose.age
 ```
 
-Bob imports and verifies Alice's card the same way. After receiving the ciphertext, he runs `mooseoft decrypt parcel.moose.age --out report.pdf`. Output paths must be new. Repeat `--to` for multiple contacts. Alice also receives a decryptable retained copy by default. She can omit it with `--no-sender-copy`.
+Bob imports and verifies Alice's card the same way. After receiving the ciphertext, he runs `mooseoft decrypt parcel.moose.age --out report.pdf`. Output paths must be new. Repeat `--to` for multiple contacts. You can also pass a full fingerprint, including its space-grouped form in quotes. Fingerprint-shaped names are reserved. Alice also receives a decryptable retained copy by default. She can omit it with `--no-sender-copy`.
 
-A card authorizes offline encryption for 30 days from issue. Export and import a fresh card to renew it. A different root-signed membership head pauses encryption for that contact. Compare the fingerprint, generation and head with the owner using `identity show`. Use `contact verify NAME --fingerprint FP --generation GEN --head HEAD` to choose the confirmed branch. `contact list` retains the observed checkpoints.
+A card authorizes offline encryption for 30 days from issue. Export and import a fresh card to renew it. A different root-signed membership head pauses encryption for that contact. Compare the fingerprint, generation and head with the owner using `identity show`. Use `contact verify NAME --fingerprint FP --generation GEN --head HEAD` to choose the confirmed branch. If a conflicting card cannot fit in the contact book, the contact stays paused and `contact list` shows the retained checkpoints.
 
 ## Recover from paper
 

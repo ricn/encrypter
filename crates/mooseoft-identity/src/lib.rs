@@ -25,6 +25,17 @@ pub fn check_hex<const N: usize>(value: &str) -> Result<[u8; N]> {
     Ok(bytes)
 }
 
+/// Parse a human-entered root fingerprint. Wire identifiers remain strictly canonical.
+pub fn parse_fingerprint(input: &str) -> Result<String> {
+    let id = input
+        .split_ascii_whitespace()
+        .collect::<String>()
+        .to_ascii_lowercase();
+    check_hex::<32>(&id)
+        .map_err(|_| anyhow::anyhow!("expected a full 64-digit hexadecimal fingerprint"))?;
+    Ok(id)
+}
+
 pub fn check_name(name: &str) -> Result<()> {
     ensure!(
         !name.is_empty()

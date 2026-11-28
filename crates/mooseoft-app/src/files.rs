@@ -208,9 +208,11 @@ impl<'a> ReaderIdentity<'a> {
             .context("restore an identity before creating a personal archive")?;
         device.validate(&profile.card)?;
         let mut inner = private_stage()?;
-        io::copy(&mut open(source, &self.key)?, &mut inner)?;
-        inner.rewind()?;
-        let package = verify_into_staging(&mut inner, io::sink())?;
+        let archive = ArchiveReader {
+            source: open(source, &self.key)?,
+            staging: &mut inner,
+        };
+        let package = verify_into_staging(archive, io::sink())?;
         let report = self.assess(&package)?;
         review(&report)?;
         inner.rewind()?;
@@ -230,6 +232,20 @@ impl<'a> ReaderIdentity<'a> {
             Ok(())
         })?;
         Ok(report)
+    }
+}
+
+/// Save the original framing and evidence as the verifier consumes them.
+struct ArchiveReader<R, W> {
+    source: R,
+    staging: W,
+}
+
+impl<R: Read, W: Write> Read for ArchiveReader<R, W> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.source.read(buf)?;
+        self.staging.write_all(&buf[..n])?;
+        Ok(n)
     }
 }
 

@@ -17,6 +17,9 @@ jobs:
       - run: cargo test --locked --workspace --release
       - run: cargo build --locked --release
       - run: cargo run --locked --release -- --help
+      - name: Verify terminal approval with redirected output
+        if: runner.os != 'Windows'
+        run: python3 tests/review_terminal.py target/release/mooseoft
       - name: Exchange raw files with Go age
         if: runner.os == 'Linux'
         shell: bash
