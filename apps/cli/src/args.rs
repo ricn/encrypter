@@ -8,7 +8,7 @@ use std::path::PathBuf;
     about = "Protect, share and recover files offline"
 )]
 pub struct Cli {
-    /// Directory containing local profiles and contact pins.
+    /// Directory containing profiles and contact pins (macOS/Linux default: ~/.mooseoft/encrypter).
     #[arg(long, global = true, env = "MOOSEOFT_HOME", value_name = "DIR")]
     pub home: Option<PathBuf>,
     /// Active identity's full fingerprint (required when several profiles exist).
@@ -44,6 +44,8 @@ pub enum Command {
     Decrypt {
         #[command(flatten)]
         files: Files,
+        #[command(flatten)]
+        staging: Staging,
         /// Open with the paper words in a private prompt.
         #[arg(long)]
         recovery: bool,
@@ -68,6 +70,13 @@ pub struct Files {
     pub out: PathBuf,
 }
 
+#[derive(Args)]
+pub struct Staging {
+    /// Maximum temporary bytes for unverified data (archive recovery includes framing and signatures).
+    #[arg(long, value_name = "BYTES", default_value_t = mooseoft_app::DEFAULT_MAX_STAGING_BYTES)]
+    pub max_staging_bytes: u64,
+}
+
 #[derive(Subcommand)]
 pub enum Identity {
     /// Generate 24 words and enroll this installation.
@@ -76,6 +85,8 @@ pub enum Identity {
     Recover {
         #[command(flatten)]
         enroll: Enroll,
+        #[command(flatten)]
+        staging: Staging,
         /// Recover this signed archive during setup.
         #[arg(long, requires = "out")]
         file: Option<PathBuf>,
@@ -144,6 +155,8 @@ pub enum Raw {
     Decrypt {
         #[command(flatten)]
         files: Files,
+        #[command(flatten)]
+        staging: Staging,
         /// Read one native X25519 secret key from an age identity file.
         #[arg(long, conflicts_with = "recovery")]
         identity_file: Option<PathBuf>,

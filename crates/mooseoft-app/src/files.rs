@@ -1,12 +1,16 @@
 use crate::*;
 use anyhow::{Context, Result, ensure};
 use mooseoft_file::{VerifiedPackage, encrypt_age, open_age, protect, verify_into_staging};
-use mooseoft_platform::private_stage;
+use mooseoft_platform::{lock_home, private_stage};
 use std::{
+    fs::File,
     io::{self, Read, Seek, Write},
     path::Path,
 };
 use thiserror::Error;
+
+/// Per operation, for unverified data spooled to temporary disk.
+pub const DEFAULT_MAX_STAGING_BYTES: u64 = 1024 * 1024 * 1024;
 
 #[derive(Debug, Error)]
 pub enum FileError {
@@ -55,6 +59,21 @@ impl Report {
 }
 
 impl Profile {
+    fn encryption_audience(&self, to: &[String]) -> Result<Vec<Card>> {
+        let book = self.signing_contacts()?;
+        if to.is_empty() {
+            return Ok(vec![self.card.clone()]);
+        }
+        to.iter()
+            .map(|name| {
+                let (root, contact) = book.resolve(name)?;
+                let card = contact.for_encryption()?;
+                ensure!(root == card.fingerprint(), "contact fingerprint mismatch");
+                Ok(card)
+            })
+            .collect()
+    }
+
     pub fn encrypt(
         &self,
         device: &Device,
@@ -64,20 +83,44 @@ impl Profile {
         to: &[String],
         keep_copy: bool,
     ) -> Result<()> {
-        let book = self.signing_contacts()?;
-        let audience = if to.is_empty() {
-            vec![self.card.clone()]
-        } else {
-            to.iter()
-                .map(|name| {
-                    let (root, contact) = book.resolve(name)?;
-                    let card = contact.for_encryption()?;
-                    ensure!(root == card.fingerprint(), "contact fingerprint mismatch");
-                    Ok(card)
-                })
-                .collect::<Result<_>>()?
-        };
-        out.write(|w| protect(input, w, name, &self.card, device, &audience, keep_copy))
+        let audience = self.encryption_audience(to)?;
+        if let Destination::File(path) = &out {
+            ensure!(!path.try_exists()?, "destination already exists");
+        }
+        // The destination directory can be shared. Even its temporary files
+        // must only receive ciphertext after the final trust check.
+        let mut stage = private_stage()?;
+        protect(
+            input, &mut stage, name, &self.card, device, &audience, keep_copy,
+        )?;
+        stage.rewind()?;
+        let guard = lock_home(&self.home)?;
+        let current = self.encryption_audience(to)?;
+        // The head hashes the complete root-signed record, including all keys.
+        ensure!(
+            current
+                .iter()
+                .map(Card::head)
+                .eq(audience.iter().map(Card::head)),
+            "recipient membership changed during encryption; retry with the current keys"
+        );
+        match out {
+            Destination::File(path) => publish(path, |file| {
+                io::copy(&mut stage, file)?;
+                Ok(())
+            }),
+            Destination::Stream(stream) => {
+                let mut first = [0; 1];
+                stage.read_exact(&mut first)?;
+                // A stream commits at its first published byte. A slow consumer
+                // need not hold up contact changes for the remaining ciphertext.
+                stream.write_all(&first)?;
+                stream.flush()?;
+                drop(guard);
+                io::copy(&mut stage, stream)?;
+                Ok(stream.flush()?)
+            }
+        }
     }
 }
 
@@ -86,6 +129,7 @@ pub struct ReaderIdentity<'a> {
     fingerprint: String,
     recovery_recipient: String,
     key: x25519::Identity,
+    max_staging_bytes: u64,
 }
 
 impl<'a> ReaderIdentity<'a> {
@@ -96,6 +140,7 @@ impl<'a> ReaderIdentity<'a> {
             fingerprint: profile.card.fingerprint().into(),
             recovery_recipient: profile.card.state().recovery.clone(),
             key: device.reading(),
+            max_staging_bytes: DEFAULT_MAX_STAGING_BYTES,
         })
     }
 
@@ -110,7 +155,13 @@ impl<'a> ReaderIdentity<'a> {
             fingerprint,
             recovery_recipient: owner.reading.to_public().to_string(),
             key: owner.reading,
+            max_staging_bytes: DEFAULT_MAX_STAGING_BYTES,
         })
+    }
+
+    pub fn with_staging_limit(mut self, bytes: u64) -> Self {
+        self.max_staging_bytes = bytes;
+        self
     }
 
     fn assess(&self, package: &VerifiedPackage) -> Result<Report> {
@@ -186,11 +237,11 @@ impl<'a> ReaderIdentity<'a> {
         out: Destination<'_>,
         review: impl FnOnce(&Report) -> Result<()>,
     ) -> Result<Report> {
-        let mut staged = private_stage()?;
+        let mut staged = StagingFile::new(self.max_staging_bytes)?;
         let package = verify_into_staging(open(source, &self.key)?, &mut staged)?;
         let report = self.assess(&package)?;
         review(&report)?;
-        staged.rewind()?;
+        let mut staged = staged.into_reader()?;
         out.write(|w| Ok(io::copy(&mut staged, w)?))?;
         Ok(report)
     }
@@ -207,7 +258,7 @@ impl<'a> ReaderIdentity<'a> {
             .profile
             .context("restore an identity before creating a personal archive")?;
         device.validate(&profile.card)?;
-        let mut inner = private_stage()?;
+        let mut inner = StagingFile::new(self.max_staging_bytes)?;
         let archive = ArchiveReader {
             source: open(source, &self.key)?,
             staging: &mut inner,
@@ -215,7 +266,7 @@ impl<'a> ReaderIdentity<'a> {
         let package = verify_into_staging(archive, io::sink())?;
         let report = self.assess(&package)?;
         review(&report)?;
-        inner.rewind()?;
+        let mut inner = inner.into_reader()?;
         let keys = [
             device.reading().to_public(),
             profile
@@ -232,6 +283,42 @@ impl<'a> ReaderIdentity<'a> {
             Ok(())
         })?;
         Ok(report)
+    }
+}
+
+/// Every write of unverified bytes to disk, including archive framing, goes
+/// through this budget. The file becomes readable only after the caller's checks.
+struct StagingFile {
+    file: File,
+    remaining: u64,
+}
+
+impl StagingFile {
+    fn new(limit: u64) -> Result<Self> {
+        Ok(Self {
+            file: private_stage()?,
+            remaining: limit,
+        })
+    }
+
+    fn into_reader(mut self) -> Result<File> {
+        self.file.rewind()?;
+        Ok(self.file)
+    }
+}
+
+impl Write for StagingFile {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() as u64 > self.remaining {
+            return Err(io::Error::other("temporary staging byte limit exceeded"));
+        }
+        let written = self.file.write(bytes)?;
+        self.remaining -= written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
     }
 }
 
@@ -270,9 +357,18 @@ pub fn raw_encrypt(
 }
 
 pub fn raw_decrypt(source: impl Read, out: Destination<'_>, key: &x25519::Identity) -> Result<()> {
-    let mut stage = private_stage()?;
+    raw_decrypt_with_limit(source, out, key, DEFAULT_MAX_STAGING_BYTES)
+}
+
+pub fn raw_decrypt_with_limit(
+    source: impl Read,
+    out: Destination<'_>,
+    key: &x25519::Identity,
+    max_staging_bytes: u64,
+) -> Result<()> {
+    let mut stage = StagingFile::new(max_staging_bytes)?;
     io::copy(&mut open(source, key)?, &mut stage)?;
-    stage.rewind()?;
+    let mut stage = stage.into_reader()?;
     out.write(|w| Ok(io::copy(&mut stage, w)?))?;
     Ok(())
 }

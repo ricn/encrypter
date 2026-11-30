@@ -19,6 +19,8 @@ All signed payloads in this offline profile are fixed-length, definite CBOR arra
 
 ## Single-device membership
 
+All Mooseoft X25519 recipient fields use the canonical 32-byte little-endian encoding of a coordinate in the range `0 <= u < 2^255 - 19`. Reject low-order inputs and noncanonical coordinates on import. The exact recipient bytes participate in age key derivation.
+
 The root signs the following array. All fields are CBOR text. The offline profile implements the root-authorized starting state of each generation.
 
 ```text
@@ -40,4 +42,4 @@ The authorized device signing key signs this array.
 
 Times are unsigned Unix seconds. The validity interval is half-open and lasts exactly 2,592,000 seconds. Evidence is the full root-signed membership record in hexadecimal. Verify both signatures before accepting the card. Import preserves local names and verifies future issue times. Use a separately confirmed root pin for sending. Importing the same head can refresh its validity. A different root-signed head for a known identity records a conflict, including when discovered inside an eligible signed file. Resolution selects the independently confirmed tuple from the retained records. If a storage limit prevents retaining new evidence, persist the conflict and the previously selected checkpoint before returning. A signed file alone cannot supply a freshness assertion for new encryption.
 
-This profile has no network addresses. The wire formats here and in the package specification are development formats awaiting independent review.
+This profile has no network addresses. The signed formats are development formats. The review record describes the source assessment, regression tests, and outstanding release work. [Signed format review](../signed-format-review-2026-11-29.md)

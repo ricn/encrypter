@@ -22,7 +22,9 @@ Setup displays the numbered recovery words on the controlling terminal and asks 
 
 The default device store uses macOS Keychain, Windows user-scoped DPAPI or Linux Secret Service. On a headless machine, use `identity create --name Alice --vault` to choose an age scrypt vault. Recovery accepts the same option. Secrets are entered on a controlling terminal. The vault passphrase only unlocks that installation.
 
-Use `--home DIR` or `MOOSEOFT_HOME` for an isolated data directory. `identity list` shows the installed fingerprints. With multiple profiles, pass `--identity FULL_FINGERPRINT` to commands that use a profile. Use `identity show` to see its public age keys and recovery-generation checkpoint.
+On macOS and Linux, profiles and contact pins live in `~/.mooseoft/encrypter/`. Windows uses `%LOCALAPPDATA%\Mooseoft\Encrypter\data\`. To use another directory, pass `--home DIR` or set `MOOSEOFT_HOME`. The flag takes precedence over the environment variable. Run `identity show` to see the full profile path, public age keys, and recovery-generation checkpoint. `identity list` shows the installed fingerprints. With multiple profiles, pass `--identity FULL_FINGERPRINT` to select one.
+
+On upgrade, the first command that uses the default profile directory copies existing profiles and contact pins if the new directory is absent or empty. The previous default was `~/Library/Application Support/com.Mooseoft.Encrypter/` on macOS and `$XDG_DATA_HOME/encrypter/` (usually `~/.local/share/encrypter/`) on Linux. The previous directory remains a backup of the state at migration time. Subsequent default operations use the new directory. Explicit overrides select their directory directly.
 
 ## Share a signed file
 
@@ -61,7 +63,9 @@ By default, decryption requires a verified sender. `--review` displays applicabl
 
 ## Pipes and plain age files
 
-Use `-` as the input or output path for file commands. Signed stdin defaults to the display name `document`. Override it with `encrypt --name NAME`. Decryption verifies the complete input in private staging before writing to a file or stdout. Allow temporary disk space for the recovered content and its destination copy.
+Use `-` as the input or output path for file commands. Signed stdin defaults to the display name `document`. Override it with `encrypt --name NAME`. Signed encryption needs temporary disk space for the entire ciphertext. It rechecks the sender and recipients before copying ciphertext into the destination directory or writing the first byte to stdout. A changed recipient membership can require a retry.
+
+Decryption verifies the complete input in private staging before exporting it. The default staging budget is 1 GiB per operation. Set `--max-staging-bytes BYTES` on `decrypt`, `raw decrypt`, or `identity recover --file` to choose a different budget. Signed plaintext export counts the original file bytes. Archive recovery also counts framing and signatures. Allow space for the staged data and the destination copy.
 
 ```sh
 mooseoft raw encrypt report.pdf --recipient age1... --out report.age

@@ -1,32 +1,18 @@
 //! Private state, device-secret protection and conditional publication.
+mod home;
 mod secrets;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
+pub use home::default_home;
 pub use secrets::*;
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::Path,
 };
 use tempfile::NamedTempFile;
 
-pub fn default_home() -> Result<PathBuf> {
-    Ok(
-        directories::ProjectDirs::from("com", "Mooseoft", "Encrypter")
-            .context("user data directory unavailable; supply --home")?
-            .data_local_dir()
-            .to_owned(),
-    )
-}
-
 pub fn lock_home(home: &Path) -> Result<File> {
-    let mut dir = fs::DirBuilder::new();
-    dir.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        dir.mode(0o700);
-    }
-    dir.create(home)?;
+    create_private_dir(home)?;
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -35,6 +21,17 @@ pub fn lock_home(home: &Path) -> Result<File> {
         .open(home.join("state.lock"))?;
     file.lock()?;
     Ok(file)
+}
+
+fn create_private_dir(path: &Path) -> Result<()> {
+    let mut dir = fs::DirBuilder::new();
+    dir.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        dir.mode(0o700);
+    }
+    Ok(dir.create(path)?)
 }
 
 pub fn bounded_read(mut input: impl Read, limit: usize) -> Result<Vec<u8>> {

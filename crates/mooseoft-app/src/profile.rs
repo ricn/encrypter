@@ -27,6 +27,10 @@ pub struct Profile {
 }
 
 impl Profile {
+    pub fn path(&self) -> PathBuf {
+        profile_path(&self.home, self.card.fingerprint())
+    }
+
     pub fn create(
         home: &Path,
         name: &str,
@@ -34,7 +38,7 @@ impl Profile {
         vault: Option<SecretString>,
     ) -> Result<Self> {
         let _lock = lock_home(home)?;
-        let path = home.join(format!("{}.profile", owner.fingerprint()));
+        let path = profile_path(home, &owner.fingerprint());
         ensure!(
             !path.try_exists()?,
             "this identity already exists in this home"
@@ -81,7 +85,7 @@ impl Profile {
 
     pub fn load(home: &Path, id: &str) -> Result<Self> {
         check_hex::<32>(id)?;
-        let data = bounded_read(File::open(home.join(format!("{id}.profile")))?, 128 * 1024)?;
+        let data = bounded_read(File::open(profile_path(home, id))?, 128 * 1024)?;
         let stored: Stored = serde_json::from_slice(&data)?;
         ensure!(stored.version == 1, "unsupported local profile");
         let card = Card::verify(&hex::decode(stored.evidence)?)?;
@@ -130,6 +134,10 @@ impl Profile {
             .map_err(|_| anyhow::anyhow!("invalid device credentials"))?;
         credentials.open(&self.sealed_reading_key, &self.card)
     }
+}
+
+fn profile_path(home: &Path, id: &str) -> PathBuf {
+    home.join(format!("{id}.profile"))
 }
 
 fn store_id(card: &Card) -> String {

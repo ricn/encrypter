@@ -1,6 +1,6 @@
 # Security
 
-This repository contains a pre-release prototype. There is currently no production-supported version. Use public fixtures or disposable data when testing. The custom signed formats and their composition with age await independent review. [Threat model](docs/threat-model.md) · [Release gates](ARCHITECTURE.md)
+This repository contains a pre-release prototype. There is currently no production-supported version. Use public fixtures or disposable data when testing. The offline signed formats have received an AI-assisted source review and independent fixture verification. External cryptographic sign-off remains open. [Review and remediation](docs/signed-format-review-2026-11-29.md) · [Threat model](docs/threat-model.md) · [Release gates](ARCHITECTURE.md)
 
 ## Reporting an issue
 

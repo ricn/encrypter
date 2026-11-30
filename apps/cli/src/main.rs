@@ -51,7 +51,14 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
                 println!("{}  {}", p.card.fingerprint(), p.card.state().name);
             }
         }
-        Identity::Show => show(&Profile::select(home, active_id)?.card),
+        Identity::Show => {
+            let profile = Profile::select(home, active_id)?;
+            show(&profile.card);
+            println!(
+                "Profile file  {}",
+                std::path::absolute(profile.path())?.display()
+            );
+        }
         Identity::Create(args) => {
             ensure!(active_id.is_none(), "select an identity after creating it");
             let owner = terminal::create_owner()?;
@@ -61,6 +68,7 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
         }
         Identity::Recover {
             enroll,
+            staging,
             file,
             out,
             review,
@@ -84,7 +92,9 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
             show(&profile.card);
             if let (Some(path), Some(out)) = (file, out) {
                 let device = profile.unlock(pass)?;
-                ReaderIdentity::recovery(owner, Some(&profile))?.recover_archive(input(&path)?, &out, &device, |r| terminal::review(r, review))
+                ReaderIdentity::recovery(owner, Some(&profile))?
+                    .with_staging_limit(staging.max_staging_bytes)
+                    .recover_archive(input(&path)?, &out, &device, |r| terminal::review(r, review))
                     .context("identity restored; retry archive recovery with decrypt --recovery --archive")?;
             }
         }
@@ -151,19 +161,17 @@ fn contacts(action: Contact, profile: &Profile) -> Result<()> {
 }
 
 fn run(cli: Cli) -> Result<()> {
-    let home = match cli.home {
-        Some(path) => path,
-        None => app::default_home()?,
-    };
+    // Commands that only use external keys do not need to open or migrate profiles.
+    let home = || cli.home.clone().map_or_else(app::default_home, Ok);
     let active_id = cli
         .identity
         .as_deref()
         .map(app::parse_fingerprint)
         .transpose()?;
-    let active = || Profile::select(&home, active_id.as_deref());
+    let active = || Profile::select(&home()?, active_id.as_deref());
     let stdout = io::stdout();
     match cli.command {
-        Command::Identity(action) => identity(action, &home, active_id.as_deref())?,
+        Command::Identity(action) => identity(action, &home()?, active_id.as_deref())?,
         Command::Contact(action) => contacts(action, &active()?)?,
         Command::Encrypt {
             files,
@@ -198,6 +206,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Decrypt {
             files,
+            staging,
             recovery,
             review,
             archive,
@@ -209,7 +218,7 @@ fn run(cli: Cli) -> Result<()> {
                     active_id.as_ref().is_none_or(|selected| *selected == id),
                     "recovery words differ from --identity"
                 );
-                Profile::find(&home, &id)?
+                Profile::find(&home()?, &id)?
             } else {
                 Some(active()?)
             };
@@ -218,7 +227,8 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 let daily = profile.as_ref().context("no active identity")?;
                 ReaderIdentity::daily(daily, &terminal::unlock(daily)?)?
-            };
+            }
+            .with_staging_limit(staging.max_staging_bytes);
             if archive {
                 ensure!(
                     files.out != Path::new("-"),
@@ -248,6 +258,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Raw(Raw::Decrypt {
             files,
+            staging,
             identity_file,
             recovery,
         }) => {
@@ -265,10 +276,11 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 terminal::unlock(&active()?)?.reading()
             };
-            app::raw_decrypt(
+            app::raw_decrypt_with_limit(
                 input(&files.input)?,
                 destination(&files.out, &mut stdout.lock()),
                 &key,
+                staging.max_staging_bytes,
             )?;
             eprintln!("Raw age decryption complete. Sender unverified.");
         }

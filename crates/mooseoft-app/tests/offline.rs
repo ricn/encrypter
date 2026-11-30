@@ -290,3 +290,192 @@ fn archive_recovery_rejects_invalid_framing_before_reading_the_tail() -> Result<
     }
     Ok(())
 }
+
+#[test]
+fn trust_changes_while_reading_cancel_file_and_stream_publication() -> Result<()> {
+    use std::{io, sync::mpsc, thread, time::Duration};
+
+    // Let another operation commit its update after recipient selection and
+    // before EOF. A bounded wait also catches holding the lock while reading.
+    struct PausedInput(mpsc::Sender<()>, mpsc::Receiver<()>);
+    impl Read for PausedInput {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            self.0.send(()).map_err(io::Error::other)?;
+            self.1
+                .recv_timeout(Duration::from_secs(10))
+                .map_err(io::Error::other)?;
+            Ok(0)
+        }
+    }
+
+    let home = tempdir()?;
+    let other_home = tempdir()?;
+    let sender = Profile::create(home.path(), "Sender", &owner()?, pass())?;
+    let device = sender.unlock(pass())?;
+    let recipient_owner = owner()?;
+    let original = Profile::create(home.path(), "Recipient", &recipient_owner, pass())?;
+    let replacement = Profile::create(other_home.path(), "Recipient", &recipient_owner, pass())?;
+    let root = original.card.fingerprint();
+    sender.import(&original.introduction(&original.unlock(pass())?)?, None)?;
+    sender.verify_contact("Recipient", root, None)?;
+    let introduction = replacement.introduction(&replacement.unlock(pass())?)?;
+    let checkpoint = |card: &Card| {
+        sender.verify_contact(
+            "Recipient",
+            root,
+            Some((&card.state().generation, card.head())),
+        )
+    };
+
+    let destination_dir = tempdir()?;
+    let path = destination_dir.path().join("pending.age");
+    let mut stream = Vec::new();
+    let to = ["Recipient".to_owned()];
+    for select_replacement in [false, true] {
+        if select_replacement {
+            checkpoint(&original.card)?;
+        }
+        let destination = if select_replacement {
+            Destination::Stream(&mut stream)
+        } else {
+            Destination::File(&path)
+        };
+        thread::scope(|scope| -> Result<()> {
+            let (at_read, start_update) = mpsc::channel();
+            let (updated, resume) = mpsc::channel();
+            let sender = &sender;
+            let introduction = &introduction;
+            let next = &replacement.card;
+            let directory = destination_dir.path();
+            let update = scope.spawn(move || -> Result<()> {
+                start_update.recv_timeout(Duration::from_secs(10))?;
+                assert!(fs::read_dir(directory)?.next().is_none());
+                if select_replacement {
+                    checkpoint(next)?;
+                } else {
+                    sender.import(introduction, None)?;
+                }
+                updated.send(())?;
+                Ok(())
+            });
+            let result = sender.encrypt(
+                &device,
+                PausedInput(at_read, resume),
+                destination,
+                "data",
+                &to,
+                false,
+            );
+            update.join().unwrap()?;
+            let message = result.unwrap_err().to_string();
+            assert!(
+                message.contains(if select_replacement {
+                    "membership changed during encryption"
+                } else {
+                    "conflicting membership"
+                }),
+                "{message}"
+            );
+            Ok(())
+        })?;
+        assert!(!path.exists() && stream.is_empty());
+    }
+    sender.encrypt(
+        &device,
+        &b"retry"[..],
+        Destination::File(&path),
+        "data",
+        &to,
+        false,
+    )?;
+    let replacement_reader = ReaderIdentity::daily(&replacement, &replacement.unlock(pass())?)?;
+    replacement_reader.decrypt(
+        fs::File::open(path)?,
+        Destination::Stream(&mut stream),
+        |_| Ok(()),
+    )?;
+    assert_eq!(stream, b"retry");
+    Ok(())
+}
+
+#[test]
+fn staging_limits_apply_to_content_and_to_the_entire_recovered_archive() -> Result<()> {
+    let home = tempdir()?;
+    let owner = owner()?;
+    let profile = Profile::create(home.path(), "Reader", &owner, pass())?;
+    let device = profile.unlock(pass())?;
+    // Span more than one frame so the budget must accumulate across writes.
+    let data = vec![19; 65537];
+    let mut archive = Vec::new();
+    profile.encrypt(
+        &device,
+        data.as_slice(),
+        Destination::Stream(&mut archive),
+        "test",
+        &[],
+        false,
+    )?;
+    let mut inner = Vec::new();
+    mooseoft_file::open_age(archive.as_slice(), &owner.reading)?.read_to_end(&mut inner)?;
+    let reader = |limit| -> Result<_> {
+        Ok(ReaderIdentity::daily(&profile, &device)?.with_staging_limit(limit))
+    };
+    let path = home.path().join("restored.age");
+    let mut output = Vec::new();
+    let length = data.len() as u64;
+    let inner_length = inner.len() as u64;
+    assert!(inner_length > length);
+    let error = reader(length - 1)?
+        .decrypt(archive.as_slice(), Destination::Stream(&mut output), |_| {
+            panic!("over-budget file reached review")
+        })
+        .err()
+        .unwrap();
+    assert_eq!(error.to_string(), "temporary staging byte limit exceeded");
+    assert!(output.is_empty());
+    reader(length)?.decrypt(
+        archive.as_slice(),
+        Destination::Stream(&mut output),
+        Report::require_verified,
+    )?;
+    assert_eq!(output, data);
+    let error = reader(inner_length - 1)?
+        .recover_archive(archive.as_slice(), &path, &device, |_| {
+            panic!("over-budget archive reached review")
+        })
+        .err()
+        .unwrap();
+    assert_eq!(error.to_string(), "temporary staging byte limit exceeded");
+    assert!(!path.exists());
+    reader(inner_length)?.recover_archive(
+        archive.as_slice(),
+        &path,
+        &device,
+        Report::require_verified,
+    )?;
+    let mut restored = Vec::new();
+    mooseoft_file::open_age(fs::File::open(&path)?, &owner.reading)?.read_to_end(&mut restored)?;
+    assert_eq!(restored, inner);
+
+    // Raw decryption uses the same budget. For a signed archive its raw output
+    // includes the signed framing, just as a standard age reader would return.
+    output.clear();
+    assert!(
+        raw_decrypt_with_limit(
+            archive.as_slice(),
+            Destination::Stream(&mut output),
+            &owner.reading,
+            inner_length - 1
+        )
+        .is_err()
+    );
+    assert!(output.is_empty());
+    raw_decrypt_with_limit(
+        archive.as_slice(),
+        Destination::Stream(&mut output),
+        &owner.reading,
+        inner_length,
+    )?;
+    assert_eq!(output, inner);
+    Ok(())
+}
