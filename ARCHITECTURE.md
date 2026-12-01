@@ -3,7 +3,7 @@
 
 **Architecture revision 4 · 1 December 2026 · Mooseoft file and identity formats v1**
 
-> **Implemented today.** The offline Rust CLI creates identities, verifies contact cards, encrypts signed files, and recovers them from 24 words. Signed v1 uses hybrid ML-KEM-768 + X25519 for every file recipient and for the device wrapping key. Root, contact, and file signatures use Ed25519. The graphical clients, device linking, rotations, and live transport are planned. [Identity v1](docs/formats/identity-v1.md) · [Package v1](docs/formats/package-v1.md)
+> **Implemented today.** The offline Rust CLI and GPUI desktop client create identities, verify contact cards, encrypt signed files, and recover them from 24 words. Signed v1 uses hybrid ML-KEM-768 + X25519 for every file recipient and for the device wrapping key. Root, contact, and file signatures use Ed25519. The mobile clients, device linking, rotations, and live transport are planned. [Identity v1](docs/formats/identity-v1.md) · [Package v1](docs/formats/package-v1.md)
 
 Alice should be able to select Bob’s verified contact on her laptop and send him an encrypted file. Bob opens it on his phone and sees Alice as the verified sender. When Bob gets a new laptop, he approves it on his phone and opens the same archived file without retrieving his paper backup. If every trusted device is gone, his 24 words and the ciphertext can still recover the file. The same file should work if Alice hands Bob a USB drive instead of using the network. That example sets the boundaries between identity, file encryption, and delivery.
 
@@ -56,9 +56,9 @@ The decisions below apply to individually owned business identities. “Accept�
 
 ## 1. Repository and dependency boundaries
 
-The root Cargo workspace builds the Rust crates and defaults to the headless CLI. GPUI will be a dependency of the desktop binary. Xcode will build the iOS app, and Gradle will build the Android app. Each mobile build will package a Rust library and matching Swift or Kotlin bindings generated with UniFFI. [Cargo workspaces](https://doc.rust-lang.org/cargo/reference/workspaces.html) · [UniFFI](https://github.com/mozilla/uniffi-rs)
+The root Cargo workspace builds the Rust crates and defaults to the headless CLI. GPUI is a dependency of the desktop binary. Xcode will build the iOS app, and Gradle will build the Android app. Each mobile build will package a Rust library and matching Swift or Kotlin bindings generated with UniFFI. [Cargo workspaces](https://doc.rust-lang.org/cargo/reference/workspaces.html) · [UniFFI](https://github.com/mozilla/uniffi-rs)
 
-As of 1 December 2026, Zed has opened the standalone GPUI repository and the framework source still lives in the Zed workspace. Pin the upstream release or revision used by the desktop app when implementation starts. [Standalone GPUI repository](https://github.com/zed-industries/gpui) · [GPUI source in Zed](https://github.com/zed-industries/zed/tree/main/crates/gpui)
+As of 1 December 2026, Zed has opened the standalone GPUI repository and the framework source still lives in the Zed workspace. The desktop crate pins GPUI 0.2.2. [Standalone GPUI repository](https://github.com/zed-industries/gpui) · [GPUI source in Zed](https://github.com/zed-industries/zed/tree/main/crates/gpui)
 
 The tree shows the target layout as features land.
 
@@ -105,7 +105,7 @@ mooseoft-encrypter/
 └── .github/workflows/{rust,desktop,mobile,interop}.yml
 ```
 
-Add the desktop crate to the workspace when it lands. The mobile bindings crate falls under `crates/*`. The target manifest keeps the CLI as the default build.
+The workspace includes the desktop crate. The mobile bindings crate falls under `crates/*`. The target manifest keeps the CLI as the default build.
 
 ```toml
 [workspace]

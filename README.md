@@ -1,14 +1,33 @@
 # Mooseoft Encrypter
 
-Mooseoft is an offline Rust CLI for signing, encrypting and recovering files. You can protect a file for yourself, share an encrypted copy with verified contacts over any file-delivery channel, and recover it from the ciphertext and your 24 words.
+Mooseoft is an offline desktop app and CLI for signing, encrypting and recovering files. You can protect a file for yourself, share an encrypted copy with verified contacts over any file-delivery channel, and recover it from the ciphertext and your 24 words.
 
-The CLI is the only client implemented today. We plan one GPUI desktop app in Rust for macOS, Windows and Linux, a SwiftUI app in Swift for iOS, and a Jetpack Compose app in Kotlin for Android. All three will use the same Rust core as the CLI for identity, encryption, sender verification and recovery. [Client architecture](ARCHITECTURE.md#1-repository-and-dependency-boundaries)
+The GPUI desktop app targets macOS, Windows and Linux. It shares the CLI’s Rust core, local identities, contact pins and file formats. SwiftUI and Jetpack Compose mobile clients are planned. [Client architecture](ARCHITECTURE.md#1-repository-and-dependency-boundaries)
 
 Use disposable data while evaluating this development build. Independent review and recovery testing are release gates. Live peer-to-peer delivery, device linking and membership rotation are later milestones. [Roadmap and release gates](ARCHITECTURE.md#9-build-order-release-criteria-and-recovery-vector) · [Security status](SECURITY.md)
 
 Signed files use age’s hybrid ML-KEM-768 + X25519 encryption for everyday access and paper recovery. The CLI handles the larger keys inside contact cards. Sender signatures use Ed25519. This v1 replaces the early classic-only prototype. For an old test installation, recover the same words into a fresh `--home` and exchange new cards. Keep the earlier build if you need to open its signed archives.
 
 ![Alice encrypts field-note.txt for Bob. Bob decrypts parcel.age, sees Alice listed as the verified sender, and reads the original note.](docs/cli-demo.gif)
+
+## Open the desktop app
+
+From the repository root, launch the file desk with Rust installed via rustup.
+
+```sh
+cargo run --locked --release -p mooseoft-desktop
+```
+
+On macOS, build a Finder-launchable local app with its own icon and Open With support.
+
+```sh
+apps/desktop/bundle-macos.sh
+open "target/release/Mooseoft Encrypter.app"
+```
+
+Choose **Set up Mooseoft** or select an existing CLI identity. In **File desk**, protect a file for yourself, prepare a copy for verified colleagues, or open a signed file. **Contacts** handles public card exchange and independent verification. **Identity** shows profiles, public keys and checkpoints. **Advanced** includes plain age encryption, external identity files, paper recovery and the temporary staging limit. A passphrase vault is available during setup or restore.
+
+The desktop launcher accepts a protected file path, `--home` (or `MOOSEOFT_HOME`) and `--identity`. For pipelines, pass `-` as the input and/or `--stdout` for file output. The window handles secrets and sender review. With `--stdout`, exit status 0 means the complete result was written and flushed. Closing the app before that returns a failure status. Archive recovery always saves to a new file. On Linux, GPUI uses X11 or Wayland and Vulkan. Native file dialogs use the desktop portal. The Ubuntu build packages are listed in the [workspace CI workflow](.github/workflows/rust.yml).
 
 ## Build and try it
 
@@ -88,6 +107,7 @@ The CLI writes trust reports and errors to stderr. Exit code 0 means success, 2 
 | `mooseoft-file` | Streaming hybrid age, signed framing, digest and signature checks |
 | `mooseoft-platform` | Device stores, headless vault, staging and conditional file publication |
 | `mooseoft-app` | Profile selection, contact trust, recipient resolution, export policy and recovery |
+| `apps/desktop` | GPUI file desk, onboarding, contact verification and interactive sender review |
 | `apps/cli` | Command parsing, private prompts, streams and terminal output |
 
 ```sh

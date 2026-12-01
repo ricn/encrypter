@@ -1,0 +1,23 @@
+[package]
+name = "mooseoft-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+mooseoft-app.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+rand.workspace = true
+zeroize.workspace = true
+gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
+gpui-component = "=0.5.1"
+gpui-component-assets = "=0.5.1"
+bip39.workspace = true
+async-channel = "2"
+url = "2"
+
+[dev-dependencies]
+gpui = { version = "=0.2.2", features = ["test-support"] }
+tempfile.workspace = true

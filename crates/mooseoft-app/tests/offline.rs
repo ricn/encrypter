@@ -479,3 +479,74 @@ fn staging_limits_apply_to_content_and_to_the_entire_recovered_archive() -> Resu
     assert_eq!(output, inner);
     Ok(())
 }
+
+#[test]
+fn an_open_sender_report_requires_new_approval_after_a_conflict() -> Result<()> {
+    let home = tempdir()?;
+    let replacement_home = tempdir()?;
+    let identity = owner()?;
+    let original = Profile::create(home.path(), "Alice", &identity, pass())?;
+    let device = original.unlock(pass())?;
+    let replacement = Profile::create(replacement_home.path(), "Alice", &identity, pass())?;
+    let update = replacement.introduction(&replacement.unlock(pass())?)?;
+    let mut cipher = Vec::new();
+    original.encrypt(
+        &device,
+        &b"original"[..],
+        Destination::Stream(&mut cipher),
+        "data",
+        &[],
+        true,
+    )?;
+    let daily = ReaderIdentity::daily(&original, &device)?;
+    let mut checked = daily.check_file(cipher.as_slice())?;
+    let mut archive = ReaderIdentity::recovery(&identity, Some(&original))?
+        .check_archive(cipher.as_slice(), &device)?;
+    let destination = home.path().join("restored.age");
+
+    let mut plain = Vec::new();
+    let err = checked
+        .save(Destination::Stream(&mut plain), |report| {
+            report.require_verified()?;
+            // Simulate a contact import in another client while the user is reviewing.
+            original.import(&update, None)?;
+            Ok(())
+        })
+        .unwrap_err();
+    assert!(matches!(err.downcast_ref(), Some(FileError::ReviewChanged)));
+    assert!(plain.is_empty());
+    let err = archive
+        .save(Destination::File(&destination), Report::require_verified)
+        .unwrap_err();
+    assert!(matches!(err.downcast_ref(), Some(FileError::ReviewChanged)));
+    assert!(!destination.exists());
+
+    for report in [checked.report(), archive.report()] {
+        assert!(report.warnings.contains(&WARN_CONFLICT));
+    }
+    assert!(
+        checked
+            .save(Destination::Stream(&mut plain), Report::require_verified)
+            .is_err()
+    );
+    checked.save(Destination::Stream(&mut plain), |_| Ok(()))?;
+    assert_eq!(plain, b"original");
+    archive.save(Destination::File(&destination), |_| Ok(()))?;
+    assert!(destination.is_file());
+
+    // Recovery may start before another window enrolls a profile in the same folder.
+    let clean = tempdir()?;
+    let mut paper = ReaderIdentity::recovery(&identity, None)?
+        .with_recovery_home(Some(clean.path()))
+        .check_file(cipher.as_slice())?;
+    assert!(!paper.report().warnings.contains(&WARN_CONFLICT));
+    Profile::create(clean.path(), "Alice", &identity, pass())?;
+    let mut pending = Vec::new();
+    let err = paper
+        .save(Destination::Stream(&mut pending), |_| Ok(()))
+        .unwrap_err();
+    assert!(matches!(err.downcast_ref(), Some(FileError::ReviewChanged)));
+    assert!(paper.report().warnings.contains(&WARN_CONFLICT));
+    assert!(pending.is_empty());
+    Ok(())
+}
