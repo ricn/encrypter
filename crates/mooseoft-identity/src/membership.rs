@@ -1,4 +1,4 @@
-use crate::{Recovery, SigningKey, check_hex, check_name, digest, fingerprint, signed, x25519};
+use crate::{Recovery, SigningKey, check_hex, check_name, digest, fingerprint, hybrid, signed};
 use age::secrecy::ExposeSecret;
 use anyhow::{Result, ensure};
 use ed25519_dalek::VerifyingKey;
@@ -49,11 +49,11 @@ impl Card {
                 "invalid device key"
             );
         }
+        let mut recipients = HashSet::new();
         for addr in [&state.reading, &state.recovery, &state.wrapping] {
-            ensure!(
-                keys.insert(crate::recipient_bytes(addr)?),
-                "repeated membership key"
-            );
+            addr.parse::<hybrid::Recipient>()
+                .map_err(anyhow::Error::msg)?;
+            ensure!(recipients.insert(addr), "repeated membership key");
         }
         Ok(Self {
             state,
@@ -92,17 +92,17 @@ pub struct Credentials {
 
 pub struct Device {
     credentials: Credentials,
-    reading: x25519::Identity,
+    reading: hybrid::Identity,
 }
 
 impl Credentials {
-    fn wrapping(&self) -> Result<x25519::Identity> {
+    fn wrapping(&self) -> Result<hybrid::Identity> {
         self.wrapping.parse().map_err(anyhow::Error::msg)
     }
 
     pub fn open(self, sealed_reading_key: &[u8], card: &Card) -> Result<Device> {
         ensure!(
-            sealed_reading_key.len() <= 2048,
+            sealed_reading_key.len() <= 4096,
             "oversized reading-key record"
         );
         let bytes = zeroize::Zeroizing::new(age::decrypt(&self.wrapping()?, sealed_reading_key)?);
@@ -126,15 +126,15 @@ impl Device {
         let credentials = Credentials {
             signing: SigningKey::generate(&mut OsRng).to_bytes(),
             management: SigningKey::generate(&mut OsRng).to_bytes(),
-            wrapping: x25519::Identity::generate()
-                .to_string()
+            wrapping: hybrid::Identity::generate()?
+                .to_secret_string()
                 .expose_secret()
                 .to_owned(),
             endpoint: SigningKey::generate(&mut OsRng).to_bytes(),
         };
         let device = Self {
             credentials,
-            reading: x25519::Identity::generate(),
+            reading: hybrid::Identity::generate()?,
         };
         let state = Membership {
             kind: MEMBERSHIP.into(),
@@ -156,7 +156,7 @@ impl Device {
         SigningKey::from_bytes(&self.credentials.signing)
     }
 
-    pub fn reading(&self) -> x25519::Identity {
+    pub fn reading(&self) -> hybrid::Identity {
         self.reading.clone()
     }
 
@@ -167,7 +167,7 @@ impl Device {
     pub fn seal_reading_key(&self) -> Result<Vec<u8>> {
         Ok(age::encrypt(
             &self.credentials.wrapping()?.to_public(),
-            self.reading.to_string().expose_secret().as_bytes(),
+            self.reading.to_secret_string().expose_secret().as_bytes(),
         )?)
     }
 

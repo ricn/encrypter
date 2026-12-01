@@ -1,6 +1,6 @@
-use crate::encrypt_age;
+use crate::encrypt_hybrid_age;
 use anyhow::{Context, Result, ensure};
-use mooseoft_identity::{Card, Device, check_hex, signed};
+use mooseoft_identity::{Card, Device, check_hex, digest, hybrid, signed};
 use rand::{RngCore, rngs::OsRng};
 use serde_tuple::{Deserialize_tuple, Serialize_tuple};
 use sha2::{Digest, Sha256};
@@ -28,8 +28,8 @@ impl Audience {
         Self {
             root: card.fingerprint().into(),
             head: card.head().into(),
-            reading: card.state().reading.clone(),
-            recovery: card.state().recovery.clone(),
+            reading: digest(card.state().reading.as_bytes()),
+            recovery: digest(card.state().recovery.as_bytes()),
             retained,
         }
     }
@@ -102,9 +102,9 @@ pub fn protect(
     );
     let mut audience = BTreeMap::new();
     for card in intended {
-        if let Some(previous) = audience.insert(card.fingerprint(), Audience::new(card, false)) {
+        if let Some((previous, _)) = audience.insert(card.fingerprint(), (card, false)) {
             ensure!(
-                previous.head == card.head(),
+                previous.head() == card.head(),
                 "conflicting recipient snapshots"
             );
         }
@@ -112,23 +112,28 @@ pub fn protect(
     if keep_copy {
         audience
             .entry(sender.fingerprint())
-            .or_insert_with(|| Audience::new(sender, true));
+            .or_insert((sender, true));
     }
-    let audience: Vec<_> = audience.into_values().collect();
     ensure!(
         audience.len() <= MAX_AUDIENCE,
         "too many recipients including retained copy"
     );
     let mut recipients = Vec::new();
-    for entry in &audience {
-        for addr in [&entry.reading, &entry.recovery] {
-            let key = addr.parse().map_err(anyhow::Error::msg)?;
+    for (card, _) in audience.values() {
+        for addr in [&card.state().reading, &card.state().recovery] {
+            let key = addr
+                .parse::<hybrid::Recipient>()
+                .map_err(anyhow::Error::msg)?;
             if !recipients.contains(&key) {
                 recipients.push(key);
             }
         }
     }
-    encrypt_age(&recipients, out, |stream| {
+    let audience = audience
+        .into_values()
+        .map(|(card, retained)| Audience::new(card, retained))
+        .collect();
+    encrypt_hybrid_age(&recipients, out, |stream| {
         stream.write_all(MAGIC)?;
         let mut hash = Sha256::new();
         let mut length = 0u64;
@@ -235,7 +240,7 @@ pub fn verify_into_staging(
         check_hex::<32>(&a.root)?;
         check_hex::<32>(&a.head)?;
         for addr in [&a.reading, &a.recovery] {
-            mooseoft_identity::recipient_bytes(addr)?;
+            check_hex::<32>(addr)?;
         }
         ensure!(
             a.reading != a.recovery && (!a.retained || a.root == manifest.sender),
@@ -244,8 +249,8 @@ pub fn verify_into_staging(
         if a.root == manifest.sender {
             ensure!(
                 a.head == sender.head()
-                    && a.reading == sender.state().reading
-                    && a.recovery == sender.state().recovery,
+                    && a.reading == digest(sender.state().reading.as_bytes())
+                    && a.recovery == digest(sender.state().recovery.as_bytes()),
                 "invalid sender recipient snapshot"
             );
         }
@@ -300,6 +305,40 @@ mod tests {
     }
 
     #[test]
+    fn largest_audience_fits_header_and_signed_record_limits() -> Result<()> {
+        let sender = Recovery::derive(&new_phrase()?)?;
+        let (device, card) = Device::enroll(&sender, "First")?;
+        let mut intended = vec![card.clone()];
+        let mut last = sender;
+        for _ in 1..MAX_AUDIENCE {
+            last = Recovery::derive(&new_phrase()?)?;
+            intended.push(Device::enroll(&last, "Recipient")?.1);
+        }
+        let mut bytes = Vec::new();
+        protect(
+            &b"test"[..],
+            &mut bytes,
+            "test",
+            &card,
+            &device,
+            &intended,
+            true,
+        )?;
+        let header_end = bytes.windows(5).position(|w| w == b"\n--- ").unwrap();
+        let header = std::str::from_utf8(&bytes[..header_end])?;
+        assert_eq!(
+            header
+                .lines()
+                .filter(|l| l.starts_with("-> mlkem768x25519 "))
+                .count(),
+            64
+        );
+        let package = verify_into_staging(open_age(&bytes[..], &last.reading)?, io::sink())?;
+        assert_eq!(package.manifest.audience.len(), MAX_AUDIENCE);
+        Ok(())
+    }
+
+    #[test]
     fn malformed_packages_and_substituted_evidence_are_rejected() -> Result<()> {
         let owner = Recovery::derive(&new_phrase()?)?;
         let (device, card) = Device::enroll(&owner, "Alice")?;
@@ -339,7 +378,7 @@ mod tests {
                 1 => m.hash = "00".repeat(32),
                 2 => m.name = "../outside".into(),
                 3 => m.signing = other.state().signing.clone(),
-                4 => m.audience[0].reading = other.state().reading.clone(),
+                4 => m.audience[0].reading = digest(other.state().reading.as_bytes()),
                 5 => evidence = other.evidence(),
                 _ => m.audience[0].retained = true,
             }

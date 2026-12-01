@@ -1,6 +1,6 @@
 # Security
 
-This repository contains a pre-release prototype. There is currently no production-supported version. Use public fixtures or disposable data when testing. The offline signed formats have received an AI-assisted source review and independent fixture verification. External cryptographic sign-off remains open. [Review and remediation](docs/signed-format-review-2026-11-29.md) · [Threat model](docs/threat-model.md) · [Release gates](ARCHITECTURE.md)
+This repository contains a pre-release prototype. There is currently no production-supported version. Use public fixtures or disposable data when testing. The November source review evaluated the earlier classical prototype. The current hybrid v1 has interoperability and recovery tests. External cryptographic sign-off remains open. [Review and remediation](docs/signed-format-review-2026-11-29.md) · [Threat model](docs/threat-model.md) · [Release gates](ARCHITECTURE.md)
 
 ## Reporting an issue
 
@@ -8,4 +8,4 @@ Use the repository's private vulnerability reporting option if available. Otherw
 
 ## Dependency review
 
-The workspace locks the classical X25519 implementation to the age 0.11 series. The initial dependency check with `cargo deny check advisories` reports two unmaintained build-time transitive dependencies in age's localization macros, `basic-toml` and `proc-macro-error2`. They remain open for release review. [basic-toml advisory](https://rustsec.org/advisories/RUSTSEC-2026-0374.html) · [proc-macro-error2 advisory](https://rustsec.org/advisories/RUSTSEC-2026-0173.html)
+The workspace uses age 0.11 for file framing and streaming, and hpke 0.15 for the X-Wing recipient adapter. Its cryptographic dependencies include RustCrypto x-wing and ml-kem. The release review must cover these dependencies and the adapter. On 1 December 2026, `cargo deny check advisories` reported two unmaintained build dependencies in age’s localization macros and an advisory for curve25519-dalek 4.1.3, which age and Ed25519 still pull in. On that version the arithmetic issue requires a nightly compiler and the AVX-512 backend. The workspace pins stable Rust 1.100.0. The hybrid HPKE path uses curve25519-dalek 5.1.0, which includes the fix. Review the dependency chain and the toolchain used for each packaged release. [basic-toml](https://rustsec.org/advisories/RUSTSEC-2026-0374.html) · [proc-macro-error2](https://rustsec.org/advisories/RUSTSEC-2026-0173.html) · [curve25519-dalek AVX-512 advisory](https://rustsec.org/advisories/RUSTSEC-2026-0620.html)

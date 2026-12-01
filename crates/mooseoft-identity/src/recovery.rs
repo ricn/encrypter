@@ -1,6 +1,5 @@
-use crate::{SigningKey, x25519};
+use crate::{SigningKey, hybrid};
 use anyhow::{Result, ensure};
-use bech32::{Bech32, Hrp};
 use bip39::{Language, Mnemonic};
 use hkdf::Hkdf;
 use rand::{RngCore, rngs::OsRng};
@@ -9,7 +8,7 @@ use zeroize::Zeroizing;
 
 pub struct Recovery {
     pub(crate) root: SigningKey,
-    pub reading: x25519::Identity,
+    pub reading: hybrid::Identity,
 }
 
 pub fn new_phrase() -> Result<Mnemonic> {
@@ -41,13 +40,9 @@ impl Recovery {
         hkdf.expand(b"root-signing-ed25519", key.as_mut())
             .expect("32-byte output");
         let root = SigningKey::from_bytes(&key);
-        hkdf.expand(b"recovery-age-x25519", key.as_mut())
+        hkdf.expand(b"recovery-age-mlkem768x25519", key.as_mut())
             .expect("32-byte output");
-        let encoded = Zeroizing::new(bech32::encode::<Bech32>(
-            Hrp::parse("age-secret-key-")?,
-            key.as_ref(),
-        )?);
-        let reading = encoded.parse().map_err(anyhow::Error::msg)?;
+        let reading = hybrid::Identity::from_seed(&key);
         Ok(Self { root, reading })
     }
 
@@ -65,7 +60,7 @@ mod tests {
     struct Vector {
         mnemonic: String,
         root_public_hex: String,
-        recovery_public_hex: String,
+        recovery_recipient_sha256: String,
         fingerprint: String,
         recovery_recipient: String,
     }
@@ -83,8 +78,8 @@ mod tests {
         assert_eq!(owner.fingerprint(), v.fingerprint);
         assert_eq!(owner.reading.to_public().to_string(), v.recovery_recipient);
         assert_eq!(
-            hex::encode(crate::recipient_bytes(&v.recovery_recipient).unwrap()),
-            v.recovery_public_hex
+            crate::digest(owner.reading.to_public().to_string().as_bytes()),
+            v.recovery_recipient_sha256
         );
         assert!(parse_phrase(&v.mnemonic.replace("art", "abandon")).is_err());
         assert!(parse_phrase("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about").is_err());

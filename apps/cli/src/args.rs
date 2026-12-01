@@ -56,7 +56,7 @@ pub enum Command {
         #[arg(long, requires = "recovery")]
         archive: bool,
     },
-    /// Unsigned native X25519 age interoperability.
+    /// Unsigned native hybrid or classic age interoperability.
     #[command(subcommand)]
     Raw(Raw),
 }
@@ -144,7 +144,7 @@ pub enum Contact {
 
 #[derive(Subcommand)]
 pub enum Raw {
-    /// Encrypt original bytes for standard age X25519 public recipients.
+    /// Encrypt original bytes for native age recipients (all hybrid or all classic).
     Encrypt {
         #[command(flatten)]
         files: Files,
@@ -157,7 +157,7 @@ pub enum Raw {
         files: Files,
         #[command(flatten)]
         staging: Staging,
-        /// Read one native X25519 secret key from an age identity file.
+        /// Read one native hybrid or classic secret key from an age identity file.
         #[arg(long, conflicts_with = "recovery")]
         identity_file: Option<PathBuf>,
         /// Use the paper-derived recovery key.

@@ -4,6 +4,8 @@ Mooseoft is an offline Rust CLI for signing, encrypting and recovering files. Yo
 
 This is a development implementation of the offline milestones. Use disposable data while evaluating it. The architecture lists independent review and recovery gates for production use. Live peer-to-peer delivery, device linking, membership rotation and the graphical clients are later milestones. [Architecture](ARCHITECTURE.md) · [Security status](SECURITY.md)
 
+Signed files use age’s hybrid ML-KEM-768 + X25519 encryption for everyday access and paper recovery. The CLI handles the larger keys inside contact cards. Sender signatures use Ed25519. This v1 replaces the early classic-only prototype. For an old test installation, recover the same words into a fresh `--home` and exchange new cards. Keep the earlier build if you need to open its signed archives.
+
 ![Alice encrypts field-note.txt for Bob. Bob decrypts parcel.age, sees Alice listed as the verified sender, and reads the original note.](docs/cli-demo.gif)
 
 ## Build and try it
@@ -68,11 +70,11 @@ Use `-` as the input or output path for file commands. Signed stdin defaults to 
 Decryption verifies the complete input in private staging before exporting it. The default staging budget is 1 GiB per operation. Set `--max-staging-bytes BYTES` on `decrypt`, `raw decrypt`, or `identity recover --file` to choose a different budget. Signed plaintext export counts the original file bytes. Archive recovery also counts framing and signatures. Allow space for the staged data and the destination copy.
 
 ```sh
-mooseoft raw encrypt report.pdf --recipient age1... --out report.age
+mooseoft raw encrypt report.pdf --recipient age1pq1... --out report.age
 mooseoft raw decrypt report.age --identity-file key.txt --out original.pdf
 ```
 
-Raw mode carries the original bytes and provides age integrity only. It supports native X25519 age identity files containing one key, the active device's reading key, or `raw decrypt --recovery`. Raw encryption wraps exactly the public recipients you supply. A standard age decrypt of a signed file returns the inner package.
+Raw mode carries the original bytes and provides age integrity only. It supports native hybrid or classic X25519 age identity files containing one key, the active device's reading key, or `raw decrypt --recovery`. Raw encryption accepts a single recipient family per file. Classic `age1…` recipients provide classical confidentiality. Go age 1.3 or later can open a signed file with a matching hybrid identity and return the inner package.
 
 The CLI writes trust reports and errors to stderr. Exit code 0 means success, 2 means invalid command syntax, 3 means no matching file key, 4 means the signed audience excludes the active identity, and 5 means sender review is required. Other failures use 1.
 
@@ -81,7 +83,7 @@ The CLI writes trust reports and errors to stderr. Exit code 0 means success, 2 
 | Package | Responsibility |
 | --- | --- |
 | `mooseoft-identity` | Recovery derivation, device credentials, membership proofs and signed records |
-| `mooseoft-file` | Streaming X25519 age, signed framing, digest and signature checks |
+| `mooseoft-file` | Streaming hybrid age, signed framing, digest and signature checks |
 | `mooseoft-platform` | Device stores, headless vault, staging and conditional file publication |
 | `mooseoft-app` | Profile selection, contact trust, recipient resolution, export policy and recovery |
 | `apps/cli` | Command parsing, private prompts, streams and terminal output |
@@ -92,4 +94,4 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --release
 ```
 
-The test suite includes the published identity vector, an archive from Go age, a historical signed package and clean-home recovery. CI runs the workspace tests on macOS, Windows and Linux and exchanges raw files with the reference age CLI. [Identity profile](docs/formats/identity-v1.md) · [Signed package](docs/formats/package-v1.md) · [Threat model](docs/threat-model.md)
+The test suite includes the published identity vector, an archive from Go age, a historical signed package and clean-home recovery. CI runs the workspace tests on macOS, Windows and Linux and exchanges raw files with the reference age CLI for both recipient families. [Identity profile](docs/formats/identity-v1.md) · [Signed package](docs/formats/package-v1.md) · [Threat model](docs/threat-model.md)

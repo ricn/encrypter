@@ -1,6 +1,8 @@
 use crate::*;
 use anyhow::{Context, Result, ensure};
-use mooseoft_file::{VerifiedPackage, encrypt_age, open_age, protect, verify_into_staging};
+use mooseoft_file::{
+    VerifiedPackage, encrypt_age, encrypt_hybrid_age, open_age, protect, verify_into_staging,
+};
 use mooseoft_platform::{lock_home, private_stage};
 use std::{
     fs::File,
@@ -128,7 +130,7 @@ pub struct ReaderIdentity<'a> {
     profile: Option<&'a Profile>,
     fingerprint: String,
     recovery_recipient: String,
-    key: x25519::Identity,
+    key: hybrid::Identity,
     max_staging_bytes: u64,
 }
 
@@ -169,13 +171,14 @@ impl<'a> ReaderIdentity<'a> {
             .role(&self.fingerprint)
             .ok_or(FileError::WrongAudience)?;
         ensure!(
-            role.recovery == self.recovery_recipient,
+            role.recovery == mooseoft_identity::digest(self.recovery_recipient.as_bytes()),
             "incorrect signed recovery recipient"
         );
         if let Some(profile) = self.profile {
             if role.head == profile.card.head() {
                 ensure!(
-                    role.reading == profile.card.state().reading,
+                    role.reading
+                        == mooseoft_identity::digest(profile.card.state().reading.as_bytes()),
                     "incorrect signed account reading recipient"
                 );
             }
@@ -277,7 +280,7 @@ impl<'a> ReaderIdentity<'a> {
                 .map_err(anyhow::Error::msg)?,
         ];
         publish(destination, |out| {
-            encrypt_age(&keys, &mut *out, |w| Ok(io::copy(&mut inner, w)?))?;
+            encrypt_hybrid_age(&keys, &mut *out, |w| Ok(io::copy(&mut inner, w)?))?;
             out.rewind()?;
             verify_into_staging(open(&mut *out, &device.reading())?, io::sink())?;
             Ok(())
@@ -336,7 +339,7 @@ impl<R: Read, W: Write> Read for ArchiveReader<R, W> {
     }
 }
 
-fn open(source: impl Read, key: &x25519::Identity) -> Result<impl Read> {
+fn open(source: impl Read, key: &dyn AgeIdentity) -> Result<impl Read> {
     open_age(source, key).map_err(|e| match e.downcast_ref::<age::DecryptError>() {
         Some(age::DecryptError::NoMatchingKeys) => FileError::WrongKey.into(),
         _ => e,
@@ -348,22 +351,31 @@ pub fn raw_encrypt(
     out: Destination<'_>,
     recipients: &[String],
 ) -> Result<()> {
-    let keys = recipients
-        .iter()
-        .map(|r| r.parse::<x25519::Recipient>().map_err(anyhow::Error::msg))
-        .collect::<Result<Vec<_>>>()?;
-    out.write(|w| encrypt_age(&keys, w, |stream| Ok(io::copy(&mut source, stream)?)))?;
+    let write = |stream: &mut dyn Write| Ok(io::copy(&mut source, stream)?);
+    if recipients.iter().any(|r| r.starts_with("age1pq1")) {
+        let keys = recipients
+            .iter()
+            .map(|r| r.parse::<hybrid::Recipient>().map_err(anyhow::Error::msg))
+            .collect::<Result<Vec<_>>>()?;
+        out.write(|w| encrypt_hybrid_age(&keys, w, write))?;
+    } else {
+        let keys = recipients
+            .iter()
+            .map(|r| r.parse::<x25519::Recipient>().map_err(anyhow::Error::msg))
+            .collect::<Result<Vec<_>>>()?;
+        out.write(|w| encrypt_age(&keys, w, write))?;
+    }
     Ok(())
 }
 
-pub fn raw_decrypt(source: impl Read, out: Destination<'_>, key: &x25519::Identity) -> Result<()> {
+pub fn raw_decrypt(source: impl Read, out: Destination<'_>, key: &dyn AgeIdentity) -> Result<()> {
     raw_decrypt_with_limit(source, out, key, DEFAULT_MAX_STAGING_BYTES)
 }
 
 pub fn raw_decrypt_with_limit(
     source: impl Read,
     out: Destination<'_>,
-    key: &x25519::Identity,
+    key: &dyn AgeIdentity,
     max_staging_bytes: u64,
 ) -> Result<()> {
     let mut stage = StagingFile::new(max_staging_bytes)?;

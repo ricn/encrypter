@@ -34,13 +34,11 @@ fn destination<'a>(path: &'a Path, stdout: &'a mut dyn Write) -> Destination<'a>
 
 fn show(card: &app::Card) {
     println!(
-        "{}\nFingerprint  {}\nGeneration   {}\nHead         {}\nReading key  {}\nRecovery key {}",
+        "{}\nFingerprint  {}\nGeneration   {}\nHead         {}",
         card.state().name,
         card.fingerprint(),
         card.state().generation,
-        card.head(),
-        card.state().reading,
-        card.state().recovery
+        card.head()
     );
 }
 
@@ -54,6 +52,11 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
         Identity::Show => {
             let profile = Profile::select(home, active_id)?;
             show(&profile.card);
+            println!(
+                "Reading key  {}\nRecovery key {}",
+                profile.card.state().reading,
+                profile.card.state().recovery
+            );
             println!(
                 "Profile file  {}",
                 std::path::absolute(profile.path())?.display()
@@ -272,14 +275,14 @@ fn run(cli: Cli) -> Result<()> {
                         .is_none_or(|id| id == &owner.fingerprint()),
                     "recovery words differ from --identity"
                 );
-                owner.reading
+                Box::new(owner.reading)
             } else {
-                terminal::unlock(&active()?)?.reading()
+                Box::new(terminal::unlock(&active()?)?.reading())
             };
             app::raw_decrypt_with_limit(
                 input(&files.input)?,
                 destination(&files.out, &mut stdout.lock()),
-                &key,
+                key.as_ref(),
                 staging.max_staging_bytes,
             )?;
             eprintln!("Raw age decryption complete. Sender unverified.");
@@ -288,17 +291,26 @@ fn run(cli: Cli) -> Result<()> {
     Ok(())
 }
 
-fn external_key(path: PathBuf) -> Result<app::x25519::Identity> {
+fn external_key(path: PathBuf) -> Result<Box<dyn app::AgeIdentity>> {
     let bytes = Zeroizing::new(app::bounded_read(File::open(path)?, 8192)?);
     let mut lines = std::str::from_utf8(&bytes)?
         .lines()
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.starts_with('#'));
-    let key = lines
-        .next()
-        .context("missing age identity")?
-        .parse()
-        .map_err(anyhow::Error::msg)?;
+    let encoded = lines.next().context("missing age identity")?;
+    let key: Box<dyn app::AgeIdentity> = if encoded.starts_with("AGE-SECRET-KEY-PQ-1") {
+        Box::new(
+            encoded
+                .parse::<app::hybrid::Identity>()
+                .map_err(anyhow::Error::msg)?,
+        )
+    } else {
+        Box::new(
+            encoded
+                .parse::<app::x25519::Identity>()
+                .map_err(anyhow::Error::msg)?,
+        )
+    };
     ensure!(
         lines.next().is_none(),
         "expected a single native age identity"

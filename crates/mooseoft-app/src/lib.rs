@@ -2,11 +2,11 @@
 mod contacts;
 mod files;
 mod profile;
-pub use age::secrecy::SecretString;
+pub use age::{Identity as AgeIdentity, secrecy::SecretString};
 pub use contacts::*;
 pub use files::*;
 pub use mooseoft_identity::{
-    Card, Device, Recovery, new_phrase, parse_fingerprint, parse_phrase, x25519,
+    Card, Device, Recovery, hybrid, new_phrase, parse_fingerprint, parse_phrase, x25519,
 };
 pub use mooseoft_platform::{bounded_read, default_home, publish};
 pub use profile::*;

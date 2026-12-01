@@ -1,4 +1,5 @@
 //! Recovery profile and root-authorized, single-device membership records.
+pub mod hybrid;
 mod membership;
 mod recovery;
 pub mod signed;
@@ -57,6 +58,11 @@ pub fn recipient_bytes(address: &str) -> Result<[u8; 32]> {
     let point: [u8; 32] = bytes
         .try_into()
         .map_err(|_| anyhow::anyhow!("invalid X25519 key length"))?;
+    validate_coordinate(&point)?;
+    Ok(point)
+}
+
+fn validate_coordinate(point: &[u8; 32]) -> Result<()> {
     // age includes the exact recipient bytes in its key derivation. Require a
     // unique little-endian field encoding (u < 2^255 - 19) for each coordinate.
     const FIELD_MODULUS: [u8; 32] = {
@@ -71,10 +77,10 @@ pub fn recipient_bytes(address: &str) -> Result<[u8; 32]> {
     );
     // A fixed, public scalar suffices to reject non-contributory points.
     ensure!(
-        x25519_dalek::x25519([42; 32], point) != [0; 32],
+        x25519_dalek::x25519([42; 32], *point) != [0; 32],
         "invalid low-order X25519 public key"
     );
-    Ok(point)
+    Ok(())
 }
 
 #[cfg(test)]

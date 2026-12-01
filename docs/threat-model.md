@@ -4,6 +4,10 @@ The asset is an original file shared with named people or kept for the owner. Th
 
 The CLI uses an independently verified root pin, signed device membership and a device signature over the content and audience. A self-consistent contact can belong to an impostor. A cached card is only as current as the updates the sender received. Signed evidence establishes no trusted signing time. A recipient can retain, redistribute or re-encrypt plaintext. A recovered membership generation must be reconciled explicitly with contacts that already have a pin.
 
+## Quantum threat
+
+Signed v1 protects stored files against collection for later decryption using age’s hybrid ML-KEM-768 + X25519 recipient. The same rule applies to reading, recovery, retained-sender and replacement-device copies. An ordinary device uses a separate hybrid key to open its sealed reading identity. Long-term quantum confidentiality depends on ML-KEM-768 and the symmetric primitives. Access to an authorized private key still exposes files addressed to it. Ed25519 signatures authenticate files and contact memberships under classical assumptions. A future ability to forge them would allow impersonation and substitution of recipient keys on future sends. The explicit classic raw mode provides classical confidentiality. [age hybrid format](https://c2sp.org/age#the-mlkem768-x25519-ie-x-wing-hybrid-post-quantum-recipient-type)
+
 ## Local protection
 
 On macOS, device credentials use a generic password item in the user's Keychain. On Linux, the user session's Secret Service stores the credentials. Both use the service name `com.mooseoft.encrypter.device.v1` and a fingerprint/generation account identifier. On Windows, user-scoped DPAPI seals the credentials with the fingerprint/generation as optional entropy. The explicit headless fallback is a separate age scrypt vault with write cost and maximum accepted log work factor 17. The account reading secret is independently age-encrypted to the device's wrapping key. The daily record contains device credentials and the sealed reading key. Paper words and paper-derived private keys exist only during setup or recovery.

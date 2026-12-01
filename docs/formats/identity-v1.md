@@ -9,9 +9,9 @@ HKDF-Extract uses SHA-256 with the seed as input key material and the UTF-8 salt
 | HKDF info | Use |
 | --- | --- |
 | `root-signing-ed25519` | Ed25519 signing seed |
-| `recovery-age-x25519` | Raw native age X25519 identity secret, before standard scalar processing |
+| `recovery-age-mlkem768x25519` | Native age hybrid identity seed (32 bytes, used directly as the X-Wing private seed) |
 
-The identity fingerprint is SHA-256 over the UTF-8 string `Mooseoft Encrypter identity fingerprint v1`, one zero byte and the raw 32-byte Ed25519 root public key. Stable machine-readable identifiers use full lowercase hexadecimal. The recovery recipient uses standard lowercase age Bech32 encoding. The English words alone reproduce both keys. [Public test vector](../../testdata/identity/recovery-v1.json)
+The identity fingerprint is SHA-256 over the UTF-8 string `Mooseoft Encrypter identity fingerprint v1`, one zero byte and the raw 32-byte Ed25519 root public key. Stable machine-readable identifiers use full lowercase hexadecimal. The recovery recipient uses standard lowercase age Bech32 encoding beginning with `age1pq1`. The English words alone reproduce both keys. [Public test vector](../../testdata/identity/recovery-v1.json)
 
 ## Signed record encoding
 
@@ -19,7 +19,7 @@ All signed payloads in this offline profile are fixed-length, definite CBOR arra
 
 ## Single-device membership
 
-All Mooseoft X25519 recipient fields use the canonical 32-byte little-endian encoding of a coordinate in the range `0 <= u < 2^255 - 19`. Reject low-order inputs and noncanonical coordinates on import. The exact recipient bytes participate in age key derivation.
+The reading, recovery and wrapping fields contain canonical lowercase Bech32 hybrid recipients with HRP `age1pq`. Each decodes to 1,216 bytes, an ML-KEM-768 public key (1,184 bytes) followed by an X25519 coordinate (32 bytes, little-endian). Validate the ML-KEM encoding and require a canonical, contributory X25519 coordinate. The private identity string uses uppercase Bech32 with HRP `AGE-SECRET-KEY-PQ-` and contains the 32-byte seed. The device stores its reading identity string inside an age file encrypted to its independent hybrid wrapping key. [age recipient specification](https://c2sp.org/age#the-mlkem768-x25519-ie-x-wing-hybrid-post-quantum-recipient-type)
 
 The root signs the following array. All fields are CBOR text. The offline profile implements the root-authorized starting state of each generation.
 
@@ -42,4 +42,4 @@ The authorized device signing key signs this array.
 
 Times are unsigned Unix seconds. The validity interval is half-open and lasts exactly 2,592,000 seconds. Evidence is the full root-signed membership record in hexadecimal. Verify both signatures before accepting the card. Import preserves local names and verifies future issue times. Use a separately confirmed root pin for sending. Importing the same head can refresh its validity. A different root-signed head for a known identity records a conflict, including when discovered inside an eligible signed file. Resolution selects the independently confirmed tuple from the retained records. If a storage limit prevents retaining new evidence, persist the conflict and the previously selected checkpoint before returning. A signed file alone cannot supply a freshness assertion for new encryption.
 
-This profile has no network addresses. The signed formats are development formats. The review record describes the source assessment, regression tests, and outstanding release work. [Signed format review](../signed-format-review-2026-11-29.md)
+This profile has no network addresses. The signed formats are development formats. The November review covers the earlier classical prototype. Independent review of the hybrid profile remains open. [Signed format review](../signed-format-review-2026-11-29.md)
