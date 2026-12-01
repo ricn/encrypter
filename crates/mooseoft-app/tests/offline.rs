@@ -741,3 +741,41 @@ fn changed_source_link_aborts_collection_encryption_before_publication() -> Resu
     assert!(!out.exists());
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn plans_a_deep_tree_with_a_small_file_descriptor_limit() -> Result<()> {
+    use std::{path::PathBuf, process::Command};
+    const CHILD: &str = "MOOSEOFT_TEST_DEEP_TREE";
+    if let Some(path) = std::env::var_os(CHILD) {
+        let collection = Collection::from_paths(&[PathBuf::from(path)])?;
+        assert_eq!((collection.file_count(), collection.byte_length()), (1, 4));
+        return Ok(());
+    }
+
+    let root = tempdir()?;
+    let mut leaf = root.path().to_owned();
+    for _ in 0..127 {
+        leaf.push("d");
+    }
+    fs::create_dir_all(&leaf)?;
+    fs::write(leaf.join("file"), b"deep")?;
+    // Only the child gets a lower soft limit. Parallel tests and fixture cleanup
+    // retain the test runner's original descriptor budget.
+    let output = Command::new("sh")
+        .args(["-c", r#"ulimit -n 64 && exec "$@""#, "sh"])
+        .arg(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "plans_a_deep_tree_with_a_small_file_descriptor_limit",
+            "--nocapture",
+        ])
+        .env(CHILD, root.path())
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}

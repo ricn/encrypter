@@ -8,7 +8,9 @@ publish.workspace = true
 [dependencies]
 age.workspace = true
 anyhow.workspace = true
+cap-std = "3"
 directories.workspace = true
+rand.workspace = true
 serde.workspace = true
 tempfile.workspace = true
 zeroize.workspace = true
@@ -20,7 +22,15 @@ keyring = { workspace = true, features = ["apple-native"] }
 keyring = { workspace = true, features = ["sync-secret-service", "crypto-rust", "vendored"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_Storage_FileSystem"] }
+remove_dir_all = "1"
+windows-sys = { version = "0.61", features = [
+    "Wdk_Storage_FileSystem", "Wdk_Foundation", "Win32_Security_Authorization",
+    "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_IO",
+    "Win32_System_SystemServices",
+] }
 
 [target.'cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))'.dependencies]
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process"] }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+libc = "0.2"

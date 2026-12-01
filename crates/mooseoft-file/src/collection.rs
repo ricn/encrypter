@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use cap_fs_ext::DirExt;
 use cap_std::{
     ambient_authority,
-    fs::{Dir, DirBuilder, OpenOptions},
+    fs::{Dir, OpenOptions},
 };
 use caseless::Caseless;
 use std::{
@@ -64,11 +64,25 @@ impl CollectionIndex {
     /// The caller supplies the complete authenticated tar payload and its signed length.
     pub fn read(source: impl Read, length: u64) -> Result<Self> {
         let mut archive = Archive::new(source);
+        let index = Self::index_entries(archive.entries()?, length)?;
+        Self::check_trailer(archive.into_inner())?;
+        Ok(index)
+    }
+
+    /// Skip over authenticated file bodies when the payload is a seekable staging file.
+    pub fn read_seekable(source: impl Read + Seek, length: u64) -> Result<Self> {
+        let mut archive = Archive::new(source);
+        let index = Self::index_entries(archive.entries_with_seek()?, length)?;
+        Self::check_trailer(archive.into_inner())?;
+        Ok(index)
+    }
+
+    fn index_entries<R: Read>(entries: tar::Entries<'_, R>, length: u64) -> Result<Self> {
         let mut builder = IndexBuilder::default();
         let mut long_name = None;
         let mut end = 0;
         // Handle the one supported GNU extension ourselves to bound its allocation.
-        for entry in archive.entries()?.raw(true) {
+        for entry in entries.raw(true) {
             let mut entry = entry?;
             let offset = entry.raw_file_position();
             let size = entry.size();
@@ -101,28 +115,38 @@ impl CollectionIndex {
             };
             builder.add(path, offset, kind.is_file().then_some(size))?;
         }
-        // tar consumes the first zero header. Require the complete second one and no suffix.
+        // The iterator consumed the first zero header.
         ensure!(
             long_name.is_none() && length.checked_sub(end) == Some(1024),
-            "invalid end of collection"
-        );
-        let mut last = [0; 512];
-        let mut source = archive.into_inner();
-        source.read_exact(&mut last)?;
-        ensure!(
-            last == [0; 512] && source.read(&mut [0])? == 0,
             "invalid end of collection"
         );
         Ok(builder.finish())
     }
 
+    fn check_trailer(mut source: impl Read) -> Result<()> {
+        let mut last = [0; 512];
+        source.read_exact(&mut last)?;
+        ensure!(
+            last == [0; 512] && source.read(&mut [0])? == 0,
+            "invalid end of collection"
+        );
+        Ok(())
+    }
+
     /// Destination must be a newly created private staging directory.
     pub fn extract_into(&self, source: &mut File, directory: &Path) -> Result<()> {
-        let base = Dir::open_ambient_dir(directory, ambient_authority())?;
+        self.extract_into_dir(
+            source,
+            &Dir::open_ambient_dir(directory, ambient_authority())?,
+        )
+    }
+
+    /// Write relative to the private directory opened by the publisher.
+    pub fn extract_into_dir(&self, source: &mut File, base: &Dir) -> Result<()> {
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
-        let mut folder = DirBuilder::new();
-        folder.recursive(false);
+        #[cfg(not(windows))]
+        let mut folder = cap_std::fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use cap_std::fs::{DirBuilderExt, OpenOptionsExt};
@@ -130,7 +154,7 @@ impl CollectionIndex {
             folder.mode(0o700);
         }
         for entry in &self.entries {
-            let (parent, name) = entry_parent(&base, &entry.path)?;
+            let (parent, name) = entry_parent(base, &entry.path)?;
             if let Some(size) = entry.size {
                 source.seek(SeekFrom::Start(entry.offset))?;
                 let mut file = parent
@@ -142,9 +166,13 @@ impl CollectionIndex {
                 );
                 file.sync_all()?;
             } else {
-                parent
-                    .create_dir_with(name, &folder)
-                    .with_context(|| format!("create folder {}", entry.path))?;
+                #[cfg(windows)]
+                let created = fs_at::OpenOptions::default()
+                    .create_new(true)
+                    .mkdir_at(&parent.into_std_file(), name);
+                #[cfg(not(windows))]
+                let created = parent.create_dir_with(name, &folder);
+                created.with_context(|| format!("create folder {}", entry.path))?;
             }
         }
         Ok(())
@@ -237,6 +265,47 @@ mod tests {
             tar.append(&h, io::empty()).unwrap();
         }
         tar.into_inner().unwrap()
+    }
+
+    #[test]
+    fn seekable_index_reads_headers_and_trailer_and_skips_member_data() -> Result<()> {
+        struct CountReads {
+            data: io::Cursor<Vec<u8>>,
+            bytes_read: usize,
+        }
+        impl Read for CountReads {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let read = self.data.read(buf)?;
+                self.bytes_read += read;
+                Ok(read)
+            }
+        }
+        impl Seek for CountReads {
+            fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+                self.data.seek(pos)
+            }
+        }
+
+        let mut tar = Builder::new(Vec::new());
+        let mut header = Header::new_gnu();
+        let size = 1024 * 1024 + 1;
+        header.set_size(size);
+        tar.append_data(&mut header, "member", io::repeat(7).take(size))?;
+        let data = tar.into_inner()?;
+        let length = data.len() as u64;
+        let mut reader = CountReads {
+            data: io::Cursor::new(data),
+            bytes_read: 0,
+        };
+        let index = CollectionIndex::read_seekable(&mut reader, length)?;
+        assert_eq!(index.entries()[0].path(), "member");
+        assert_eq!(index.byte_length(), size);
+        assert_eq!(reader.bytes_read, 3 * 512);
+
+        reader.data.get_mut().truncate(4096);
+        reader.rewind()?;
+        assert!(CollectionIndex::read_seekable(&mut reader, length).is_err());
+        Ok(())
     }
 
     #[test]

@@ -263,7 +263,7 @@ impl<'a> ReaderIdentity<'a> {
         let mut stage = stage.into_reader()?;
         let collection = package
             .is_collection()
-            .then(|| CollectionIndex::read(&mut stage, package.manifest.length))
+            .then(|| CollectionIndex::read_seekable(&mut stage, package.manifest.length))
             .transpose()?;
         Ok(CheckedExport {
             report,
@@ -469,7 +469,9 @@ impl CheckedExport {
             match destination {
                 Destination::Directory(path) => {
                     let collection = self.collection.as_ref().context("expected a collection")?;
-                    publish_directory(path, |tree| collection.extract_into(&mut self.stage, tree))
+                    publish_directory(path, |tree| {
+                        collection.extract_into_dir(&mut self.stage, tree)
+                    })
                 }
                 Destination::File(path) => publish(path, |out| {
                     io::copy(&mut self.stage, out)?;

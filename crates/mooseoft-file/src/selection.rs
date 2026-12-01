@@ -63,10 +63,10 @@ impl Collection {
                     None => bases[base].try_clone()?,
                 };
                 bases[base] = folder;
-                plan.children(&bases[base], base, "")?;
+                plan.walk(&bases[base], base, None)?;
             } else {
                 let basename = basename.context("choose a named folder when combining inputs")?;
-                plan.visit(&bases[base], base, "", basename)?;
+                plan.walk(&bases[base], base, Some(basename))?;
             }
         }
         let index = plan.index.finish();
@@ -167,20 +167,42 @@ struct Plan {
 }
 
 impl Plan {
-    fn children(&mut self, dir: &Dir, base: usize, prefix: &str) -> Result<()> {
-        for item in dir.entries()? {
-            let name = item?.file_name();
-            self.visit(
-                dir,
-                base,
-                prefix,
-                name.to_str().context("collection names must be UTF-8")?,
-            )?;
+    fn walk(&mut self, root: &Dir, base: usize, selected: Option<&str>) -> Result<()> {
+        let mut pending = Vec::new();
+        if let Some(name) = selected {
+            self.visit(root, base, "", name, &mut pending)?;
+        } else {
+            pending.push(String::new());
+        }
+        while let Some(prefix) = pending.pop() {
+            let dir = if prefix.is_empty() {
+                root.try_clone()?
+            } else {
+                let (parent, name) = entry_parent(root, &prefix)?;
+                parent.open_dir_nofollow(name)?
+            };
+            for item in dir.entries()? {
+                let name = item?.file_name();
+                self.visit(
+                    &dir,
+                    base,
+                    &prefix,
+                    name.to_str().context("collection names must be UTF-8")?,
+                    &mut pending,
+                )?;
+            }
         }
         Ok(())
     }
 
-    fn visit(&mut self, dir: &Dir, base: usize, prefix: &str, name: &str) -> Result<()> {
+    fn visit(
+        &mut self,
+        dir: &Dir,
+        base: usize,
+        prefix: &str,
+        name: &str,
+        pending: &mut Vec<String>,
+    ) -> Result<()> {
         // Validate the native component before joining it into an archive path.
         crate::check_basename(name)
             .with_context(|| format!("unsupported collection name {name:?}"))?;
@@ -208,7 +230,7 @@ impl Plan {
             .add(path.clone(), 0, meta.is_file().then_some(meta.len()))?;
         self.origins.push(base);
         if meta.is_dir() {
-            self.children(&dir.open_dir_nofollow(name)?, base, &path)?;
+            pending.push(path);
         }
         Ok(())
     }
