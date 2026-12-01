@@ -1,0 +1,182 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod contacts;
+mod desktop;
+mod file_view;
+mod files;
+mod identicon;
+mod identity;
+mod output;
+mod progress;
+mod ui;
+mod views;
+mod workspace;
+
+use clap::Parser;
+use desktop::Desktop;
+use gpui::{prelude::*, *};
+use gpui_component::Root;
+use output::StdoutExport;
+use std::{path::PathBuf, process::ExitCode, sync::Arc};
+
+#[derive(Parser, Clone)]
+#[command(version, about = "Mooseoft's offline desktop file workspace")]
+struct Launch {
+    /// Open a signed file, or use - to read the next file operation from stdin.
+    file: Option<PathBuf>,
+    /// Use a different local profile directory.
+    #[arg(long, env = "MOOSEOFT_HOME")]
+    home: Option<PathBuf>,
+    /// Select this identity's full fingerprint.
+    #[arg(long, value_parser = mooseoft_app::parse_fingerprint)]
+    identity: Option<String>,
+    /// Write file-operation results to stdout instead of opening a Save dialog.
+    #[arg(long)]
+    stdout: bool,
+}
+
+actions!(
+    mooseoft,
+    [
+        OpenProtected,
+        ProtectFile,
+        PrepareShare,
+        CheckSelected,
+        SenderReport,
+        Quit
+    ]
+);
+fn main() -> ExitCode {
+    let args = Launch::parse();
+    let pipeline = args.stdout.then(|| Arc::new(StdoutExport::default()));
+    let primary_output = pipeline.clone();
+    let app = Application::new().with_assets(ui::Art);
+    let (sender, open_files) = async_channel::unbounded();
+    app.on_open_urls(move |urls| {
+        for url in urls {
+            if let Some(path) = url::Url::parse(&url)
+                .ok()
+                .and_then(|u| u.to_file_path().ok())
+            {
+                let _ = sender.try_send(path);
+            }
+        }
+    });
+    app.run(move |cx| {
+        ui::theme(cx);
+        let modifier = if cfg!(target_os = "macos") {
+            "cmd"
+        } else {
+            "ctrl"
+        };
+        cx.bind_keys([
+            KeyBinding::new(&format!("{modifier}-o"), OpenProtected, None),
+            KeyBinding::new(&format!("{modifier}-n"), ProtectFile, None),
+            KeyBinding::new(&format!("{modifier}-shift-n"), PrepareShare, None),
+            KeyBinding::new(&format!("{modifier}-q"), Quit, None),
+        ]);
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.set_menus(vec![
+            Menu {
+                name: "Mooseoft".into(),
+                items: vec![MenuItem::action("Quit Mooseoft", Quit)],
+            },
+            Menu {
+                name: "File".into(),
+                items: vec![
+                    MenuItem::action("Protect a file", ProtectFile),
+                    MenuItem::action("Prepare a file to share", PrepareShare),
+                    MenuItem::action("Open protected file…", OpenProtected),
+                    MenuItem::separator(),
+                    MenuItem::action("Check selected file and sender", CheckSelected),
+                    MenuItem::action("Read sender report…", SenderReport),
+                ],
+            },
+            Menu {
+                name: "Edit".into(),
+                items: vec![
+                    MenuItem::os_action("Undo", gpui_component::input::Undo, OsAction::Undo),
+                    MenuItem::os_action("Redo", gpui_component::input::Redo, OsAction::Redo),
+                    MenuItem::separator(),
+                    MenuItem::os_action("Cut", gpui_component::input::Cut, OsAction::Cut),
+                    MenuItem::os_action("Copy", gpui_component::input::Copy, OsAction::Copy),
+                    MenuItem::os_action("Paste", gpui_component::input::Paste, OsAction::Paste),
+                    MenuItem::os_action(
+                        "Select all",
+                        gpui_component::input::SelectAll,
+                        OsAction::SelectAll,
+                    ),
+                ],
+            },
+        ]);
+        let mut initial = args.clone();
+        if initial.file.is_none() {
+            initial.file = open_files.try_recv().ok();
+        }
+        if let Some(output) = primary_output.clone() {
+            // AppKit can terminate the process directly without returning from run().
+            cx.on_app_quit(move |_| {
+                let output = output.clone();
+                async move {
+                    if !output.complete() {
+                        std::process::exit(1);
+                    }
+                }
+            })
+            .detach();
+        }
+        open_workspace(initial, primary_output, cx);
+        cx.spawn(async move |cx| {
+            while let Ok(path) = open_files.recv().await {
+                let launch = Launch {
+                    file: Some(path),
+                    stdout: false,
+                    ..args.clone()
+                };
+                cx.update(|cx| open_workspace(launch, None, cx))?;
+            }
+            Ok::<(), anyhow::Error>(())
+        })
+        .detach_and_log_err(cx);
+        cx.on_window_closed(|cx| {
+            if cx.windows().is_empty() {
+                cx.quit()
+            }
+        })
+        .detach();
+        cx.activate(true);
+    });
+    if pipeline.is_none_or(|output| output.complete()) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn open_workspace(args: Launch, output: Option<Arc<StdoutExport>>, cx: &mut App) {
+    let bounds = Bounds::centered(None, size(px(1010.), px(730.)), cx);
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(570.), px(440.))),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Mooseoft Encrypter".into()),
+                ..if cfg!(target_os = "macos") {
+                    gpui_component::TitleBar::title_bar_options()
+                } else {
+                    Default::default()
+                }
+            }),
+            app_id: Some("com.mooseoft.encrypter".into()),
+            ..Default::default()
+        },
+        move |w, cx| {
+            let view = cx.new(|cx| Desktop::new(args, output, w, cx));
+            cx.new(|cx| Root::new(view, w, cx))
+        },
+    )
+    .expect("open Mooseoft window");
+}
+
+#[cfg(test)]
+mod tests;

@@ -7,12 +7,15 @@ use mooseoft_platform::{lock_home, private_stage};
 use std::{
     fs::File,
     io::{self, Read, Seek, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 use thiserror::Error;
 
 /// Per operation, for unverified data spooled to temporary disk.
 pub const DEFAULT_MAX_STAGING_BYTES: u64 = 1024 * 1024 * 1024;
+pub const WARN_CONFLICT: &str = "Identity state conflicted; verification required";
+pub const WARN_UNVERIFIED: &str = "Valid signature from an unverified identity";
+pub const WARN_HISTORICAL: &str = "Valid signature; historical device status uncertain";
 
 #[derive(Debug, Error)]
 pub enum FileError {
@@ -22,6 +25,8 @@ pub enum FileError {
     WrongAudience,
     #[error("sender review required before export")]
     ReviewRequired,
+    #[error("Sender details have changed. Review the updated report before saving this file.")]
+    ReviewChanged,
 }
 
 pub enum Destination<'a> {
@@ -42,7 +47,10 @@ impl Destination<'_> {
     }
 }
 
+#[derive(PartialEq, Eq)]
 pub struct Report {
+    pub name: String,
+    pub length: u64,
     pub fingerprint: String,
     pub trusted_name: Option<String>,
     pub signing_device: String,
@@ -128,8 +136,7 @@ impl Profile {
 
 pub struct ReaderIdentity<'a> {
     profile: Option<&'a Profile>,
-    fingerprint: String,
-    recovery_recipient: String,
+    reviewer: ReviewIdentity,
     key: hybrid::Identity,
     max_staging_bytes: u64,
 }
@@ -139,14 +146,24 @@ impl<'a> ReaderIdentity<'a> {
         device.validate(&profile.card)?;
         Ok(Self {
             profile: Some(profile),
-            fingerprint: profile.card.fingerprint().into(),
-            recovery_recipient: profile.card.state().recovery.clone(),
+            reviewer: ReviewIdentity {
+                home: Some(profile.home.clone()),
+                profile_required: true,
+                fingerprint: profile.card.fingerprint().into(),
+                recovery_digest: mooseoft_identity::digest(
+                    profile.card.state().recovery.as_bytes(),
+                ),
+            },
             key: device.reading(),
             max_staging_bytes: DEFAULT_MAX_STAGING_BYTES,
         })
     }
 
-    pub fn recovery(owner: Recovery, profile: Option<&'a Profile>) -> Result<Self> {
+    pub fn recovery(
+        owner: impl std::borrow::Borrow<Recovery>,
+        profile: Option<&'a Profile>,
+    ) -> Result<Self> {
+        let owner = owner.borrow();
         let fingerprint = owner.fingerprint();
         ensure!(
             profile.is_none_or(|p| p.card.fingerprint() == fingerprint),
@@ -154,9 +171,15 @@ impl<'a> ReaderIdentity<'a> {
         );
         Ok(Self {
             profile,
-            fingerprint,
-            recovery_recipient: owner.reading.to_public().to_string(),
-            key: owner.reading,
+            reviewer: ReviewIdentity {
+                home: profile.map(|p| p.home.clone()),
+                profile_required: profile.is_some(),
+                fingerprint,
+                recovery_digest: mooseoft_identity::digest(
+                    owner.reading.to_public().to_string().as_bytes(),
+                ),
+            },
+            key: owner.reading.clone(),
             max_staging_bytes: DEFAULT_MAX_STAGING_BYTES,
         })
     }
@@ -166,15 +189,113 @@ impl<'a> ReaderIdentity<'a> {
         self
     }
 
-    fn assess(&self, package: &VerifiedPackage) -> Result<Report> {
+    /// Paper-only recovery can pick up trust records enrolled while its report is open.
+    pub fn with_recovery_home(mut self, home: Option<&Path>) -> Self {
+        if self.reviewer.home.is_none() {
+            self.reviewer.home = home.map(Path::to_owned);
+        }
+        self
+    }
+
+    pub fn decrypt(
+        &self,
+        source: impl Read,
+        out: Destination<'_>,
+        review: impl FnOnce(&Report) -> Result<()>,
+    ) -> Result<Report> {
+        let mut checked = self.check_file(source)?;
+        checked.save(out, review)?;
+        Ok(checked.report)
+    }
+
+    /// Keep a completely verified file private while the user reviews the sender and chooses a destination.
+    pub fn check_file(&self, source: impl Read) -> Result<CheckedExport> {
+        let mut stage = StagingFile::new(self.max_staging_bytes)?;
+        let package = verify_into_staging(open(source, &self.key)?, &mut stage)?;
+        Ok(CheckedExport {
+            report: self.reviewer.assess(&package)?.0,
+            reviewer: self.reviewer.clone(),
+            package,
+            stage: stage.into_reader()?,
+            archive: None,
+        })
+    }
+
+    /// Preserve every signed byte of the original inner package across a restore.
+    pub fn recover_archive(
+        &self,
+        source: impl Read,
+        destination: &Path,
+        device: &Device,
+        review: impl FnOnce(&Report) -> Result<()>,
+    ) -> Result<Report> {
+        let mut checked = self.check_archive(source, device)?;
+        checked.save(Destination::File(destination), review)?;
+        Ok(checked.report)
+    }
+
+    pub fn check_archive(&self, source: impl Read, device: &Device) -> Result<CheckedExport> {
+        let profile = self
+            .profile
+            .context("restore an identity before creating a personal archive")?;
+        device.validate(&profile.card)?;
+        let mut inner = StagingFile::new(self.max_staging_bytes)?;
+        let archive = ArchiveReader {
+            source: open(source, &self.key)?,
+            staging: &mut inner,
+        };
+        let package = verify_into_staging(archive, io::sink())?;
+        let report = self.reviewer.assess(&package)?.0;
+        let stage = inner.into_reader()?;
+        let keys = [
+            device.reading().to_public(),
+            profile
+                .card
+                .state()
+                .recovery
+                .parse()
+                .map_err(anyhow::Error::msg)?,
+        ];
+        Ok(CheckedExport {
+            report,
+            reviewer: self.reviewer.clone(),
+            package,
+            stage,
+            archive: Some((keys, device.reading())),
+        })
+    }
+}
+
+// Only public evidence and the location of the reader's trust records are needed after verification.
+#[derive(Clone)]
+struct ReviewIdentity {
+    home: Option<PathBuf>,
+    profile_required: bool,
+    fingerprint: String,
+    recovery_digest: String,
+}
+
+impl ReviewIdentity {
+    fn assess(&self, package: &VerifiedPackage) -> Result<(Report, Option<File>)> {
+        // Contact imports and branch confirmations take this same lock.
+        let (current, guard) = match self.home.as_deref() {
+            Some(home)
+                if self.profile_required || Profile::find(home, &self.fingerprint)?.is_some() =>
+            {
+                let guard = lock_home(home)?;
+                (Some(Profile::load(home, &self.fingerprint)?), Some(guard))
+            }
+            _ => (None, None),
+        };
+        let profile = current.as_ref();
         let role = package
             .role(&self.fingerprint)
             .ok_or(FileError::WrongAudience)?;
         ensure!(
-            role.recovery == mooseoft_identity::digest(self.recovery_recipient.as_bytes()),
+            role.recovery == self.recovery_digest,
             "incorrect signed recovery recipient"
         );
-        if let Some(profile) = self.profile {
+        if let (Some(profile), Some(guard)) = (profile, guard.as_ref()) {
             if role.head == profile.card.head() {
                 ensure!(
                     role.reading
@@ -182,25 +303,22 @@ impl<'a> ReaderIdentity<'a> {
                     "incorrect signed account reading recipient"
                 );
             }
-            profile.observe_sender(&package.sender)?;
+            profile.observe_sender_locked(&package.sender, guard)?;
         }
-        let book = self
-            .profile
+        let book = profile
             .map(Profile::contacts)
             .transpose()?
             .unwrap_or_default();
         let sender = &package.sender;
         let contact = book.by_root(sender.fingerprint());
-        let own = self
-            .profile
-            .filter(|p| p.card.fingerprint() == sender.fingerprint());
+        let own = profile.filter(|p| p.card.fingerprint() == sender.fingerprint());
         let mut warnings = Vec::new();
         if contact.is_some_and(Contact::conflicted)
             || book
                 .by_root(&self.fingerprint)
                 .is_some_and(Contact::conflicted)
         {
-            warnings.push("Identity state conflicted; verification required");
+            warnings.push(WARN_CONFLICT);
         }
         let trusted_name = if let Some(p) = own {
             Some(p.card.state().name.clone())
@@ -210,7 +328,7 @@ impl<'a> ReaderIdentity<'a> {
             contact.filter(|c| c.pinned()).map(|c| c.alias.clone())
         };
         if trusted_name.is_none() {
-            warnings.push("Valid signature from an unverified identity");
+            warnings.push(WARN_UNVERIFIED);
         }
         let current = if let Some(p) = own {
             p.card.head() == sender.head()
@@ -222,70 +340,78 @@ impl<'a> ReaderIdentity<'a> {
             false
         };
         if !current {
-            warnings.push("Valid signature; historical device status uncertain");
+            warnings.push(WARN_HISTORICAL);
         }
-        Ok(Report {
-            fingerprint: sender.fingerprint().into(),
-            trusted_name,
-            signing_device: sender.state().signing.clone(),
-            head: sender.head().into(),
-            retained_copy: role.retained,
-            warnings,
-        })
+        Ok((
+            Report {
+                name: package.manifest.name.clone(),
+                length: package.manifest.length,
+                fingerprint: sender.fingerprint().into(),
+                trusted_name,
+                signing_device: sender.state().signing.clone(),
+                head: sender.head().into(),
+                retained_copy: role.retained,
+                warnings,
+            },
+            guard,
+        ))
+    }
+}
+
+/// A staged export owns the exact bytes covered by the displayed report. Dropping it cancels.
+pub struct CheckedExport {
+    reviewer: ReviewIdentity,
+    package: VerifiedPackage,
+    report: Report,
+    stage: File,
+    archive: Option<([hybrid::Recipient; 2], hybrid::Identity)>,
+}
+
+impl CheckedExport {
+    pub fn report(&self) -> &Report {
+        &self.report
     }
 
-    pub fn decrypt(
-        &self,
-        source: impl Read,
-        out: Destination<'_>,
+    pub fn save(
+        &mut self,
+        destination: Destination<'_>,
         review: impl FnOnce(&Report) -> Result<()>,
-    ) -> Result<Report> {
-        let mut staged = StagingFile::new(self.max_staging_bytes)?;
-        let package = verify_into_staging(open(source, &self.key)?, &mut staged)?;
-        let report = self.assess(&package)?;
-        review(&report)?;
-        let mut staged = staged.into_reader()?;
-        out.write(|w| Ok(io::copy(&mut staged, w)?))?;
-        Ok(report)
-    }
-
-    /// Preserve every signed byte of the original inner package across a restore.
-    pub fn recover_archive(
-        &self,
-        source: impl Read,
-        destination: &Path,
-        device: &Device,
-        review: impl FnOnce(&Report) -> Result<()>,
-    ) -> Result<Report> {
-        let profile = self
-            .profile
-            .context("restore an identity before creating a personal archive")?;
-        device.validate(&profile.card)?;
-        let mut inner = StagingFile::new(self.max_staging_bytes)?;
-        let archive = ArchiveReader {
-            source: open(source, &self.key)?,
-            staging: &mut inner,
-        };
-        let package = verify_into_staging(archive, io::sink())?;
-        let report = self.assess(&package)?;
-        review(&report)?;
-        let mut inner = inner.into_reader()?;
-        let keys = [
-            device.reading().to_public(),
-            profile
-                .card
-                .state()
-                .recovery
-                .parse()
-                .map_err(anyhow::Error::msg)?,
-        ];
-        publish(destination, |out| {
-            encrypt_hybrid_age(&keys, &mut *out, |w| Ok(io::copy(&mut inner, w)?))?;
-            out.rewind()?;
-            verify_into_staging(open(&mut *out, &device.reading())?, io::sink())?;
-            Ok(())
-        })?;
-        Ok(report)
+    ) -> Result<()> {
+        review(&self.report)?;
+        let (current, guard) = self.reviewer.assess(&self.package)?;
+        if current != self.report {
+            self.report = current;
+            return Err(FileError::ReviewChanged.into());
+        }
+        self.stage.rewind()?;
+        if let Some((keys, reading)) = &self.archive {
+            let Destination::File(path) = destination else {
+                anyhow::bail!("choose a new archive file path");
+            };
+            publish(path, |out| {
+                encrypt_hybrid_age(keys, &mut *out, |w| Ok(io::copy(&mut self.stage, w)?))?;
+                out.rewind()?;
+                verify_into_staging(open(&mut *out, reading)?, io::sink())?;
+                Ok(())
+            })
+        } else {
+            match destination {
+                Destination::File(path) => publish(path, |out| {
+                    io::copy(&mut self.stage, out)?;
+                    Ok(())
+                }),
+                Destination::Stream(out) => {
+                    // Commit the first byte (or the empty result) under the lock.
+                    let mut first = [0; 1];
+                    let n = self.stage.read(&mut first)?;
+                    out.write_all(&first[..n])?;
+                    out.flush()?;
+                    drop(guard);
+                    io::copy(&mut self.stage, out)?;
+                    Ok(out.flush()?)
+                }
+            }
+        }
     }
 }
 
@@ -383,4 +509,31 @@ pub fn raw_decrypt_with_limit(
     let mut stage = stage.into_reader()?;
     out.write(|w| Ok(io::copy(&mut stage, w)?))?;
     Ok(())
+}
+
+pub fn read_age_identity(path: &Path) -> Result<Box<dyn AgeIdentity>> {
+    let bytes = zeroize::Zeroizing::new(bounded_read(File::open(path)?, 8192)?);
+    let mut lines = std::str::from_utf8(&bytes)?
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.starts_with('#'));
+    let encoded = lines.next().context("missing age identity")?;
+    let key: Box<dyn AgeIdentity> = if encoded.starts_with("AGE-SECRET-KEY-PQ-1") {
+        Box::new(
+            encoded
+                .parse::<hybrid::Identity>()
+                .map_err(anyhow::Error::msg)?,
+        )
+    } else {
+        Box::new(
+            encoded
+                .parse::<x25519::Identity>()
+                .map_err(anyhow::Error::msg)?,
+        )
+    };
+    ensure!(
+        lines.next().is_none(),
+        "expected a single native age identity"
+    );
+    Ok(key)
 }

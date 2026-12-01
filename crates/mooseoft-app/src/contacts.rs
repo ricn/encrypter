@@ -224,7 +224,7 @@ impl Profile {
 
     /// A signed package can reveal a second root-authorized branch, even if it
     /// carries no freshness assertion suitable for encrypting a new file.
-    pub(crate) fn observe_sender(&self, sender: &Card) -> Result<()> {
+    pub(crate) fn observe_sender_locked(&self, sender: &Card, guard: &File) -> Result<()> {
         if sender.head() == self.card.head() {
             return Ok(());
         }
@@ -233,7 +233,7 @@ impl Profile {
             None if sender.fingerprint() != self.card.fingerprint() => return Ok(()),
             _ => {}
         }
-        self.record_branch(sender, None, BOOK_LIMIT)?;
+        self.record_branch_locked(sender, None, BOOK_LIMIT, guard)?;
         Ok(())
     }
 
@@ -244,7 +244,17 @@ impl Profile {
         import: Option<ImportedCard<'_>>,
         evidence_limit: usize,
     ) -> Result<bool> {
-        let _lock = lock_home(&self.home)?;
+        let guard = lock_home(&self.home)?;
+        self.record_branch_locked(card, import, evidence_limit, &guard)
+    }
+
+    fn record_branch_locked(
+        &self,
+        card: &Card,
+        import: Option<ImportedCard<'_>>,
+        evidence_limit: usize,
+        _guard: &File,
+    ) -> Result<bool> {
         let mut book = self.contacts()?;
         let id = card.fingerprint();
         let head = card.head();

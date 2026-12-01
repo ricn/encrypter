@@ -47,7 +47,7 @@ impl Protected {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             entry(id)?.set_secret(secret).context(
-                "system secret store unavailable; unlock it or create the identity with --vault",
+                "the system secret store is unavailable. Unlock it or choose a passphrase vault when creating the identity",
             )?;
             Ok(Self::System)
         }

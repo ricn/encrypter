@@ -9,10 +9,9 @@ use mooseoft_app as app;
 use std::{
     fs::File,
     io::{self, Read, Write},
-    path::{Path, PathBuf},
+    path::Path,
     process::ExitCode,
 };
-use zeroize::Zeroizing;
 
 fn input(path: &Path) -> Result<Box<dyn Read>> {
     if path == Path::new("-") {
@@ -42,12 +41,35 @@ fn show(card: &app::Card) {
     );
 }
 
+fn save_checked(mut checked: app::CheckedExport, path: &Path, review: bool) -> Result<()> {
+    loop {
+        let mut stdout = io::stdout().lock();
+        let result = checked.save(destination(path, &mut stdout), |r| {
+            terminal::review(r, review)
+        });
+        if let Err(error) = &result
+            && matches!(error.downcast_ref(), Some(app::FileError::ReviewChanged))
+        {
+            eprintln!("{error}");
+            continue;
+        }
+        return result;
+    }
+}
+
 fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()> {
     match action {
         Identity::List => {
-            for p in Profile::list(home)? {
+            let inventory = Profile::discover(home)?;
+            let only_unavailable =
+                inventory.available.is_empty() && !inventory.unavailable.is_empty();
+            for p in inventory.available {
                 println!("{}  {}", p.card.fingerprint(), p.card.state().name);
             }
+            for issue in inventory.unavailable {
+                eprintln!("{}: {:#}", issue.path.display(), issue.error);
+            }
+            ensure!(!only_unavailable, "no usable identities in this folder");
         }
         Identity::Show => {
             let profile = Profile::select(home, active_id)?;
@@ -95,9 +117,10 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
             show(&profile.card);
             if let (Some(path), Some(out)) = (file, out) {
                 let device = profile.unlock(pass)?;
-                ReaderIdentity::recovery(owner, Some(&profile))?
-                    .with_staging_limit(staging.max_staging_bytes)
-                    .recover_archive(input(&path)?, &out, &device, |r| terminal::review(r, review))
+                let reader = ReaderIdentity::recovery(owner, Some(&profile))?
+                    .with_staging_limit(staging.max_staging_bytes);
+                reader.check_archive(input(&path)?, &device)
+                    .and_then(|checked| save_checked(checked, &out, review))
                     .context("identity restored; retry archive recovery with decrypt --recovery --archive")?;
             }
         }
@@ -215,42 +238,35 @@ fn run(cli: Cli) -> Result<()> {
             archive,
         } => {
             let owner = recovery.then(terminal::recover_owner).transpose()?;
+            let folder = home()?;
             let profile = if let Some(owner) = &owner {
                 let id = owner.fingerprint();
                 ensure!(
                     active_id.as_ref().is_none_or(|selected| *selected == id),
                     "recovery words differ from --identity"
                 );
-                Profile::find(&home()?, &id)?
+                Profile::find(&folder, &id)?
             } else {
-                Some(active()?)
+                Some(Profile::select(&folder, active_id.as_deref())?)
             };
             let reader = if let Some(owner) = owner {
-                ReaderIdentity::recovery(owner, profile.as_ref())?
+                ReaderIdentity::recovery(owner, profile.as_ref())?.with_recovery_home(Some(&folder))
             } else {
                 let daily = profile.as_ref().context("no active identity")?;
                 ReaderIdentity::daily(daily, &terminal::unlock(daily)?)?
             }
             .with_staging_limit(staging.max_staging_bytes);
-            if archive {
+            let checked = if archive {
                 ensure!(
                     files.out != Path::new("-"),
                     "choose a new archive file path"
                 );
                 let p = profile.as_ref().context("run identity recover first")?;
-                reader.recover_archive(
-                    input(&files.input)?,
-                    &files.out,
-                    &terminal::unlock(p)?,
-                    |r| terminal::review(r, review),
-                )?;
+                reader.check_archive(input(&files.input)?, &terminal::unlock(p)?)?
             } else {
-                reader.decrypt(
-                    input(&files.input)?,
-                    destination(&files.out, &mut stdout.lock()),
-                    |r| terminal::review(r, review),
-                )?;
-            }
+                reader.check_file(input(&files.input)?)?
+            };
+            save_checked(checked, &files.out, review)?;
         }
         Command::Raw(Raw::Encrypt { files, recipient }) => {
             app::raw_encrypt(
@@ -266,7 +282,7 @@ fn run(cli: Cli) -> Result<()> {
             recovery,
         }) => {
             let key = if let Some(path) = identity_file {
-                external_key(path)?
+                app::read_age_identity(&path)?
             } else if recovery {
                 let owner = terminal::recover_owner()?;
                 ensure!(
@@ -291,33 +307,6 @@ fn run(cli: Cli) -> Result<()> {
     Ok(())
 }
 
-fn external_key(path: PathBuf) -> Result<Box<dyn app::AgeIdentity>> {
-    let bytes = Zeroizing::new(app::bounded_read(File::open(path)?, 8192)?);
-    let mut lines = std::str::from_utf8(&bytes)?
-        .lines()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.starts_with('#'));
-    let encoded = lines.next().context("missing age identity")?;
-    let key: Box<dyn app::AgeIdentity> = if encoded.starts_with("AGE-SECRET-KEY-PQ-1") {
-        Box::new(
-            encoded
-                .parse::<app::hybrid::Identity>()
-                .map_err(anyhow::Error::msg)?,
-        )
-    } else {
-        Box::new(
-            encoded
-                .parse::<app::x25519::Identity>()
-                .map_err(anyhow::Error::msg)?,
-        )
-    };
-    ensure!(
-        lines.next().is_none(),
-        "expected a single native age identity"
-    );
-    Ok(key)
-}
-
 fn main() -> ExitCode {
     match run(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
@@ -326,7 +315,7 @@ fn main() -> ExitCode {
             ExitCode::from(match e.downcast_ref::<app::FileError>() {
                 Some(app::FileError::WrongKey) => 3,
                 Some(app::FileError::WrongAudience) => 4,
-                Some(app::FileError::ReviewRequired) => 5,
+                Some(app::FileError::ReviewRequired | app::FileError::ReviewChanged) => 5,
                 None => 1,
             })
         }
