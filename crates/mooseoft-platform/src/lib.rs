@@ -69,6 +69,59 @@ pub fn publish<T>(path: &Path, write: impl FnOnce(&mut File) -> Result<T>) -> Re
     Ok(result)
 }
 
+/// Build the complete tree beside its destination and commit it without replacing another entry.
+pub fn publish_directory(path: &Path, write: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
+    ensure!(!path.try_exists()?, "destination already exists");
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".mooseoft-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    let stage = builder.tempdir_in(parent(path))?;
+    write(stage.path())?;
+    rename_directory_noclobber(stage.path(), path)?;
+    let _ = stage.keep();
+    sync_parent(path)
+}
+
+#[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+fn rename_directory_noclobber(from: &Path, to: &Path) -> Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    Ok(renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?)
+}
+
+#[cfg(windows)]
+fn rename_directory_noclobber(from: &Path, to: &Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+    let wide = |path: &Path| -> Result<Vec<u16>> {
+        let path: Vec<u16> = std::path::absolute(path)?
+            .as_os_str()
+            .encode_wide()
+            .collect();
+        ensure!(!path.contains(&0), "invalid destination path");
+        Ok(path.into_iter().chain([0]).collect())
+    };
+    let (from, to) = (wide(from)?, wide(to)?);
+    // Both strings are NUL-terminated. MoveFileW fails if the destination exists.
+    if unsafe { MoveFileW(from.as_ptr(), to.as_ptr()) } == 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(())
+}
+
+#[cfg(not(any(
+    windows,
+    target_vendor = "apple",
+    target_os = "linux",
+    target_os = "android"
+)))]
+fn rename_directory_noclobber(_: &Path, _: &Path) -> Result<()> {
+    anyhow::bail!("atomic folder publication is unavailable on this platform")
+}
+
 /// Caller must hold the state lock. Only internal state files may be replaced.
 pub fn replace_state(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut file = NamedTempFile::new_in(parent(path))?;
@@ -86,6 +139,27 @@ pub fn private_stage() -> Result<File> {
 mod tests {
     use super::*;
     use std::thread;
+
+    #[test]
+    fn folder_publication_cleans_up_and_respects_a_concurrent_destination() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let out = dir.path().join("export");
+        let failed = publish_directory(&out, |stage| {
+            fs::write(stage.join("partial"), b"partial")?;
+            anyhow::bail!("interrupted")
+        });
+        assert!(failed.is_err());
+        assert_eq!(fs::read_dir(dir.path())?.count(), 0);
+        let raced = publish_directory(&out, |stage| {
+            fs::write(stage.join("complete"), b"complete")?;
+            fs::create_dir(&out)?;
+            Ok(())
+        });
+        assert!(raced.is_err());
+        assert_eq!(fs::read_dir(out)?.count(), 0);
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
 
     #[test]
     fn publication_is_no_clobber_even_for_aliases_and_competing_writers() -> Result<()> {

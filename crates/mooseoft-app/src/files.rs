@@ -1,9 +1,11 @@
 use crate::*;
 use anyhow::{Context, Result, ensure};
+pub use mooseoft_file::{Collection, CollectionIndex};
 use mooseoft_file::{
-    VerifiedPackage, encrypt_age, encrypt_hybrid_age, open_age, protect, verify_into_staging,
+    PackageSource, VerifiedPackage, encrypt_age, encrypt_hybrid_age, open_age, protect_payload,
+    verify_into_staging,
 };
-use mooseoft_platform::{lock_home, private_stage};
+use mooseoft_platform::{lock_home, private_stage, publish_directory};
 use std::{
     fs::File,
     io::{self, Read, Seek, Write},
@@ -31,12 +33,14 @@ pub enum FileError {
 
 pub enum Destination<'a> {
     File(&'a Path),
+    Directory(&'a Path),
     Stream(&'a mut dyn Write),
 }
 
 impl Destination<'_> {
     fn write<T>(self, writer: impl FnOnce(&mut dyn Write) -> Result<T>) -> Result<T> {
         match self {
+            Self::Directory(_) => anyhow::bail!("choose a file destination"),
             Self::File(path) => publish(path, |out| writer(out)),
             Self::Stream(out) => {
                 let result = writer(out)?;
@@ -87,12 +91,54 @@ impl Profile {
     pub fn encrypt(
         &self,
         device: &Device,
-        input: impl Read,
+        mut input: impl Read,
         out: Destination<'_>,
         name: &str,
         to: &[String],
         keep_copy: bool,
     ) -> Result<()> {
+        self.encrypt_payload(
+            device,
+            PackageSource::File(&mut input),
+            out,
+            name,
+            to,
+            keep_copy,
+        )
+    }
+
+    pub fn encrypt_collection(
+        &self,
+        device: &Device,
+        collection: &Collection,
+        out: Destination<'_>,
+        name: &str,
+        to: &[String],
+        keep_copy: bool,
+    ) -> Result<()> {
+        self.encrypt_payload(
+            device,
+            PackageSource::Collection(collection),
+            out,
+            name,
+            to,
+            keep_copy,
+        )
+    }
+
+    fn encrypt_payload(
+        &self,
+        device: &Device,
+        input: PackageSource<'_>,
+        out: Destination<'_>,
+        name: &str,
+        to: &[String],
+        keep_copy: bool,
+    ) -> Result<()> {
+        ensure!(
+            !matches!(out, Destination::Directory(_)),
+            "choose an encrypted output file"
+        );
         let audience = self.encryption_audience(to)?;
         if let Destination::File(path) = &out {
             ensure!(!path.try_exists()?, "destination already exists");
@@ -100,7 +146,7 @@ impl Profile {
         // The destination directory can be shared. Even its temporary files
         // must only receive ciphertext after the final trust check.
         let mut stage = private_stage()?;
-        protect(
+        protect_payload(
             input, &mut stage, name, &self.card, device, &audience, keep_copy,
         )?;
         stage.rewind()?;
@@ -115,6 +161,7 @@ impl Profile {
             "recipient membership changed during encryption; retry with the current keys"
         );
         match out {
+            Destination::Directory(_) => unreachable!(),
             Destination::File(path) => publish(path, |file| {
                 io::copy(&mut stage, file)?;
                 Ok(())
@@ -212,11 +259,18 @@ impl<'a> ReaderIdentity<'a> {
     pub fn check_file(&self, source: impl Read) -> Result<CheckedExport> {
         let mut stage = StagingFile::new(self.max_staging_bytes)?;
         let package = verify_into_staging(open(source, &self.key)?, &mut stage)?;
+        let report = self.reviewer.assess(&package)?.0;
+        let mut stage = stage.into_reader()?;
+        let collection = package
+            .is_collection()
+            .then(|| CollectionIndex::read(&mut stage, package.manifest.length))
+            .transpose()?;
         Ok(CheckedExport {
-            report: self.reviewer.assess(&package)?.0,
+            report,
+            collection,
             reviewer: self.reviewer.clone(),
             package,
-            stage: stage.into_reader()?,
+            stage,
             archive: None,
         })
     }
@@ -246,7 +300,8 @@ impl<'a> ReaderIdentity<'a> {
         };
         let package = verify_into_staging(archive, io::sink())?;
         let report = self.reviewer.assess(&package)?.0;
-        let stage = inner.into_reader()?;
+        let mut stage = inner.into_reader()?;
+        let collection = package.archive_collection(&mut stage)?;
         let keys = [
             device.reading().to_public(),
             profile
@@ -258,6 +313,7 @@ impl<'a> ReaderIdentity<'a> {
         ];
         Ok(CheckedExport {
             report,
+            collection,
             reviewer: self.reviewer.clone(),
             package,
             stage,
@@ -362,12 +418,17 @@ impl ReviewIdentity {
 pub struct CheckedExport {
     reviewer: ReviewIdentity,
     package: VerifiedPackage,
+    collection: Option<CollectionIndex>,
     report: Report,
     stage: File,
     archive: Option<([hybrid::Recipient; 2], hybrid::Identity)>,
 }
 
 impl CheckedExport {
+    pub fn collection(&self) -> Option<&CollectionIndex> {
+        self.collection.as_ref()
+    }
+
     pub fn report(&self) -> &Report {
         &self.report
     }
@@ -377,6 +438,16 @@ impl CheckedExport {
         destination: Destination<'_>,
         review: impl FnOnce(&Report) -> Result<()>,
     ) -> Result<()> {
+        let extracting = self.collection.is_some() && self.archive.is_none();
+        match (&destination, extracting) {
+            (Destination::Directory(_), false) => {
+                anyhow::bail!("use a file destination for this output")
+            }
+            (Destination::File(_) | Destination::Stream(_), true) => anyhow::bail!(
+                "choose a new output folder for this collection (--out-dir in the CLI)"
+            ),
+            _ => {}
+        }
         review(&self.report)?;
         let (current, guard) = self.reviewer.assess(&self.package)?;
         if current != self.report {
@@ -396,6 +467,10 @@ impl CheckedExport {
             })
         } else {
             match destination {
+                Destination::Directory(path) => {
+                    let collection = self.collection.as_ref().context("expected a collection")?;
+                    publish_directory(path, |tree| collection.extract_into(&mut self.stage, tree))
+                }
                 Destination::File(path) => publish(path, |out| {
                     io::copy(&mut self.stage, out)?;
                     Ok(())

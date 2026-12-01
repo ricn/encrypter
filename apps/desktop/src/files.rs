@@ -142,7 +142,7 @@ impl Desktop {
     }
     fn begin_file(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         ensure!(
-            self.draft.path.is_some() || self.has_piped_input(),
+            !self.draft.paths.is_empty() || self.has_piped_input(),
             "Choose a file first."
         );
         let mode = self.mode;
@@ -156,14 +156,24 @@ impl Desktop {
             let limit = self.limit;
             let key = self.file_key(cx)?;
             let pass = self.pass(cx);
-            let source = self.read_source(self.draft.path.clone(), true, w, cx)?;
+            let source = self.read_source(self.draft.paths.first().cloned(), true, w, cx)?;
+            let stdout = self.stdout.is_some();
             self.job(
                 "Checking the complete signed file…",
                 w,
                 cx,
-                move || key.check(source, pass, limit, mode == Mode::Archive),
+                move || {
+                    let checked = key.check(source, pass, limit, mode == Mode::Archive)?;
+                    ensure!(
+                        !(stdout && mode != Mode::Archive && checked.collection().is_some()),
+                        "Open this collection without --stdout to save it to a new folder."
+                    );
+                    Ok(checked)
+                },
                 |v, file, _, _| {
                     v.restored = None;
+                    v.draft.page = 0;
+                    v.draft.show_contents = false;
                     v.staged = Some(file);
                     v.screen = Screen::Review;
                     v.fields.remove("words");
@@ -215,13 +225,13 @@ impl Desktop {
         } else {
             None
         };
+        let collection = self.draft.collection.clone();
         let mut name = self.value("display", cx);
         if name.trim().is_empty() {
-            name = self
-                .draft
-                .path
+            name = collection
                 .as_ref()
-                .and_then(|p| p.file_name()?.to_str())
+                .map(|plan| plan.suggested_name())
+                .or_else(|| self.draft.paths.first()?.file_name()?.to_str())
                 .unwrap_or("document")
                 .to_owned();
         }
@@ -239,7 +249,11 @@ impl Desktop {
             Vec::new()
         };
         let retained = mode == Mode::Protect || self.draft.retained;
-        let source = self.read_source(self.draft.path.clone(), false, w, cx)?;
+        let source = if collection.is_none() {
+            Some(self.read_source(self.draft.paths.first().cloned(), false, w, cx)?)
+        } else {
+            None
+        };
         let status = if mode == Mode::RawDecrypt {
             "Opening the age file…"
         } else {
@@ -251,19 +265,40 @@ impl Desktop {
                 match mode {
                     Mode::Protect | Mode::Share => {
                         let p = profile.context("Choose an identity.")?;
-                        p.encrypt(
-                            &p.unlock(pass)?,
-                            source.open()?,
-                            out,
-                            &name,
-                            &recipients,
-                            retained,
-                        )?;
+                        let device = p.unlock(pass)?;
+                        if let Some(plan) = collection {
+                            p.encrypt_collection(
+                                &device,
+                                &plan,
+                                out,
+                                &name,
+                                &recipients,
+                                retained,
+                            )?;
+                        } else {
+                            p.encrypt(
+                                &device,
+                                source.context("Choose a file first.")?.open()?,
+                                out,
+                                &name,
+                                &recipients,
+                                retained,
+                            )?;
+                        }
                     }
-                    Mode::RawEncrypt => core::raw_encrypt(source.open()?, out, &recipients)?,
+                    Mode::RawEncrypt => core::raw_encrypt(
+                        source.context("Choose a file first.")?.open()?,
+                        out,
+                        &recipients,
+                    )?,
                     Mode::RawDecrypt => {
                         let key = raw_key.context("Choose an age key.")?.raw_key(pass)?;
-                        core::raw_decrypt_with_limit(source.open()?, out, key.as_ref(), limit)?;
+                        core::raw_decrypt_with_limit(
+                            source.context("Choose a file first.")?.open()?,
+                            out,
+                            key.as_ref(),
+                            limit,
+                        )?;
                     }
                     _ => anyhow::bail!("Open and review this signed file first."),
                 }
@@ -315,6 +350,7 @@ impl Desktop {
             return;
         };
         let archive = self.mode == Mode::Archive;
+        let folder = !archive && file.collection().is_some();
         // The review button authorizes this staged object only. Keep it on a failed save for retry.
         let pipe = self.stdout.clone();
         self.job(
@@ -322,9 +358,13 @@ impl Desktop {
             w,
             cx,
             move || {
-                let result = crate::output::publish(path.as_deref(), pipe.as_deref(), |destination| {
-                    file.save(destination, |_| Ok(()))
-                });
+                let result = if folder {
+                    path.as_deref().context("Choose a new folder.").and_then(|p| file.save(core::Destination::Directory(p), |_| Ok(())))
+                } else {
+                    crate::output::publish(path.as_deref(), pipe.as_deref(), |destination| {
+                        file.save(destination, |_| Ok(()))
+                    })
+                };
                 Ok((file, path, result))
             },
             move |v, (file, path, result), w, cx| match result {
@@ -333,9 +373,11 @@ impl Desktop {
                         w.remove_window();
                     }
                     v.completed(
-                        if archive { "Recovered copy saved" } else { "Unencrypted copy saved" },
+                        if archive { "Recovered copy saved" } else if folder { "Unencrypted folder saved" } else { "Unencrypted copy saved" },
                         if archive {
                             "This device can now open the recovered copy with its everyday credentials."
+                        } else if folder {
+                            "Your files and folders are ready in the selected location."
                         } else {
                             "The saved file can be opened by anyone with access to its location."
                         }

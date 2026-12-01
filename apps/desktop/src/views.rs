@@ -229,23 +229,32 @@ impl Desktop {
         if self.busy.is_some() || !matches!(self.screen, Screen::Home | Screen::File(_)) {
             return;
         }
-        let [path] = paths else {
-            self.error = Some("Choose one file at a time.".into());
-            cx.notify();
+        if paths.is_empty() {
             return;
-        };
-        if self.screen == Screen::Home {
-            let mode = if path
-                .extension()
-                .is_some_and(|s| s.eq_ignore_ascii_case("age"))
-            {
-                Mode::Open
-            } else {
-                Mode::Protect
-            };
-            self.navigate(Screen::File(mode), w, cx);
         }
-        self.selected_file(path.clone(), cx);
+        if self.screen == Screen::Home {
+            let open = matches!(paths, [p] if p.is_file() && p.extension().is_some_and(|s| s.eq_ignore_ascii_case("age")));
+            self.navigate(
+                Screen::File(if open { Mode::Open } else { Mode::Protect }),
+                w,
+                cx,
+            );
+        }
+        if matches!(self.mode, Mode::Protect | Mode::Share) {
+            let mut selected = self.draft.paths.clone();
+            let mut seen: std::collections::HashSet<_> = self.draft.paths.iter().collect();
+            for path in paths {
+                if seen.insert(path) {
+                    selected.push(path.clone());
+                }
+            }
+            self.set_inputs(selected, w, cx);
+        } else if let [path] = paths {
+            self.selected_file(path.clone(), cx);
+        } else {
+            self.error = Some("Choose one protected file to open.".into());
+            cx.notify();
+        }
     }
 }
 impl Render for Desktop {

@@ -41,12 +41,28 @@ fn show(card: &app::Card) {
     );
 }
 
-fn save_checked(mut checked: app::CheckedExport, path: &Path, review: bool) -> Result<()> {
+fn save_checked(
+    mut checked: app::CheckedExport,
+    path: &Path,
+    directory: bool,
+    review: bool,
+) -> Result<()> {
+    if let Some(tree) = checked.collection() {
+        eprintln!(
+            "{} · {} files · {} bytes",
+            checked.report().name,
+            tree.file_count(),
+            tree.byte_length()
+        );
+    }
     loop {
         let mut stdout = io::stdout().lock();
-        let result = checked.save(destination(path, &mut stdout), |r| {
-            terminal::review(r, review)
-        });
+        let out = if directory {
+            Destination::Directory(path)
+        } else {
+            destination(path, &mut stdout)
+        };
+        let result = checked.save(out, |r| terminal::review(r, review));
         if let Err(error) = &result
             && matches!(error.downcast_ref(), Some(app::FileError::ReviewChanged))
         {
@@ -120,7 +136,7 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
                 let reader = ReaderIdentity::recovery(owner, Some(&profile))?
                     .with_staging_limit(staging.max_staging_bytes);
                 reader.check_archive(input(&path)?, &device)
-                    .and_then(|checked| save_checked(checked, &out, review))
+                    .and_then(|checked| save_checked(checked, &out, false, review))
                     .context("identity restored; retry archive recovery with decrypt --recovery --archive")?;
             }
         }
@@ -200,30 +216,56 @@ fn run(cli: Cli) -> Result<()> {
         Command::Identity(action) => identity(action, &home()?, active_id.as_deref())?,
         Command::Contact(action) => contacts(action, &active()?)?,
         Command::Encrypt {
-            files,
+            inputs,
+            out,
             to,
             no_sender_copy,
             name,
         } => {
             let profile = active()?;
-            let name = name
-                .as_deref()
-                .or_else(|| {
-                    files
-                        .input
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .filter(|s| *s != "-")
-                })
-                .unwrap_or("document");
-            profile.encrypt(
-                &terminal::unlock(&profile)?,
-                input(&files.input)?,
-                destination(&files.out, &mut stdout.lock()),
-                name,
-                &to,
-                !no_sender_copy,
-            )?;
+            let mut stdout = stdout.lock();
+            let dest = destination(&out, &mut stdout);
+            if let [path] = inputs.as_slice()
+                && (path == Path::new("-") || !path.is_dir())
+            {
+                let name = name
+                    .as_deref()
+                    .or_else(|| path.file_name()?.to_str().filter(|s| *s != "-"))
+                    .unwrap_or("document");
+                profile.encrypt(
+                    &terminal::unlock(&profile)?,
+                    input(path)?,
+                    dest,
+                    name,
+                    &to,
+                    !no_sender_copy,
+                )?;
+            } else {
+                ensure!(
+                    !inputs.iter().any(|p| p == Path::new("-")),
+                    "standard input must be the only input"
+                );
+                let collection = app::Collection::from_paths(&inputs)?;
+                eprintln!(
+                    "{} files · {} bytes",
+                    collection.file_count(),
+                    collection.byte_length()
+                );
+                if collection.staging_bytes() > app::DEFAULT_MAX_STAGING_BYTES {
+                    eprintln!(
+                        "Opening this collection requires --max-staging-bytes {} or higher.",
+                        collection.staging_bytes()
+                    );
+                }
+                profile.encrypt_collection(
+                    &terminal::unlock(&profile)?,
+                    &collection,
+                    dest,
+                    name.as_deref().unwrap_or(collection.suggested_name()),
+                    &to,
+                    !no_sender_copy,
+                )?;
+            }
             if !to.is_empty() && !no_sender_copy {
                 eprintln!(
                     "Your identity can also open this file through its retained sender copy."
@@ -231,7 +273,9 @@ fn run(cli: Cli) -> Result<()> {
             }
         }
         Command::Decrypt {
-            files,
+            input: path,
+            out,
+            out_dir,
             staging,
             recovery,
             review,
@@ -256,17 +300,20 @@ fn run(cli: Cli) -> Result<()> {
                 ReaderIdentity::daily(daily, &terminal::unlock(daily)?)?
             }
             .with_staging_limit(staging.max_staging_bytes);
+            let directory = out_dir.is_some();
+            let dest = out.or(out_dir).context("choose --out or --out-dir")?;
+            ensure!(
+                !directory || dest != Path::new("-"),
+                "choose a new output folder"
+            );
             let checked = if archive {
-                ensure!(
-                    files.out != Path::new("-"),
-                    "choose a new archive file path"
-                );
+                ensure!(dest != Path::new("-"), "choose a new archive file path");
                 let p = profile.as_ref().context("run identity recover first")?;
-                reader.check_archive(input(&files.input)?, &terminal::unlock(p)?)?
+                reader.check_archive(input(&path)?, &terminal::unlock(p)?)?
             } else {
-                reader.check_file(input(&files.input)?)?
+                reader.check_file(input(&path)?)?
             };
-            save_checked(checked, &files.out, review)?;
+            save_checked(checked, &dest, directory, review)?;
         }
         Command::Raw(Raw::Encrypt { files, recipient }) => {
             app::raw_encrypt(

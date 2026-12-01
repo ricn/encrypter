@@ -172,32 +172,44 @@ impl Desktop {
                             .child(if piped {
                                 "Standard input is ready"
                             } else {
-                                "Drop a file here"
+                                "Drop files or folders here"
                             }),
                     )
                     .child(
-                        button(
-                            "choose-desk-file",
-                            if piped {
-                                "Use standard input"
-                            } else {
-                                "Choose a file…"
-                            },
-                        )
-                        .icon(if piped {
-                            IconName::SquareTerminal
-                        } else {
-                            IconName::FolderOpen
-                        })
-                        .on_click(cx.listener(move |v, _, w, cx| {
-                            if piped {
-                                v.navigate(Screen::File(Mode::Open), w, cx);
-                            } else {
-                                v.pick(false, "Choose file", w, cx, |v, path, w, cx| {
-                                    v.drop_paths(&[path], w, cx)
-                                });
-                            }
-                        })),
+                        h_flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                button(
+                                    "choose-desk-file",
+                                    if piped {
+                                        "Use standard input"
+                                    } else if cx.can_select_mixed_files_and_dirs() {
+                                        "Choose files or folders…"
+                                    } else {
+                                        "Choose files…"
+                                    },
+                                )
+                                .icon(if piped {
+                                    IconName::SquareTerminal
+                                } else {
+                                    IconName::FolderOpen
+                                })
+                                .on_click(cx.listener(
+                                    move |v, _, w, cx| {
+                                        if piped {
+                                            v.navigate(Screen::File(Mode::Open), w, cx);
+                                        } else {
+                                            v.pick_inputs(false, w, cx);
+                                        }
+                                    },
+                                )),
+                            )
+                            .when(!piped && !cx.can_select_mixed_files_and_dirs(), |row| {
+                                row.child(button("choose-desk-folder", "Choose folders…").on_click(
+                                    cx.listener(|v, _, w, cx| v.pick_inputs(true, w, cx)),
+                                ))
+                            }),
                     ),
             );
         let mut rows = v_flex()
@@ -211,7 +223,7 @@ impl Desktop {
         for (id, title, detail, key, icon, fg, bg, mode) in [
             (
                 "protect",
-                "Protect a file",
+                "Protect files and folders",
                 "Save an encrypted copy for yourself.",
                 if mac { "⌘N" } else { "Ctrl+N" },
                 IconName::File,

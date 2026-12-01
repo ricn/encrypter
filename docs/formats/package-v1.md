@@ -1,4 +1,4 @@
-# Signed single-file package v1
+# Signed package framing v1
 
 Signed files use binary age v1 with native `mlkem768x25519` recipients (X-Wing in HPKE Base). Every recipient gets one independent hybrid wrap of the same age file key. Plain age mode encrypts the input bytes directly and accepts either all hybrid or all classic X25519 recipients. Signed mode uses the following inner representation. All lengths in the framing are unsigned 32-bit big-endian integers.
 
@@ -32,6 +32,16 @@ Validate integrity, framing, both signatures, sender authorization and audience 
 
 Decryption uses private staging through the final authenticated byte. Verified senders can be exported directly. Unpinned roots, uncertain historical device status or a known membership conflict require explicit interactive review. Invalid packages and ineligible audiences cannot be exported by the signed workflow. A failed signed read is final.
 
+## Signed collections
+
+One folder or a selection of several paths uses the same framing, age wraps, and membership evidence. The first field of the signed manifest is `mooseoft.collection.tar.v1`. Its display basename suggests the new export folder. Its length and SHA-256 cover the complete uncompressed tar stream including headers, padding, and both 512-byte zero end blocks. The reader chooses the output type from the verified manifest. A single regular file always uses `mooseoft.file.v1`, including when the original file is itself a tar archive.
+
+The writer emits GNU tar regular files and explicit directories, with parent entries preceding their children. A GNU long-name record can supply the next entry's UTF-8 path, terminated with one NUL. The writer emits zero UID, GID and modification time. The reader creates fresh files and directories with local permissions. Links, special files, sparse entries, PAX records, additional end padding and trailing data are outside this profile.
+
+Paths use relative slash-separated components, each subject to the display basename rules. Each parent must exist with identical spelling. Duplicate names and collisions under canonical Unicode caseless matching are rejected. Limits are 4,096 UTF-8 bytes and 128 components per path, 100,000 entries, and 16 MiB of cumulative path bytes. A single selected folder supplies its children as top-level entries, with an empty tar representing an empty folder. A mixed selection supplies each selected basename as a top-level entry.
+
+After verifying the signed payload and eligible audience, the reader validates and indexes the entire tree. Export requires sender review under the same rules as a single file. It publishes the completed tree to a new directory. Recovery rewraps the original inner framing intact.
+
 ## Retained vectors
 
 The public recovery fixture opens both archives below. Their original content is the 21 bytes in `message.txt`, including the LF terminator.
@@ -42,3 +52,5 @@ The public recovery fixture opens both archives below. Their original content is
 | [signed-v1.moose.age](../../testdata/packages/signed-v1.moose.age) | Signed content from a separate test sender for the public recovery identity, with sender-copy and recipient roles |
 
 The fixture owner can open the signed archive without saved device state. Its sender initially requires review. Both archives are permanent read-compatibility inputs. [Original bytes](../../testdata/age/message.txt) · [Recovery vector and public recipient](../../testdata/identity/recovery-v1.json) · [Identity and COSE encoding](identity-v1.md)
+
+The CLI-produced [collection fixture](../../testdata/packages/collection-v1.moose.age) uses the same public recovery words. It contains `Letter.txt` (the seven bytes `Hello!\n`), `Photos/Summer/photo.bin` (bytes 0 through 255), and the empty `Photos/Summer/Empty/` directory. The desktop recovery test opens it in a fresh profile folder.

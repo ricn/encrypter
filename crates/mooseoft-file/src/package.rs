@@ -1,4 +1,4 @@
-use crate::encrypt_hybrid_age;
+use crate::{Collection, CollectionIndex, encrypt_hybrid_age};
 use anyhow::{Context, Result, ensure};
 use mooseoft_identity::{Card, Device, check_hex, digest, hybrid, signed};
 use rand::{RngCore, rngs::OsRng};
@@ -12,6 +12,7 @@ use std::{
 pub const MAGIC: &[u8; 8] = b"MOOSEPK\x01";
 const FRAME: usize = 65536;
 const KIND: &str = "mooseoft.file.v1";
+const COLLECTION_KIND: &str = "mooseoft.collection.tar.v1";
 const MAX_AUDIENCE: usize = 32;
 
 #[derive(Clone, Serialize_tuple, Deserialize_tuple)]
@@ -80,6 +81,17 @@ pub struct VerifiedPackage {
 }
 
 impl VerifiedPackage {
+    pub fn is_collection(&self) -> bool {
+        self.manifest.kind == COLLECTION_KIND
+    }
+
+    /// Inspect the payload from the intact, already verified inner framing during rewrap.
+    pub fn archive_collection(&self, inner: impl Read) -> Result<Option<CollectionIndex>> {
+        self.is_collection()
+            .then(|| CollectionIndex::read(ContentFrames::new(inner)?, self.manifest.length))
+            .transpose()
+    }
+
     pub fn role(&self, root: &str) -> Option<&Audience> {
         self.manifest.audience.iter().find(|a| a.root == root)
     }
@@ -87,6 +99,31 @@ impl VerifiedPackage {
 
 pub fn protect(
     mut source: impl Read,
+    out: impl Write,
+    name: &str,
+    sender: &Card,
+    device: &Device,
+    intended: &[Card],
+    keep_copy: bool,
+) -> Result<()> {
+    protect_payload(
+        PackageSource::File(&mut source),
+        out,
+        name,
+        sender,
+        device,
+        intended,
+        keep_copy,
+    )
+}
+
+pub enum PackageSource<'a> {
+    File(&'a mut dyn Read),
+    Collection(&'a Collection),
+}
+
+pub fn protect_payload(
+    source: PackageSource<'_>,
     out: impl Write,
     name: &str,
     sender: &Card,
@@ -135,26 +172,30 @@ pub fn protect(
         .collect();
     encrypt_hybrid_age(&recipients, out, |stream| {
         stream.write_all(MAGIC)?;
-        let mut hash = Sha256::new();
-        let mut length = 0u64;
-        let mut frame = vec![0; FRAME];
-        loop {
-            let n = match source.read(&mut frame) {
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                result => result?,
-            };
-            if n == 0 {
-                break;
+        let mut frames = FrameWriter {
+            out: stream,
+            hash: Sha256::new(),
+            length: 0,
+        };
+        let mut buffered = io::BufWriter::with_capacity(FRAME, &mut frames);
+        let kind = match source {
+            PackageSource::File(reader) => {
+                io::copy(reader, &mut buffered)?;
+                KIND
             }
-            write_block(stream, &frame[..n])?;
-            hash.update(&frame[..n]);
-            length = length.checked_add(n as u64).context("file too large")?;
-        }
+            PackageSource::Collection(selection) => {
+                selection.write_to(&mut buffered)?;
+                COLLECTION_KIND
+            }
+        };
+        buffered.flush()?;
+        drop(buffered);
+        let FrameWriter { hash, length, .. } = frames;
         write_block(stream, &[])?;
         let mut id = [0u8; 16];
         OsRng.try_fill_bytes(&mut id)?;
         let manifest = Manifest {
-            kind: KIND.into(),
+            kind: kind.into(),
             package_id: hex::encode(id),
             sender: sender.fingerprint().into(),
             signing: sender.state().signing.clone(),
@@ -169,6 +210,31 @@ pub fn protect(
     })
 }
 
+struct FrameWriter<'a> {
+    out: &'a mut dyn Write,
+    hash: Sha256,
+    length: u64,
+}
+
+impl Write for FrameWriter<'_> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if data.is_empty() {
+            return Ok(0);
+        }
+        let data = &data[..data.len().min(FRAME)];
+        self.out.write_all(&(data.len() as u32).to_be_bytes())?;
+        self.out.write_all(data)?;
+        self.hash.update(data);
+        self.length = self
+            .length
+            .checked_add(data.len() as u64)
+            .ok_or_else(|| io::Error::other("file too large"))?;
+        Ok(data.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.out.flush()
+    }
+}
 fn write_block(out: &mut dyn Write, data: &[u8]) -> Result<()> {
     out.write_all(&u32::try_from(data.len())?.to_be_bytes())?;
     Ok(out.write_all(data)?)
@@ -186,24 +252,59 @@ fn record(source: &mut impl Read) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+struct ContentFrames<R> {
+    source: R,
+    remaining: usize,
+    done: bool,
+}
+
+impl<R: Read> ContentFrames<R> {
+    fn new(mut source: R) -> Result<Self> {
+        let mut magic = [0; 8];
+        source.read_exact(&mut magic)?;
+        ensure!(&magic == MAGIC, "expected a signed Mooseoft v1 package");
+        Ok(Self {
+            source,
+            remaining: 0,
+            done: false,
+        })
+    }
+}
+
+impl<R: Read> Read for ContentFrames<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.done || buffer.is_empty() {
+            return Ok(0);
+        }
+        if self.remaining == 0 {
+            self.remaining = size(&mut self.source, FRAME).map_err(io::Error::other)?;
+            if self.remaining == 0 {
+                self.done = true;
+                return Ok(0);
+            }
+        }
+        let n = self.remaining.min(buffer.len());
+        self.source.read_exact(&mut buffer[..n])?;
+        self.remaining -= n;
+        Ok(n)
+    }
+}
+
 /// The sink must be private staging. Its bytes are untrusted until this function
 /// succeeds and the caller authorizes the signed audience and sender.
 pub fn verify_into_staging(
     mut source: impl Read,
     mut staging: impl Write,
 ) -> Result<VerifiedPackage> {
-    let mut magic = [0; 8];
-    source.read_exact(&mut magic)?;
-    ensure!(&magic == MAGIC, "expected a signed Mooseoft v1 package");
+    let mut frames = ContentFrames::new(&mut source)?;
     let mut hash = Sha256::new();
     let mut length = 0u64;
     let mut frame = vec![0; FRAME];
     loop {
-        let n = size(&mut source, FRAME)?;
+        let n = frames.read(&mut frame)?;
         if n == 0 {
             break;
         }
-        source.read_exact(&mut frame[..n])?;
         length = length.checked_add(n as u64).context("file too large")?;
         hash.update(&frame[..n]);
         staging.write_all(&frame[..n])?;
@@ -214,7 +315,7 @@ pub fn verify_into_staging(
     signed_manifest.verify(&sender.signer()?)?;
     let manifest: Manifest = signed_manifest.payload()?;
     ensure!(
-        manifest.kind == KIND
+        matches!(manifest.kind.as_str(), KIND | COLLECTION_KIND)
             && manifest.sender == sender.fingerprint()
             && manifest.head == sender.head()
             && manifest.signing == sender.state().signing,

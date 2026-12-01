@@ -414,7 +414,7 @@ fn restoring_during_protection_resumes_the_original_file(tcx: &mut TestAppContex
     cx.update(|_, cx| {
         let v = view.read(cx);
         assert!(v.screen == Screen::File(Mode::Protect), "{:?}", v.error);
-        assert_eq!(v.draft.path.as_ref(), Some(&source));
+        assert_eq!(v.draft.paths.first(), Some(&source));
         assert!(v.restored.is_none());
     });
     set_field(&view, cx, "pass", "vault test");
@@ -569,4 +569,109 @@ fn stdout_requires_the_updated_sender_report_even_for_an_empty_file(cx: &mut Tes
     cx.simulate_prompt_answer("Save unencrypted copy once…");
     cx.run_until_parked();
     assert!(pipe.complete());
+}
+
+#[gpui::test]
+fn desktop_opens_a_cli_collection_using_only_paper(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("received.age");
+    fs::write(
+        &input,
+        include_bytes!("../../../testdata/packages/collection-v1.moose.age"),
+    )
+    .unwrap();
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(dir.path().join("fresh")),
+            file: Some(input),
+            identity: None,
+            stdout: false,
+        },
+    );
+    cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.draft.key = KeySource::Paper;
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    set_field(&view, cx, "words", &format!("{}art", "abandon ".repeat(23)));
+    click(cx, "file-action");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::Review, "{:?}", v.error);
+        assert_eq!(
+            v.staged
+                .as_ref()
+                .unwrap()
+                .collection()
+                .unwrap()
+                .file_count(),
+            2
+        );
+    });
+    let out = dir.path().join("Reopened");
+    click(cx, "review-save");
+    save_to(cx, &out);
+    assert_eq!(fs::read(out.join("Letter.txt")).unwrap(), b"Hello!\n");
+    assert_eq!(
+        fs::read(out.join("Photos/Summer/photo.bin")).unwrap(),
+        (0..=255).collect::<Vec<u8>>()
+    );
+    assert_eq!(
+        fs::read_dir(out.join("Photos/Summer/Empty"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[gpui::test]
+fn desktop_protects_files_and_folders_dropped_on_the_desk(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let words = core::new_phrase().unwrap();
+    let home = dir.path().join("profile");
+    Profile::create(
+        &home,
+        "Sender",
+        &Recovery::derive(&words).unwrap(),
+        Some("test vault".into()),
+    )
+    .unwrap();
+    let text = dir.path().join("Letter");
+    fs::write(&text, b"hello").unwrap();
+    let photos = dir.path().join("Photos");
+    fs::create_dir(&photos).unwrap();
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(home),
+            file: None,
+            identity: None,
+            stdout: false,
+        },
+    );
+    cx.update(|w, cx| view.update(cx, |v, cx| v.drop_paths(&[text, photos], w, cx)));
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::File(Mode::Protect), "{:?}", v.error);
+        assert_eq!(v.draft.collection.as_ref().unwrap().file_count(), 1);
+    });
+    set_field(&view, cx, "pass", "test vault");
+    click(cx, "file-action");
+    let cipher = dir.path().join("parcel.moose.age");
+    save_to(cx, &cipher);
+    let output = dir.path().join("opened");
+    ReaderIdentity::recovery(Recovery::derive(&words).unwrap(), None)
+        .unwrap()
+        .decrypt(
+            fs::File::open(cipher).unwrap(),
+            core::Destination::Directory(&output),
+            |_| Ok(()),
+        )
+        .unwrap();
+    assert_eq!(fs::read(output.join("Letter")).unwrap(), b"hello");
+    assert!(output.join("Photos").is_dir());
 }
