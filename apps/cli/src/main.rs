@@ -60,9 +60,16 @@ fn save_checked(mut checked: app::CheckedExport, path: &Path, review: bool) -> R
 fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()> {
     match action {
         Identity::List => {
-            for p in Profile::list(home)? {
+            let inventory = Profile::discover(home)?;
+            let only_unavailable =
+                inventory.available.is_empty() && !inventory.unavailable.is_empty();
+            for p in inventory.available {
                 println!("{}  {}", p.card.fingerprint(), p.card.state().name);
             }
+            for issue in inventory.unavailable {
+                eprintln!("{}: {:#}", issue.path.display(), issue.error);
+            }
+            ensure!(!only_unavailable, "no usable identities in this folder");
         }
         Identity::Show => {
             let profile = Profile::select(home, active_id)?;

@@ -6,53 +6,37 @@ This is the design for the Rust GPUI client on macOS, Windows and Linux. Start w
 
 ## What makes it look like Mooseoft
 
-Use the **working generator embedded in the essay** as the closest reference. Its orange title strip frames a quiet paper-colored workspace. A toolbar sits directly above the list it controls. Selected rows turn peach. Labels sit above their fields. A pale footer gathers Cancel and the orange action that finishes the task. This arrangement works equally well when the selected item is a contract or a colleague. [Interactive password generator](https://mooseoft.com/essays/generate-passwords/) · [Generator styles](https://mooseoft.com/password-generator/styles.css)
-
-From the homepage preview, carry over the small moose mark, dashed file drop area and neatly aligned filename and size. Give the app one real OS window frame with native move, resize and close behavior. Put the orange strip immediately below it as the current task heading. Use the moose on Home and a small outline task icon on subsequent screens. The file workflows use device unlock and verified contacts. [Mooseoft homepage and app preview](https://mooseoft.com/)
+Keep the moose, the amber forest illustration, DM Sans and the warm paper surface from Mooseoft. The password generator’s legible rows and explicit selection work well for contacts. The desktop client uses a split window with a persistent sidebar, a document workspace and a native destination picker. [Interactive password generator](https://mooseoft.com/essays/generate-passwords/) · [Mooseoft homepage](https://mooseoft.com/)
 
 ### Desktop palette
 
-| Role | Values | Use |
+| Role | Colors | Use |
 | --- | --- | --- |
-| Workspace and ink | Paper `#FFFEFD`, warm edge `#FAF7F3`, ink `#211612`, muted `#645A53` | Body text on paper. Use muted text for sizes, paths and help. |
-| Structure | Divider `#EDD9C8`, control outline `#89796C`, footer `#F8F4EF` | Thin dividers for grouping. Use the stronger outline where an input or button needs a visible boundary. |
-| Title strip | `#BE5100` to `#AB4000`, top highlight `#FFC18B` | Set the white title on the darker gradient. Keep the bright highlight to a one-pixel edge. |
-| Primary action | `#CF4B00` to `#BD3700`, white label | One filled action in the current task. Use warm white with a visible border for alternatives. Darken on hover and press. |
-| Selection and focus | Selected fill `#FFEAD4`, hover `#FFF2E5`, focus `#1B64B0` | A check or selection marker identifies the chosen row. A separate 3 px ring with a 2 px gap follows keyboard focus. |
-| Outcomes | Green `#345B41` on `#EDF5ED`, amber `#6E4B10` on `#FFF3D4`, red `#A12619` on `#FFF0E9` | Pair a check with a verified result, a warning triangle with a decision, and a stop icon with a blocked action. Always include the finding in words. |
+| Window | Canvas `#F9F8F4`, paper `#FFFEFD`, divider `#DCDED6` | Separate the sidebar, scrolling document and action bar. Group related controls with a single outline. |
+| Text | Ink `#242B28`, secondary `#56625B` | Use ink for names, actions and findings. Reserve secondary text for paths, sizes and instructions. |
+| Navigation | Pine `#223A32`, selected row `#3B584B` | Keep navigation and the active identity in the same position throughout a task. |
+| Action | Burnt orange `#A94316`, peach `#FFEAD4` | Use orange for the action that finishes a task. Use peach for the document tile. |
+| Selection and trust | Sage `#E4EDE5`, green `#345B41`, amber `#FFEFD7`, red `#962D20` | Pair selection with a check. Pair every trust result with an icon and a written finding. Keep keyboard focus distinct in blue. |
 
-Use locally bundled **DM Sans** with the platform UI font as fallback. At default scale, set task headings at 24/29 px bold, section headings at 20/25 bold, body at 16/24, and labels and table rows at 14/20. Use tabular numerals for sizes and progress. Reserve system monospace for exact identifiers. A person's name, filename and recovery word should be just as legible as ordinary prose.
-
-Work in logical pixels. Use 8 px between related controls, 16 px between fields and 24 px between sections. Start with 40 px fields, 36 px rows and 42 px footer buttons. Use 7–9 px corner radii, thin outlines and one subtle inset highlight on controls. Use the generator's rounded line icons at 16–20 px beside text. The title strip, form and footer should read as one utility window.
+Use the bundled DM Sans for controls, names and prose. Give document titles a 29 px heading. Use compact 32 px buttons and put key equivalents at the trailing edge of file actions. Use the landscape on the file desk, where it identifies the drop area. Keep verification and recovery screens quiet so names, warnings and backup words are easy to read.
 
 ## Window and navigation
 
-Home has two jobs. **Protect a file** makes a copy for the active identity. **Prepare a file to share** makes a copy for named contacts that the user can deliver by email, USB or their usual channel. Give each a one-line description and give Protect the filled button. Keep **Open protected file…** visible as a quieter action. When live delivery ships, the second home action becomes **Send a file** and keeps **Save a copy to share…** as an offline option.
+The sidebar opens **File desk**, **Contacts** and **Advanced**. The account control at its foot opens **Identity & recovery**. It shows the active local identity even while the document scrolls. A narrow window reduces the sidebar to icons with tooltips. On macOS, the native window controls sit above the sidebar.
 
-Use a compact navigation row for **Home** and **Contacts**, with the active identity at the trailing edge. Its menu opens identity details, recovery and settings. Put plain age tools under **Advanced**. Add **Transfers** when the app can deliver files, and **Devices** under Settings when enrollment is available. The OS File menu exposes the same file actions. A file opened from Finder, Explorer or a Linux file manager goes straight to the protected-file check. If setup or unlock intervenes, return to that file.
+The file desk accepts a dropped file or a selection from the system picker. A document starts as a personal copy. A protected `.age` file goes to sender checking. The three file actions are also reachable from the File menu and the keyboard. Use Command on macOS and Control on Windows and Linux.
 
-Aim for a 900 × 640 initial window, with a centered task column up to 760 px wide. Keep labels and fields together. When two columns no longer fit, stack them in reading order. At narrow widths put the file size beneath its name, wrap recipient rows and allow the footer to grow. At large text sizes the entire task, including its actions, must remain reachable by scrolling. Nothing requires dragging or maximizing the window.
+| Action | Shortcut |
+| --- | --- |
+| Protect a file | Cmd/Ctrl+N |
+| Share with colleagues | Cmd/Ctrl+Shift+N |
+| Open a protected file | Cmd/Ctrl+O |
 
-### A representative task
+### Working with a file
 
-This is the sharing screen just before a native Save dialog. The bracketed items are controls. The person can answer “Which file?”, “Who can open it?” and “What happens next?” from this one view.
+Keep the source filename, size and path together. Before saving, the user can switch **Copy for** between **Only me** and **Colleagues** while keeping the selected document. A personal copy grants access only to the active identity, even when the sharing draft has selected recipients. Show contacts in a searchable list with a checkbox, name and trust status. Keep **Include me** explicit on a shared copy.
 
-```text
-Prepare a file to share
-
-File
-Quarterly forecast.pdf                           1.2 MB   [Change…]
-
-Who can open this copy?                              [Add contact…]
-✓  Morgan Lee                                      Verified contact
-☑  Include me so I can open this copy later
-
-Save the protected copy, then send it to Morgan yourself.
-
-                                  [Cancel]    [Save protected copy…]
-```
-
-In the empty file row, offer **Choose file…** inside a dashed drop area. Once selected, the filename and size take its place. Keep the extension visible if the name is shortened and expose the full name and path on focus or in Details. The first desktop workflow handles one file per operation. If several are dropped, offer a choice of file before proceeding.
+Keep the primary file action and Cancel at the bottom of the window while the document scrolls. For sender review, place all warnings before the export decision. Use the system Save dialog to choose the destination. The initial window is 1010 × 730 logical pixels. Allow scrolling and wrapping down to the minimum window size, including when a long path or several warnings need more space.
 
 ## Everyday workflows
 
@@ -69,6 +53,8 @@ In the empty file row, offer **Choose file…** inside a dashed drop area. Once 
 **Share.** Search verified contacts by familiar name and show the selected people together above the save action. Support multiple recipients. Explain that recipients can see who else the copy was prepared for. The checked **Include me** option gives the sender access to this same protected file. Turning it off removes that access from the summary. If a selected card expires or changes before saving, keep the draft, identify the affected person and return to it after verification. The success view names the saved copy and offers **Show in folder** so the user can attach the right file.
 
 **Add a colleague.** In Contacts, offer **Add from card…** and **Export my contact card…**. An empty recipient picker also offers Add, with a way back to the draft. Import shows **Needs verification**. Ask the user to call the colleague on a number they already trust or meet in person, obtain the full fingerprint, then enter or paste it for comparison. Group digits and letters in fours. On a mismatch, keep the contact unverified. On a full match, let the user confirm the local name. Future picks use that name.
+
+**Visual fingerprints.** Use the same offline identicon for an identity across its public card, the recipient picker, sender review and paper recovery. Derive the pattern, its two ink colors and a pale background independently from the full public fingerprint. Renaming a contact leaves its icon recognizable. Keep both inks legible against every background. In contact verification, show the card and owner icons together once the independent fingerprint is complete. Compare all 64 hexadecimal digits for the written match result. Keep the existing device-record checks when a single identity has conflicting cards.
 
 **Update a contact.** An expired card shows **Ask for a fresh card** and blocks new encryption to that contact. A conflicting card shows **Sending paused**. In the comparison view ask the owner to supply the full fingerprint, recovery generation and membership head from their identity details over the independent channel. Label the latter two values **Recovery generation** and **Device record**, with the underlying terms in Details. Resume only after the core accepts that exact choice. Keep previously received files available for sender review. [Contact and file behavior](README.md#share-a-signed-file)
 

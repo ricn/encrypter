@@ -4,7 +4,7 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
-use gpui_component::{Disableable, button::ButtonVariants, checkbox::Checkbox, h_flex, v_flex};
+use gpui_component::{Disableable, button::ButtonVariants, h_flex, v_flex};
 use mooseoft_app::{self as core, Profile, Recovery, SecretString};
 use rand::{rngs::OsRng, seq::index};
 use zeroize::Zeroizing;
@@ -184,18 +184,40 @@ impl Desktop {
                     ),
                 ));
             }
-            let vault = Checkbox::new("vault")
-                .label("Use a passphrase vault on this computer")
-                .checked(self.vault)
-                .on_click(cx.listener(|v, checked, _, cx| {
-                    v.vault = *checked;
-                    v.fields.remove("pass");
-                    v.fields.remove("repeat");
-                    cx.notify();
+            let system = if cfg!(target_os = "macos") {
+                "macOS Keychain"
+            } else {
+                "System storage"
+            };
+            let mut storage = segmented_control();
+            for (vault, id, label) in [
+                (false, "system-store", system),
+                (true, "vault", "Passphrase vault"),
+            ] {
+                storage = storage.child(segment(id, label, self.vault == vault).on_click(
+                    cx.listener(move |v, _, _, cx| {
+                        if v.vault != vault {
+                            v.vault = vault;
+                            v.fields.remove("pass");
+                            v.fields.remove("repeat");
+                            cx.notify();
+                        }
+                    }),
+                ));
+            }
+            form = form
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .flex_wrap()
+                        .child(ink("Device credentials").w(px(150.)).text_sm())
+                        .child(storage),
+                )
+                .child(note(if self.vault {
+                    "Choose a passphrase to unlock the device keys on this computer."
+                } else {
+                    "Your operating system protects the device keys on this computer."
                 }));
-            form = form.child(vault).child(note(
-                "By default, Mooseoft protects daily credentials with your system’s secure store.",
-            ));
             if self.vault {
                 form = form
                     .child(field(
@@ -222,7 +244,7 @@ impl Desktop {
         let Some(enrollment) = &self.enrollment else {
             return body;
         };
-        let fp = grouped(&enrollment.owner.fingerprint());
+        let fingerprint = enrollment.owner.fingerprint();
         if self.screen == Screen::Backup {
             let Some(words) = &enrollment.words else {
                 return body;
@@ -256,12 +278,11 @@ impl Desktop {
                 }));
             return body
                 .child(backup)
-                .child(
-                    section()
-                        .child(grid)
-                        .child(ink("Public fingerprint"))
-                        .child(note(fp)),
-                )
+                .child(section().child(grid).child(self.fingerprint_value(
+                    "Public fingerprint",
+                    &fingerprint,
+                    cx,
+                )))
                 .child(
                     actions()
                         .child(self.nav_button("cancel-backup", "Cancel setup", Screen::Home, cx))
@@ -279,7 +300,7 @@ impl Desktop {
                 ));
             }
         } else {
-            form = form.child(ink("Recovered fingerprint")).child(note(fp));
+            form = form.child(self.fingerprint_value("Recovered fingerprint", &fingerprint, cx));
         }
         let (title, help, action) = if create {
             (
@@ -318,44 +339,121 @@ impl Desktop {
 }
 
 impl Desktop {
+    pub(crate) fn identity_card(&self, profile: &Profile, cx: &Context<Self>) -> Div {
+        let header = h_flex()
+            .gap_3()
+            .px_4()
+            .py_3()
+            .bg(rgb(PINE))
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0xc8d7c9))
+                            .child("Public identity"),
+                    )
+                    .child(
+                        ink(profile.card.state().name.clone())
+                            .text_size(px(23.))
+                            .text_color(rgb(0xfff9ec)),
+                    ),
+            )
+            .child(embedded_art("moose.webp").w(px(49.)).h(px(41.)));
+        section()
+            .p_0()
+            .gap_0()
+            .overflow_hidden()
+            .child(header)
+            .child(div().px_4().py_2().child(self.fingerprint_value(
+                "Public fingerprint",
+                profile.card.fingerprint(),
+                cx,
+            )))
+    }
+
     pub fn identity_view(&self, cx: &Context<Self>) -> Div {
         let mut body = v_flex().gap_4().child(heading(
             "Identity",
             "Manage the identity you use to sign and open files on this computer.",
         ));
         let mut profiles = section().child(ink("Installed identities"));
-        if self.profiles.is_empty() {
+        if self.profiles.available.is_empty() && self.profiles.unavailable.is_empty() {
             profiles = profiles.child(note(
                 "Set up your first identity or recover one from paper.",
             ));
         }
-        for p in &self.profiles {
+        for p in &self.profiles.available {
             let id = p.card.fingerprint().to_string();
             let selected = self.active.as_ref() == Some(&id);
             profiles = profiles.child(
                 h_flex()
                     .gap_3()
+                    .px_2()
+                    .py_2()
+                    .rounded_md()
+                    .when(selected, |r| r.bg(rgb(SAGE)))
+                    .child(identicon(&id))
                     .child(
                         v_flex()
                             .flex_1()
                             .child(ink(p.card.state().name.clone()))
-                            .child(note(grouped(&id))),
+                            .child(note(format!(
+                                "{} · {}",
+                                if p.is_vault() {
+                                    "Passphrase vault"
+                                } else {
+                                    "System secure store"
+                                },
+                                &id[..12]
+                            ))),
                     )
                     .child(
                         button(
                             SharedString::from(format!("use-{id}")),
-                            if selected { "Selected" } else { "Use identity" },
+                            if selected { "In use" } else { "Use identity" },
                         )
                         .disabled(selected)
                         .on_click(cx.listener(move |v, _, _, cx| {
                             v.active = Some(id.clone());
                             v.expected_paper_identity = None;
+                            v.error = None;
                             v.fields.clear();
                             v.refresh();
                             cx.notify();
                         })),
                     ),
             );
+        }
+        for issue in &self.profiles.unavailable {
+            let row = v_flex().gap_1().px_2().py_2();
+            profiles = profiles.child(if let Some(old) = issue.legacy() {
+                row.child(ink(format!("{} · Earlier identity format", old.name)))
+                    .child(note(format!(
+                        "{} · Created before post-quantum protection.",
+                        &old.fingerprint[..12]
+                    )))
+            } else {
+                row.child(ink("Profile could not be opened"))
+                    .child(note(format!(
+                        "{} · {:#}",
+                        issue.path.display(),
+                        issue.error
+                    )))
+            });
+        }
+        if self
+            .profiles
+            .unavailable
+            .iter()
+            .any(|issue| issue.legacy().is_some())
+        {
+            profiles = profiles.child(note(
+                "Keep the original profile and its earlier app to open older files. To use the same fingerprint with post-quantum protection, choose a new, empty profile folder below, then recover the identity there with its 24 words.",
+            ));
         }
         body = body.child(
             profiles.child(
@@ -368,33 +466,21 @@ impl Desktop {
             ),
         );
         if let Some(p) = self.profile() {
-            let mut panel = section()
-                .child(ink("Active identity"))
-                .child(note(format!(
-                    "{} · {}",
-                    p.card.state().name,
-                    if p.is_vault() {
-                        "Passphrase vault"
+            let mut panel = v_flex().gap_2().child(self.identity_card(p, cx)).child(
+                button(
+                    "id-details",
+                    if self.public_details {
+                        "Hide public details"
                     } else {
-                        "System secure store"
-                    }
-                )))
-                .child(self.public_value("Fingerprint", p.card.fingerprint(), cx))
-                .child(
-                    button(
-                        "id-details",
-                        if self.public_details {
-                            "Hide public details"
-                        } else {
-                            "View public keys and device record"
-                        },
-                    )
-                    .ghost()
-                    .on_click(cx.listener(|v, _, _, cx| {
-                        v.public_details = !v.public_details;
-                        cx.notify();
-                    })),
-                );
+                        "View public keys and device record"
+                    },
+                )
+                .ghost()
+                .on_click(cx.listener(|v, _, _, cx| {
+                    v.public_details = !v.public_details;
+                    cx.notify();
+                })),
+            );
             if self.public_details {
                 panel = panel
                     .child(self.public_value("Recovery generation", &p.card.state().generation, cx))

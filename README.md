@@ -49,6 +49,8 @@ On macOS and Linux, profiles and contact pins live in `~/.mooseoft/encrypter/`. 
 
 On upgrade, the first command that uses the default profile directory copies existing profiles and contact pins if the new directory is absent or empty. The previous default was `~/Library/Application Support/com.Mooseoft.Encrypter/` on macOS and `$XDG_DATA_HOME/encrypter/` (usually `~/.local/share/encrypter/`) on Linux. The previous directory remains a backup of the state at migration time. Subsequent default operations use the new directory. Explicit overrides select their directory directly.
 
+Profiles created before post-quantum protection appear under **Identity** as **Earlier identity format**. Current profiles in the same folder remain usable. To keep the earlier fingerprint, choose a new, empty profile folder and use **Recover identity** with the original 24 words. Share the new public card with your contacts. Keep the earlier profile and a compatible earlier build for files encrypted with its old keys.
+
 ## Share a signed file
 
 Alice and Bob each create their own identity and export a public card.

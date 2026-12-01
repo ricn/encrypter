@@ -4378,6 +4378,7 @@ dependencies = [
  "gpui-component-assets",
  "mooseoft-app",
  "rand 0.8.8",
+ "sha2 0.10.9",
  "tempfile",
  "url",
  "zeroize",
@@ -4419,6 +4420,7 @@ dependencies = [
  "serde_json",
  "serde_tuple",
  "sha2 0.10.9",
+ "thiserror 2.0.21",
  "x25519-dalek 2.0.1",
  "zeroize",
 ]

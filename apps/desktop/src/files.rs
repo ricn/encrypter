@@ -233,10 +233,12 @@ impl Desktop {
                 .collect::<Vec<_>>();
             ensure!(!keys.is_empty(), "Enter at least one public age recipient.");
             keys
-        } else {
+        } else if mode == Mode::Share {
             self.draft.recipients.iter().cloned().collect()
+        } else {
+            Vec::new()
         };
-        let retained = self.draft.retained;
+        let retained = mode == Mode::Protect || self.draft.retained;
         let source = self.read_source(self.draft.path.clone(), false, w, cx)?;
         let status = if mode == Mode::RawDecrypt {
             "Opening the age file…"

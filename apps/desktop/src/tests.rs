@@ -194,11 +194,17 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
     cx.update(|w, cx| {
         view.update(cx, |v, cx| {
             v.navigate(Screen::People, w, cx);
-            v.import_card(Some(bob_card), w, cx);
+            v.import_card(Some(bob_card.clone()), w, cx);
         })
     });
     cx.run_until_parked();
+    set_field(&view, cx, "fingerprint", &alice_id[..63]);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("fingerprints-match").is_none());
+    assert!(cx.debug_bounds("fingerprints-differ").is_none());
     set_field(&view, cx, "fingerprint", alice_id);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("fingerprints-differ").is_some());
     cx.update(|w, cx| view.update(cx, |v, cx| v.verify(w, cx)));
     cx.run_until_parked();
     cx.update(|_, cx| {
@@ -206,14 +212,26 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
         assert!(v.screen == Screen::Verify && v.error.is_some());
         assert!(v.people.iter().all(|p| !p.usable));
     });
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| v.import_card(Some(bob_card), w, cx));
+    });
+    cx.run_until_parked();
+    click(cx, "verify-contact");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.value("fingerprint", cx).is_empty());
+        assert!(v.screen == Screen::Verify && v.error.is_none());
+    });
     set_field(
         &view,
         cx,
         "fingerprint",
         &ui::grouped(bob.card.fingerprint()),
     );
-    cx.update(|w, cx| view.update(cx, |v, cx| v.verify(w, cx)));
     cx.run_until_parked();
+    assert!(cx.debug_bounds("fingerprints-match").is_some());
+    cx.update(|_, cx| assert!(view.read(cx).people.iter().all(|p| !p.usable)));
+    click(cx, "verify-contact");
     cx.update(|w, cx| {
         view.update(cx, |v, cx| {
             assert!(v.screen == Screen::People);
@@ -228,6 +246,21 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
     cx.run_until_parked();
     set_field(&view, cx, "pass", "temporary fixture vault");
     set_field(&view, cx, "display", "forecast.txt");
+    cx.simulate_resize(size(px(570.), px(440.)));
+    cx.run_until_parked();
+    let audience = cx.debug_bounds("shared-copy").unwrap();
+    let footer = cx.debug_bounds("file-action").unwrap();
+    let pointer = gpui::point(px(300.), px(280.));
+    cx.simulate_mouse_move(pointer, None, Modifiers::none());
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: pointer,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-70.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("shared-copy").unwrap().origin.y < audience.origin.y);
+    assert_eq!(cx.debug_bounds("file-action").unwrap(), footer);
+    assert!(footer.bottom() <= px(440.));
     click(cx, "file-action");
     let out = dir.path().join("parcel.moose.age");
     save_to(cx, &out);
@@ -245,6 +278,48 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
             .check_file(encrypted.as_slice())
             .is_err()
     );
+    // Switching the audience of an existing draft must also change the encrypted recipients.
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(Screen::File(Mode::Share), w, cx);
+            v.selected_file(dir.path().join("finance.txt"), cx);
+            v.draft.recipients.insert(bob.card.fingerprint().to_owned());
+            v.draft.retained = false;
+        });
+    });
+    cx.run_until_parked();
+    set_field(&view, cx, "pass", "temporary fixture vault");
+    click(cx, "personal-copy");
+    click(cx, "file-action");
+    let private = dir.path().join("personal.age");
+    save_to(cx, &private);
+    let encrypted = fs::read(private).unwrap();
+    assert!(
+        ReaderIdentity::daily(&alice, &a)
+            .unwrap()
+            .check_file(encrypted.as_slice())
+            .is_ok()
+    );
+    assert!(
+        ReaderIdentity::daily(&bob, &b)
+            .unwrap()
+            .check_file(encrypted.as_slice())
+            .is_err()
+    );
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::ExportCard, w, cx)));
+    cx.run_until_parked();
+    set_field(&view, cx, "card-pass", "temporary fixture vault");
+    cx.update(|w, cx| view.update(cx, |v, cx| v.export_card(w, cx)));
+    cx.run_until_parked();
+    let exported = dir.path().join("alice.contact");
+    save_to(cx, &exported);
+    assert_eq!(
+        bob.import(&fs::read(exported).unwrap(), None)
+            .unwrap()
+            .fingerprint(),
+        alice_id
+    );
+    cx.update(|_, cx| assert!(view.read(cx).screen == Screen::People));
 }
 
 #[gpui::test]
@@ -295,21 +370,28 @@ fn raw_age_round_trip_with_no_profile(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn restoring_during_protection_resumes_the_original_file(cx: &mut TestAppContext) {
+fn restoring_during_protection_resumes_the_original_file(tcx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
+    // Generated by the last classic build with the public recovery test vector.
+    let classic = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/identity/legacy-x25519/2acd97b0e978ff4bf0d38a5503e97d26d1585c38dd4485bae4bb14601ca69f20.profile");
+    let old = dir.path().join(classic.file_name().unwrap());
+    fs::copy(&classic, &old).unwrap();
     let source = dir.path().join("minutes.txt");
     fs::write(&source, b"Meeting minutes").unwrap();
-    let (view, cx) = desk(
-        cx,
-        Launch {
-            home: Some(dir.path().into()),
-            file: None,
-            identity: None,
-            stdout: false,
-        },
-    );
+    let launch = Launch {
+        home: Some(dir.path().into()),
+        file: None,
+        identity: None,
+        stdout: false,
+    };
+    let (view, cx) = desk(tcx, launch.clone());
     cx.update(|w, cx| {
         view.update(cx, |v, cx| {
+            assert!(v.profile().is_none() && v.error.is_none());
+            assert_eq!(
+                v.profiles.unavailable[0].legacy().unwrap().name,
+                "Classic fixture"
+            );
             v.navigate(Screen::File(Mode::Protect), w, cx);
             v.selected_file(source.clone(), cx);
         })
@@ -324,7 +406,7 @@ fn restoring_during_protection_resumes_the_original_file(cx: &mut TestAppContext
     });
     cx.run_until_parked();
     set_field(&view, cx, "name", "Alice");
-    set_field(&view, cx, "words", &format!("{}art", "abandon ".repeat(23)));
+    set_field(&view, cx, "words", &core::new_phrase().unwrap().to_string());
     set_field(&view, cx, "pass", "vault test");
     set_field(&view, cx, "repeat", "vault test");
     click(cx, "enrollment-next");
@@ -350,6 +432,16 @@ fn restoring_during_protection_resumes_the_original_file(cx: &mut TestAppContext
         )
         .unwrap();
     assert_eq!(plain, b"Meeting minutes");
+    let (reopened, cx) = desk(tcx, launch);
+    cx.update(|_, cx| {
+        let app = reopened.read(cx);
+        assert!(app.error.is_none());
+        assert_eq!(
+            app.profile().unwrap().card.fingerprint(),
+            p.card.fingerprint()
+        );
+    });
+    assert_eq!(fs::read(old).unwrap(), fs::read(classic).unwrap());
 }
 
 #[gpui::test]

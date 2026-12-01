@@ -123,3 +123,69 @@ fn interrupted_migration_can_retry_into_an_empty_destination() -> Result<()> {
     assert!(String::from_utf8(retried.stdout)?.contains(owner.fingerprint().as_str()));
     Ok(())
 }
+
+#[test]
+fn legacy_profiles_are_reported_separately_and_never_used_as_hybrid_profiles() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let classic = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/identity/legacy-x25519/2acd97b0e978ff4bf0d38a5503e97d26d1585c38dd4485bae4bb14601ca69f20.profile");
+    let original = fs::read(&classic)?;
+    let installed = home.join(classic.file_name().unwrap());
+    fs::write(&installed, &original)?;
+    let old_id = classic.file_stem().unwrap().to_str().unwrap();
+    let old_owner = Recovery::derive(&mooseoft_app::parse_phrase(&format!(
+        "{}art",
+        "abandon ".repeat(23)
+    ))?)?;
+    let create = Profile::create(home, "Replacement", &old_owner, Some("unused".into()));
+    assert!(
+        create
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("empty profile folder")
+    );
+
+    let current = Profile::create(
+        home,
+        "Current",
+        &Recovery::derive(&new_phrase()?)?,
+        Some("test vault".into()),
+    )?;
+    let list = cli(home)
+        .arg("--home")
+        .arg(home)
+        .args(["identity", "list"])
+        .output()?;
+    assert!(list.status.success());
+    assert_eq!(
+        String::from_utf8(list.stdout)?,
+        format!("{}  Current\n", current.card.fingerprint())
+    );
+    assert!(String::from_utf8(list.stderr)?.contains("older X25519 identity format"));
+    assert_eq!(
+        Profile::select(home, None)?.card.fingerprint(),
+        current.card.fingerprint()
+    );
+    assert!(
+        Profile::select(home, Some(old_id))
+            .err()
+            .unwrap()
+            .is::<mooseoft_app::LegacyMembership>()
+    );
+
+    fs::write(home.join(format!("{}.profile", "0".repeat(64))), &original)?;
+    let inventory = Profile::discover(home)?;
+    assert_eq!(inventory.available.len(), 1);
+    assert_eq!(inventory.unavailable.len(), 2);
+    assert!(
+        inventory
+            .unavailable
+            .iter()
+            .any(|issue| issue.legacy().is_none()
+                && issue.error.to_string() == "profile fingerprint mismatch")
+    );
+    assert!(Profile::select(home, None).is_err());
+    assert_eq!(fs::read(installed)?, original);
+    Ok(())
+}

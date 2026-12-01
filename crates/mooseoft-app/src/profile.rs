@@ -26,6 +26,23 @@ pub struct Profile {
     pub(crate) home: PathBuf,
 }
 
+#[derive(Default)]
+pub struct ProfileInventory {
+    pub available: Vec<Profile>,
+    pub unavailable: Vec<UnavailableProfile>,
+}
+
+pub struct UnavailableProfile {
+    pub path: PathBuf,
+    pub error: anyhow::Error,
+}
+
+impl UnavailableProfile {
+    pub fn legacy(&self) -> Option<&LegacyMembership> {
+        self.error.downcast_ref()
+    }
+}
+
 impl Profile {
     pub fn path(&self) -> PathBuf {
         profile_path(&self.home, self.card.fingerprint())
@@ -38,11 +55,16 @@ impl Profile {
         vault: Option<SecretString>,
     ) -> Result<Self> {
         let _lock = lock_home(home)?;
-        let path = profile_path(home, &owner.fingerprint());
-        ensure!(
-            !path.try_exists()?,
-            "this identity already exists in this home"
-        );
+        let id = owner.fingerprint();
+        let path = profile_path(home, &id);
+        if path.try_exists()? {
+            if Self::load(home, &id).is_err_and(|error| error.is::<LegacyMembership>()) {
+                anyhow::bail!(
+                    "The earlier version of this identity is in this folder. Choose a new, empty profile folder and restore your 24 words there to keep both versions."
+                );
+            }
+            anyhow::bail!("this identity already exists in this home");
+        }
         let (device, card) = Device::enroll(owner, name)?;
         let bytes = Zeroizing::new(serde_json::to_vec(device.credentials())?);
         // Each enrollment has a fresh random generation, including words-only restores.
@@ -64,23 +86,44 @@ impl Profile {
     }
 
     pub fn list(home: &Path) -> Result<Vec<Self>> {
+        let inventory = Self::discover(home)?;
+        if let Some(issue) = inventory
+            .unavailable
+            .into_iter()
+            .find(|issue| inventory.available.is_empty() || issue.legacy().is_none())
+        {
+            return Err(issue.error.context(issue.path.display().to_string()));
+        }
+        Ok(inventory.available)
+    }
+
+    pub fn discover(home: &Path) -> Result<ProfileInventory> {
+        let mut inventory = ProfileInventory::default();
         let entries = match fs::read_dir(home) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(inventory),
             entries => entries?,
         };
-        let mut profiles = Vec::new();
         for entry in entries {
             let path = entry?.path();
             if path.extension().is_some_and(|e| e == "profile") {
-                let id = path
+                let result = path
                     .file_stem()
                     .and_then(|s| s.to_str())
-                    .context("invalid profile filename")?;
-                profiles.push(Self::load(home, id)?);
+                    .context("invalid profile filename")
+                    .and_then(|id| Self::load(home, id));
+                match result {
+                    Ok(profile) => inventory.available.push(profile),
+                    Err(error) => inventory
+                        .unavailable
+                        .push(UnavailableProfile { path, error }),
+                }
             }
         }
-        profiles.sort_by(|a, b| a.card.fingerprint().cmp(b.card.fingerprint()));
-        Ok(profiles)
+        inventory
+            .available
+            .sort_by(|a, b| a.card.fingerprint().cmp(b.card.fingerprint()));
+        inventory.unavailable.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(inventory)
     }
 
     pub fn load(home: &Path, id: &str) -> Result<Self> {
@@ -88,7 +131,16 @@ impl Profile {
         let data = bounded_read(File::open(profile_path(home, id))?, 128 * 1024)?;
         let stored: Stored = serde_json::from_slice(&data)?;
         ensure!(stored.version == 1, "unsupported local profile");
-        let card = Card::verify(&hex::decode(stored.evidence)?)?;
+        let card = match Card::verify(&hex::decode(stored.evidence)?) {
+            Err(error)
+                if error
+                    .downcast_ref::<LegacyMembership>()
+                    .is_some_and(|old| old.fingerprint != id) =>
+            {
+                anyhow::bail!("profile fingerprint mismatch")
+            }
+            result => result?,
+        };
         ensure!(card.fingerprint() == id, "profile fingerprint mismatch");
         Ok(Self {
             card,

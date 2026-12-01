@@ -4,11 +4,13 @@ mod contacts;
 mod desktop;
 mod file_view;
 mod files;
+mod identicon;
 mod identity;
 mod output;
 mod progress;
 mod ui;
 mod views;
+mod workspace;
 
 use clap::Parser;
 use desktop::Desktop;
@@ -69,6 +71,8 @@ fn main() -> ExitCode {
         };
         cx.bind_keys([
             KeyBinding::new(&format!("{modifier}-o"), OpenProtected, None),
+            KeyBinding::new(&format!("{modifier}-n"), ProtectFile, None),
+            KeyBinding::new(&format!("{modifier}-shift-n"), PrepareShare, None),
             KeyBinding::new(&format!("{modifier}-q"), Quit, None),
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());
@@ -150,14 +154,18 @@ fn main() -> ExitCode {
 }
 
 fn open_workspace(args: Launch, output: Option<Arc<StdoutExport>>, cx: &mut App) {
-    let bounds = Bounds::centered(None, size(px(920.), px(720.)), cx);
+    let bounds = Bounds::centered(None, size(px(1010.), px(730.)), cx);
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(570.), px(440.))),
             titlebar: Some(TitlebarOptions {
                 title: Some("Mooseoft Encrypter".into()),
-                ..Default::default()
+                ..if cfg!(target_os = "macos") {
+                    gpui_component::TitleBar::title_bar_options()
+                } else {
+                    Default::default()
+                }
             }),
             app_id: Some("com.mooseoft.encrypter".into()),
             ..Default::default()

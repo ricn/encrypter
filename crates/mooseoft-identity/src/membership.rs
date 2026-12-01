@@ -32,6 +32,13 @@ pub struct Card {
     head: String,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("{name} uses the older X25519 identity format, which predates post-quantum protection")]
+pub struct LegacyMembership {
+    pub name: String,
+    pub fingerprint: String,
+}
+
 impl Card {
     pub fn verify(evidence: &[u8]) -> Result<Self> {
         let record = signed::Signed::parse(evidence)?;
@@ -50,9 +57,22 @@ impl Card {
             );
         }
         let mut recipients = HashSet::new();
-        for addr in [&state.reading, &state.recovery, &state.wrapping] {
-            addr.parse::<hybrid::Recipient>()
-                .map_err(anyhow::Error::msg)?;
+        let addresses = [&state.reading, &state.recovery, &state.wrapping];
+        for addr in addresses {
+            if let Err(error) = addr.parse::<hybrid::Recipient>() {
+                // Recognize a signed, all-classic record only for diagnostics.
+                if addresses
+                    .iter()
+                    .all(|a| crate::recipient_bytes(a).is_ok_and(|key| keys.insert(key)))
+                {
+                    return Err(LegacyMembership {
+                        name: state.name,
+                        fingerprint: fingerprint(&root),
+                    }
+                    .into());
+                }
+                return Err(anyhow::Error::msg(error));
+            }
             ensure!(recipients.insert(addr), "repeated membership key");
         }
         Ok(Self {

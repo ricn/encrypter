@@ -33,6 +33,8 @@ impl Mode {
 pub enum Screen {
     Home,
     People,
+    ImportCard,
+    ExportCard,
     Verify,
     Identity,
     Advanced,
@@ -78,7 +80,7 @@ pub struct Receipt {
 pub struct Desktop {
     pub screen: Screen,
     pub home: Option<PathBuf>,
-    pub profiles: Vec<Profile>,
+    pub profiles: core::ProfileInventory,
     pub active: Option<String>,
     pub people: Vec<Person>,
     pub selected_person: Option<String>,
@@ -125,7 +127,7 @@ impl Desktop {
             home: home.ok(),
             expected_paper_identity: active.clone(),
             active,
-            profiles: vec![],
+            profiles: Default::default(),
             people: vec![],
             selected_person: None,
             draft: Draft {
@@ -162,6 +164,7 @@ impl Desktop {
     }
     pub fn profile(&self) -> Option<&Profile> {
         self.profiles
+            .available
             .iter()
             .find(|p| Some(p.card.fingerprint()) == self.active.as_deref())
     }
@@ -174,17 +177,23 @@ impl Desktop {
     }
     pub fn refresh(&mut self) {
         self.people.clear();
-        self.profiles.clear();
-        let refresh = || -> Result<Vec<Profile>> { Profile::list(&self.home_path()?) };
-        match refresh() {
+        match self.home_path().and_then(|home| Profile::discover(&home)) {
             Ok(list) => self.profiles = list,
             Err(e) => {
+                self.profiles = Default::default();
                 self.error = Some(format!("{e:#}"));
                 return;
             }
         }
-        if self.active.is_none() && self.profiles.len() == 1 {
-            self.active = Some(self.profiles[0].card.fingerprint().into());
+        if self.active.is_none()
+            && let [only] = self.profiles.available.as_slice()
+            && self
+                .profiles
+                .unavailable
+                .iter()
+                .all(|issue| issue.legacy().is_some())
+        {
+            self.active = Some(only.card.fingerprint().into());
         }
         if self.active.is_some() && self.profile().is_none() {
             self.error = Some(

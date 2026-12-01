@@ -10,6 +10,7 @@ mooseoft-app.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 rand.workspace = true
+sha2.workspace = true
 zeroize.workspace = true
 gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 gpui-component = "=0.5.1"

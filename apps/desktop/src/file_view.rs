@@ -29,63 +29,97 @@ impl Desktop {
                 Mode::RawEncrypt | Mode::RawDecrypt => "Plain age files carry no Mooseoft sender signature.",
             },
         ));
-        let mut file_row = section().border_dashed().child(
-            h_flex()
-                .gap_3()
-                .items_center()
-                .child(symbol(IconName::File, ORANGE))
-                .child(
-                    v_flex()
-                        .min_w_0()
-                        .flex_1()
-                        .child(ink(self
-                            .draft
-                            .path
-                            .as_ref()
-                            .and_then(|p| p.file_name())
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_else(|| {
-                                if self.has_piped_input() {
-                                    "Standard input".into()
-                                } else {
-                                    "Drop a file here".into()
-                                }
-                            })))
-                        .child(note(
-                            self.draft
-                                .path
-                                .as_ref()
-                                .map(|p| p.display().to_string())
-                                .unwrap_or_else(|| "Or choose a file from this computer.".into()),
-                        )),
-                )
-                .child(
-                    button(
-                        "choose-file",
-                        if self.draft.path.is_some() {
-                            "Change…"
-                        } else {
-                            "Choose file…"
-                        },
+        let path = self.draft.path.as_deref();
+        let piped = path.is_none() && self.has_piped_input();
+        let filename = path
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| {
+                if piped {
+                    "Standard input".into()
+                } else {
+                    "Drop a file here".into()
+                }
+            });
+        let detail = match path {
+            Some(p) => p.display().to_string(),
+            None if piped => "Read from the calling program.".into(),
+            None => "Or choose a document from your computer.".into(),
+        };
+        let length = path.and_then(|p| p.metadata().ok()).map(|m| bytes(m.len()));
+        let row = h_flex()
+            .gap_3()
+            .child(tile(
+                if piped {
+                    IconName::SquareTerminal
+                } else {
+                    IconName::File
+                },
+                ORANGE,
+                PEACH,
+            ))
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(ink(filename))
+                            .when_some(length, |r, n| r.child(note(n).text_xs())),
                     )
-                    .on_click(cx.listener(|v, _, w, cx| v.pick_source(w, cx))),
-                ),
-        );
-        if let Some(n) = self
-            .draft
-            .path
-            .as_ref()
-            .and_then(|p| p.metadata().ok())
-            .map(|m| m.len())
-        {
-            file_row = file_row.child(note(bytes(n)));
+                    .child(note(detail)),
+            )
+            .child(
+                button(
+                    "choose-file",
+                    if path.is_some() || piped {
+                        "Change…"
+                    } else {
+                        "Choose file…"
+                    },
+                )
+                .on_click(cx.listener(|v, _, w, cx| v.pick_source(w, cx))),
+            );
+        let source = section()
+            .id("file-drop")
+            .when(path.is_none() && !piped, |d| d.border_dashed())
+            .drag_over::<ExternalPaths>(|s, _, _, _| s.border_color(rgb(ORANGE)).bg(rgb(PEACH)))
+            .child(row);
+        body = body.child(source);
+        if matches!(mode, Mode::Protect | Mode::Share) {
+            let mut audience = segmented_control();
+            for (to, id, label) in [
+                (Mode::Protect, "personal-copy", "Only me"),
+                (Mode::Share, "shared-copy", "Colleagues"),
+            ] {
+                audience = audience.child(div().debug_selector(move || id.into()).child(
+                    segment(id, label, mode == to).on_click(cx.listener(move |v, _, _, cx| {
+                        v.mode = to;
+                        v.screen = Screen::File(to);
+                        v.error = None;
+                        cx.notify();
+                    })),
+                ));
+            }
+            body = body.child(
+                h_flex()
+                    .gap_3()
+                    .flex_wrap()
+                    .child(ink("Copy for").text_sm())
+                    .child(audience)
+                    .when_some(self.profile().filter(|_| mode == Mode::Share), |r, p| {
+                        r.child(note(format!("Signing as {}", p.card.state().name)).text_xs())
+                    }),
+            );
         }
-        body = body.child(file_row);
         if self.stdout.is_some() && mode != Mode::Archive {
             body = body.child(note("This window writes the result to standard output and closes after a successful write."));
         }
         if matches!(mode, Mode::Open | Mode::RawDecrypt) {
-            let mut keys = h_flex().gap_2().flex_wrap();
+            let mut keys = segmented_control();
             for (key, label) in [
                 (KeySource::Device, "This device"),
                 (KeySource::Paper, "Recovery words"),
@@ -94,30 +128,29 @@ impl Desktop {
                 if key == KeySource::External && mode != Mode::RawDecrypt {
                     continue;
                 }
-                keys = keys.child(
-                    button(label, label)
-                        .when(self.draft.key == key, |b| b.primary())
-                        .on_click(cx.listener(move |v, _, _, cx| {
-                            v.draft.key = key;
-                            v.fields.remove("words");
-                            v.fields.remove("pass");
-                            v.error = None;
-                            cx.notify();
-                        })),
-                );
+                keys = keys.child(segment(label, label, self.draft.key == key).on_click(
+                    cx.listener(move |v, _, _, cx| {
+                        v.draft.key = key;
+                        v.fields.remove("words");
+                        v.fields.remove("pass");
+                        v.error = None;
+                        cx.notify();
+                    }),
+                ));
             }
-            body = body.child(section().child(ink("Open with")).child(keys));
+            body = body.child(
+                h_flex()
+                    .gap_3()
+                    .flex_wrap()
+                    .child(ink("Open with").text_sm())
+                    .child(keys),
+            );
         }
-        let needs_profile = matches!(mode, Mode::Protect | Mode::Share | Mode::Archive)
-            || (matches!(mode, Mode::Open | Mode::RawDecrypt)
-                && self.draft.key == KeySource::Device);
+        let needs_profile = self.file_needs_profile();
         if needs_profile && self.profile().is_none() {
             return body.child(self.require_identity(cx));
         }
         if mode == Mode::Share {
-            if let Some(p) = self.profile() {
-                body = body.child(note(format!("Signing as {}", p.card.state().name)));
-            }
             let mut people = section().child(
                 h_flex()
                     .justify_between()
@@ -151,14 +184,28 @@ impl Desktop {
             if !self.people.is_empty() && !self.people.iter().any(|p| p.matches(&search)) {
                 people = people.child(note("No contacts match your search."));
             }
+            let mut list = v_flex().gap_px();
             for p in self.people.iter().filter(|p| p.matches(&search)) {
                 let id = p.id.clone();
                 let selected = self.draft.recipients.contains(&id);
                 let row = div().debug_selector(|| format!("recipient-{}", p.id));
-                people = people.child(
+                list = list.child(
                     row.child(
                         Checkbox::new(SharedString::from(format!("to-{id}")))
-                            .label(format!("{} · {}", p.name, p.status))
+                            .w_full()
+                            .items_center()
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .when(selected, |c| c.bg(rgb(SAGE)))
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .gap_2()
+                                    .child(identicon(&p.id))
+                                    .child(ink(p.name.clone()).text_sm().flex_1())
+                                    .child(note(p.status).text_xs()),
+                            )
                             .checked(selected)
                             .disabled(!p.usable && !selected)
                             .on_click(cx.listener(move |v, checked, _, cx| {
@@ -174,6 +221,7 @@ impl Desktop {
             }
             body = body.child(
                 people
+                    .child(list)
                     .child(
                         Checkbox::new("include-me")
                             .label("Include me so I can open this copy later")
@@ -192,8 +240,14 @@ impl Desktop {
         {
             body = body.child(
                 section()
-                    .child(ink("Who can open this copy?"))
-                    .child(note(format!("{} · Your identity", p.card.state().name))),
+                    .child(ink("Who can open this copy?").text_sm())
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(identicon(p.card.fingerprint()))
+                            .child(ink(p.card.state().name.clone()))
+                            .child(note("Your identity")),
+                    ),
             );
         }
         if self.draft.key == KeySource::Paper && self.restored.is_none() {
@@ -259,20 +313,22 @@ impl Desktop {
         }
         if matches!(mode, Mode::Protect | Mode::Share) {
             body = body.child(
-                button(
-                    "options",
-                    if self.draft.details {
-                        "Hide file options"
-                    } else {
-                        "File options"
-                    },
-                )
-                .ghost()
-                .icon(IconName::Settings2)
-                .on_click(cx.listener(|v, _, _, cx| {
-                    v.draft.details = !v.draft.details;
-                    cx.notify();
-                })),
+                h_flex().child(
+                    button(
+                        "options",
+                        if self.draft.details {
+                            "Hide file options"
+                        } else {
+                            "File options"
+                        },
+                    )
+                    .ghost()
+                    .icon(IconName::Settings2)
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        v.draft.details = !v.draft.details;
+                        cx.notify();
+                    })),
+                ),
             );
             if self.draft.details {
                 body = body.child(field(
@@ -281,31 +337,39 @@ impl Desktop {
                 ));
             }
         }
-        let label = match mode {
+        body
+    }
+
+    pub(crate) fn file_needs_profile(&self) -> bool {
+        matches!(self.mode, Mode::Protect | Mode::Share | Mode::Archive)
+            || (matches!(self.mode, Mode::Open | Mode::RawDecrypt)
+                && self.draft.key == KeySource::Device)
+    }
+
+    pub(crate) fn file_actions(&self, cx: &Context<Self>) -> Div {
+        let label = match self.mode {
             Mode::Open | Mode::Archive => "Check file and sender",
             Mode::RawDecrypt => "Save unencrypted copy…",
             _ => "Save protected copy…",
         };
-        body.child(
-            actions()
-                .child(self.nav_button(
-                    "cancel-file",
-                    if self.restored.is_some() {
-                        "Finish without files"
-                    } else {
-                        "Cancel"
-                    },
-                    Screen::Home,
-                    cx,
-                ))
-                .child(
-                    div().debug_selector(|| "file-action".into()).child(
-                        button("run-file", label)
-                            .primary()
-                            .on_click(cx.listener(|v, _, w, cx| v.file_action(w, cx))),
-                    ),
+        actions()
+            .child(self.nav_button(
+                "cancel-file",
+                if self.restored.is_some() {
+                    "Finish without files"
+                } else {
+                    "Cancel"
+                },
+                Screen::Home,
+                cx,
+            ))
+            .child(
+                div().debug_selector(|| "file-action".into()).child(
+                    button("run-file", label)
+                        .primary()
+                        .on_click(cx.listener(|v, _, w, cx| v.file_action(w, cx))),
                 ),
-        )
+            )
     }
     pub fn read_report(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(checked) = &self.staged else { return };
@@ -380,27 +444,59 @@ impl Desktop {
         let r = file.report();
         let warnings = !r.warnings.is_empty();
         let mut panel = section()
-            .child(ink(r.name.clone()).text_xl())
-            .child(note(bytes(r.length)))
+            .gap_3()
             .child(
                 h_flex()
-                    .gap_2()
-                    .child(symbol(
-                        if warnings {
-                            IconName::TriangleAlert
-                        } else {
-                            IconName::CircleCheck
-                        },
-                        if warnings { ORANGE } else { GREEN },
-                    ))
-                    .child(ink(if warnings {
-                        "Sender review required".into()
-                    } else {
-                        format!(
-                            "Verified sender · {}",
-                            r.trusted_name.as_deref().unwrap_or("Your identity")
+                    .gap_3()
+                    .child(tile(IconName::File, ORANGE, PEACH))
+                    .child(
+                        v_flex()
+                            .min_w_0()
+                            .child(ink(r.name.clone()).text_lg())
+                            .child(note(bytes(r.length))),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_3()
+                    .px_3()
+                    .py_3()
+                    .rounded_md()
+                    .bg(rgb(if warnings { 0xffefd7 } else { SAGE }))
+                    .child(identicon(&r.fingerprint).size(px(45.)))
+                    .child(
+                        symbol(
+                            if warnings {
+                                IconName::TriangleAlert
+                            } else {
+                                IconName::CircleCheck
+                            },
+                            if warnings { ORANGE } else { GREEN },
                         )
-                    })),
+                        .size(px(23.)),
+                    )
+                    .child(
+                        v_flex()
+                            .child(
+                                ink(if warnings {
+                                    "Sender review required"
+                                } else {
+                                    "Verified sender"
+                                })
+                                .text_sm(),
+                            )
+                            .when(!warnings, |v| {
+                                v.child(
+                                    ink(r
+                                        .trusted_name
+                                        .as_deref()
+                                        .unwrap_or("Your identity")
+                                        .to_owned())
+                                    .text_lg(),
+                                )
+                            }),
+                    ),
             );
         if warnings {
             for warning in &r.warnings {
