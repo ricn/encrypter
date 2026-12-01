@@ -1,13 +1,15 @@
 # Mooseoft Encrypter
 ## Repository architecture, cryptographic design, and operating workflows
 
-**Architecture revision 3 · 1 December 2026 · Mooseoft file and identity formats v1**
+**Architecture revision 4 · 1 December 2026 · Mooseoft file and identity formats v1**
 
-> **Implemented today.** The offline Rust CLI creates identities, verifies contact cards, encrypts signed files, and recovers them from 24 words. Signed v1 uses hybrid ML-KEM-768 + X25519 for every file recipient and for the device wrapping key. Root, contact, and file signatures use Ed25519. The GUI, linking, rotations, and live transport below describe planned work. The exact implemented formats and test vectors are in [identity v1](docs/formats/identity-v1.md) and [package v1](docs/formats/package-v1.md).
+> **Implemented today.** The offline Rust CLI creates identities, verifies contact cards, encrypts signed files, and recovers them from 24 words. Signed v1 uses hybrid ML-KEM-768 + X25519 for every file recipient and for the device wrapping key. Root, contact, and file signatures use Ed25519. The graphical clients, device linking, rotations, and live transport are planned. [Identity v1](docs/formats/identity-v1.md) · [Package v1](docs/formats/package-v1.md)
 
 Alice should be able to select Bob’s verified contact on her laptop and send him an encrypted file. Bob opens it on his phone and sees Alice as the verified sender. When Bob gets a new laptop, he approves it on his phone and opens the same archived file without retrieving his paper backup. If every trusted device is gone, his 24 words and the ciphertext can still recover the file. The same file should work if Alice hands Bob a USB drive instead of using the network. That example sets the boundaries between identity, file encryption, and delivery.
 
-Use one Git repository, a native Rust CLI for Windows, macOS, and Linux, and one Tauri 2 application for those desktops plus iOS and Android. Both applications link to the same Rust crates. Use **age v1** for persistent file encryption, **Ed25519** for signatures, and **iroh** for live peer-to-peer transport with relay fallback. The identity derivation, signed contact card, and signed inner file package below are proposed Mooseoft formats. They need published specifications, compatibility fixtures, and independent review before people rely on them for irreplaceable files.
+Keep all clients in one repository. Build one **Rust desktop app with GPUI** for macOS, Windows, and Linux, an **iOS app in Swift with SwiftUI**, and an **Android app in Kotlin with Jetpack Compose**. They share the CLI’s Rust application logic. Each graphical client owns its screens and integrates with the platform’s document picker, sharing, and accessibility features. [GPUI](https://github.com/zed-industries/gpui) · [SwiftUI](https://developer.apple.com/documentation/swiftui) · [Jetpack Compose](https://developer.android.com/compose)
+
+Use **age v1** for persistent file encryption, **Ed25519** for signatures, and **iroh** for planned live peer-to-peer transport with relay fallback. The identity derivation, signed contact card, and signed inner file package need published specifications, compatibility fixtures, and independent review before people rely on them for irreplaceable files.
 
 ### What the first release must feel like
 
@@ -38,7 +40,7 @@ The decisions below apply to individually owned business identities. “Accept�
 | A signature, backup, or receipt can be genuine while the claim a user infers from it is wrong. | **Fix the decision rules** (§§5–7). | Distinguish message integrity, author trust, archive access, and reported delivery. Recovery can open a surviving file even when the owner must reverify its sender. |
 | File transfer and device linking cross authorization boundaries. | **Release gate** for each feature (§§3, 6, 9). | Require a reviewed pairing implementation, retry-safe key release, and evidence that an unauthorized endpoint cannot read or write through the packaged blob provider. |
 | Local malware, temporary plaintext, service metadata, and interrupted mobile transfers remain possible. | **Mitigate and accept the documented limits** (§§6, 8). | Verify before export, minimize secret and log retention, and resume interrupted transfers. A compromised endpoint can retain anything it has decrypted. |
-| Custom signed formats, privileged UI commands, the updater, and dependency selection need implementation evidence. | **Release gate** (§9). | Check published formats, independent review, cross-platform recovery, parser and fault tests, and the signed deliverables users actually install. |
+| Custom signed formats, sensitive operations exposed to clients, the updater, and dependency selection need implementation evidence. | **Release gate** (§9). | Check published formats, independent review, cross-platform recovery, parser and fault tests, and the signed deliverables users actually install. |
 
 ### Contents
 
@@ -54,7 +56,11 @@ The decisions below apply to individually owned business identities. “Accept�
 
 ## 1. Repository and dependency boundaries
 
-A Cargo workspace at the repository root manages every Rust package. The web frontend has its own package manifest and lockfile. Keep the CLI usable on a headless machine. A user who only wants to encrypt an archive can build and use the offline crates without a webview, network service, or running relay. The following tree shows the target layout as features land. The filenames under `docs/formats/` are proposed deliverables for the implementation team. [Cargo workspaces](https://doc.rust-lang.org/cargo/reference/workspaces.html) · [Tauri project structure](https://v2.tauri.app/start/project-structure/)
+The root Cargo workspace builds the Rust crates and defaults to the headless CLI. GPUI will be a dependency of the desktop binary. Xcode will build the iOS app, and Gradle will build the Android app. Each mobile build will package a Rust library and matching Swift or Kotlin bindings generated with UniFFI. [Cargo workspaces](https://doc.rust-lang.org/cargo/reference/workspaces.html) · [UniFFI](https://github.com/mozilla/uniffi-rs)
+
+As of 1 December 2026, Zed has opened the standalone GPUI repository and the framework source still lives in the Zed workspace. Pin the upstream release or revision used by the desktop app when implementation starts. [Standalone GPUI repository](https://github.com/zed-industries/gpui) · [GPUI source in Zed](https://github.com/zed-industries/zed/tree/main/crates/gpui)
+
+The tree shows the target layout as features land.
 
 ```text
 mooseoft-encrypter/
@@ -79,45 +85,32 @@ mooseoft-encrypter/
 │   ├── mooseoft-platform/             # Secret storage, file handles, commit semantics
 │   │   ├── Cargo.toml
 │   │   └── src/{lib,apple,android,windows,linux}.rs
-│   └── mooseoft-app/                  # Workflows shared by CLI and Tauri
-│       ├── Cargo.toml
-│       └── src/{lib,identity,files,transfers,devices,backup,jobs}.rs
+│   ├── mooseoft-app/                  # Workflows and trust decisions shared by every client
+│   │   ├── Cargo.toml
+│   │   └── src/{lib,profile,contacts,files,transfers,devices,backup,jobs}.rs
+│   └── mooseoft-ffi/                  # UniFFI interface to mooseoft-app for iOS and Android
 ├── apps/
 │   ├── cli/
 │   │   ├── Cargo.toml                 # Binary name: mooseoft
-│   │   └── src/{main,args,output}.rs
-│   └── gui/
-│       ├── package.json
-│       ├── pnpm-lock.yaml
-│       ├── src/                       # Contacts, files, transfers, recovery screens
-│       └── src-tauri/
-│           ├── Cargo.toml
-│           ├── build.rs
-│           ├── tauri.conf.json
-│           ├── capabilities/
-│           ├── src/{main,lib,commands}.rs
-│           └── gen/{apple,android}/   # Xcode and Gradle hosts after mobile init
-├── plugins/
-│   └── mooseoft-device/               # Only when native UI or lifecycle hooks are needed
-│       ├── Cargo.toml
-│       ├── src/
-│       ├── ios/                       # Swift integration
-│       └── android/                   # Kotlin integration
+│   │   └── src/{main,args,terminal}.rs
+│   ├── desktop/                       # One GPUI binary crate for macOS, Windows, and Linux
+│   ├── ios/                           # Xcode project, SwiftUI screens, Apple platform adapters
+│   └── android/                       # Gradle project, Compose screens, Android platform adapters
 ├── ops/relay/                         # Encrypted file traffic
 ├── docs/
-│   ├── architecture.md
 │   ├── threat-model.md
 │   └── formats/                       # Identity, card, package, offer, linking, optional contact and backup metadata
+├── ARCHITECTURE.md
 ├── testdata/{identity,contacts,age,packages,transfers}/
 └── .github/workflows/{rust,desktop,mobile,interop}.yml
 ```
 
-A root manifest can keep the normal Rust build small while including the graphical application in the same workspace. Braces in the tree abbreviate sibling files or directories.
+Add the desktop crate to the workspace when it lands. The mobile bindings crate falls under `crates/*`. The target manifest keeps the CLI as the default build.
 
 ```toml
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/cli", "apps/gui/src-tauri"]
+members = ["crates/*", "apps/cli", "apps/desktop"]
 default-members = ["apps/cli"]
 
 [workspace.dependencies]
@@ -128,11 +121,13 @@ mooseoft-transfer = { path = "crates/mooseoft-transfer" }
 mooseoft-platform = { path = "crates/mooseoft-platform" }
 ```
 
-Both clients declare `mooseoft-app.workspace = true` in their dependencies. When the native plugin is created, add `plugins/mooseoft-device` to the workspace. Build features should allow offline CLI distributions to omit networking. The offline CLI opens no network listener. Once the GUI user enables receiving from trusted contacts and their own devices, it can receive offers while the app is open. Show that setting and allow pausing it. Every incoming file still needs acceptance.
+The CLI and GPUI desktop app call `mooseoft-app` directly. On mobile, `mooseoft-ffi` exposes the same workflows through generated Swift and Kotlin bindings. Pass a handle for the user-selected document and return a typed result, such as a sender report. Stream file contents through platform adapters. Keep private key operations inside Rust and the platform’s protected store.
 
-**Dependency direction.** Both clients depend on `mooseoft-app`. That crate coordinates identity, file, platform, pairing, and optional transfer operations. Pairing handles a sealed transfer of account key history between approved devices. Trusted peers exchange signed membership updates directly. Each installation records its accepted history locally and detects conflicting branches. The repository needs only the relay configuration for baseline network infrastructure. Offline identity creation, personal file encryption, and decryption work without any network service. The file crate accepts readers, writers, recipient keys, and a signing or verification interface. It may use identity types. The transfer crate accepts a completed ciphertext object and signed offer data. It has no reason to receive a recovery phrase, a plaintext file handle, or an age private key. The platform crate supplies a small set of operations for opening selected documents, protecting secrets, and committing outputs. Tauri, terminal prompts, and OS pickers belong at the edges.
+**Dependency direction.** `mooseoft-app` owns workflows and trust decisions. It coordinates the identity, file, and platform crates and will also coordinate pairing and optional transfers. Pairing handles a sealed transfer of account key history between approved devices. Trusted peers exchange signed membership updates directly. Each installation records its accepted history locally and detects conflicting branches. The file crate accepts readers, writers, recipient keys, and a signing or verification interface. It may use identity types. The transfer crate accepts a completed ciphertext object and signed offer data. The platform crate integrates document access, protected storage, and output commits. The shared crates stay independent of GPUI, SwiftUI, Compose, and UniFFI.
 
-**How a button and a command stay consistent.** Both “Send file” and `mooseoft send` call the same application service. For plaintext it resolves the contact, constructs recipients, encrypts, and creates an offer. For a prepared Mooseoft envelope it uses the checks below and offers the existing ciphertext. The GUI subscribes to job progress and cancellation by job ID. The CLI renders the same events on stderr and maps typed errors to exit codes. For example, “recipient key unavailable,” “signature invalid,” “transfer paused,” and “destination full” lead to different actions. A Tauri command takes a user-approved document handle and a contact ID. It never needs to accept a private signing key or the entire file as a frontend byte array. Restrict webview commands to the windows and operations that use them. [Tauri commands](https://v2.tauri.app/develop/calling-rust/) · [Tauri capabilities](https://v2.tauri.app/security/capabilities/)
+**Opening the same file on each client.** When Bob opens Alice’s signed file, Rust checks the signature, audience, and local contact pin. If her fingerprint is unfamiliar, Rust holds the verified plaintext in private staging. The CLI’s interactive review or the app’s review screen shows the sender report and asks Bob to approve export. An integrity failure blocks export on every client. Section 5 defines the shared outcomes.
+
+**Planned transfers.** “Send a file” and `mooseoft send` call the same service. For plaintext it resolves the contact, constructs recipients, encrypts, and creates an offer. For a prepared envelope it checks the intended audience before offering the existing ciphertext. Clients track progress and request cancellation by job ID. The CLI renders progress on stderr and maps errors to exit codes. The offline CLI opens no listener and can be built without transfer support. In a graphical client, users can enable or pause receiving from trusted contacts and their own devices while the app is open. Each incoming file requires acceptance. The optional relay is the only Mooseoft service used for baseline networking.
 
 A proposed CLI session makes the user-visible boundary concrete. These commands describe the intended interface.
 
@@ -255,7 +250,7 @@ Use standard deterministic CBOR encoding rules for signed structures, require pr
 
 ### Normative signed-file trust outcomes
 
-Revocation does not invalidate Ed25519 mathematics, and current device authorization does not prove when a historical signature was created. Implementations must use the same result policy in the CLI and GUI and must not collapse these dimensions into a single green checkmark.
+Revocation does not invalidate Ed25519 mathematics, and current device authorization does not prove when a historical signature was created. Rust determines the trust outcome and export policy for every client. Each client presents the sender’s identity, signature validity, and applicable warnings distinctly.
 
 | Condition | Required outcome and export policy |
 |---|---|
@@ -330,11 +325,12 @@ Verify the signature and authorization chain before import. Compare the restore 
 
 | Platform | Protect daily device secrets | File and lifecycle integration |
 |---|---|---|
-| macOS and iOS | Use Keychain with device-local accessibility settings appropriate to the app and avoid unintended sync. Use a protected wrapping key when the product key type requires software operations. | Open authorized file URLs. On iOS, hold any required scoped access only for the operation, and handle document provider delays and cancellation. |
+| macOS | Use Keychain with device-local settings appropriate to the app and avoid unintended sync. | The GPUI app opens the file selected in the system dialog. The CLI and desktop app share the per-user profile as described below. |
+| iOS | Use device-local Keychain protection for the daily record. Use a protected wrapping key for credentials that need software operations. | The Swift app opens the selected document URL, holds any required security-scoped access for the operation, and releases it on completion or cancellation. Handle document-provider delays and app suspension. |
 | Windows | Protect the device secret record with user-scoped DPAPI and restrict filesystem permissions. | Use opened handles, identity-aware path collision checks, and safe destination commit semantics. Surface sharing violations as retryable errors. |
 | Linux desktop | Use the user session’s Secret Service provider. Detect locked or unavailable stores explicitly. | Use local handles or desktop portal selections as appropriate. Test on a clean desktop and a headless host separately. |
-| Android | Use a non-exportable Android Keystore wrapping key. For example, use provider-backed AES-GCM with a fresh nonce per wrapped device record and bind its identity/version as associated data. Persist only the sealed record where software keys are needed. | Open user-selected content URIs through the content resolver or a compatible Tauri plugin. Reacquire grants if needed after restart. |
-| Headless CLI | Offer the explicit passphrase-protected vault from §2 when a native store is unavailable. Prompt on a controlling terminal or a deliberately supplied secret channel. | Keep ordinary file and pipe use independent of Tauri. Signed stdout follows the staging rule in §5. |
+| Android | Use a non-exportable Android Keystore wrapping key. For example, use provider-backed AES-GCM with a fresh nonce per wrapped device record and bind its identity/version as associated data. Persist only the sealed record where software keys are needed. | The Kotlin app uses the system document picker and opens the selected content URI through `ContentResolver`. Reacquire the user’s grant when needed after restart. |
+| Headless CLI | Offer the explicit passphrase-protected vault from §2 when a native store is unavailable. Prompt on a controlling terminal or a deliberately supplied secret channel. | Read and write ordinary files and pipes directly. Signed stdout follows the staging rule in §5. |
 
 A platform keystore may protect the key used to unlock a software record while Rust briefly holds a device secret in process memory. Describe exactly which key is hardware-backed on a given device. Seal the transferable account reading-key history separately from device-specific private credentials. Keep the root signing and recovery private keys out of the persistent daily device record. A compromised, unlocked endpoint can read plaintext or misuse its available device keys. [Apple Keychain](https://developer.apple.com/documentation/security/storing-keys-in-the-keychain) · [Android Keystore](https://developer.android.com/privacy-and-security/keystore) · [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) · [Linux Secret Service](https://specifications.freedesktop.org/secret-service/latest/ch01.html)
 
@@ -344,13 +340,13 @@ A platform keystore may protect the key used to unlock a software record while R
 
 **Working state.** Keep key handles or sealed records separate from contact state, job metadata, and a quota-limited ciphertext cache. Treat relationship data and transfer history as private. When someone enables automatic file copies or a contact export, show exactly what will be copied and where. Keep private reading keys out of those exports (§7). Persist state transitions transactionally and use unique operation IDs so concurrent CLI and GUI jobs cannot overwrite a key record, accept a stale roster update, or publish the same destination twice.
 
-**Exporting to a document provider.** File pickers can return paths on desktops, file URLs on iOS, and content URIs on Android. Device adapters convert these to bounded readers/writers or private staging. Verify into private staging first. If the chosen provider lacks atomic rename, create a fresh destination after verification, mark export complete only after a successful close, and report or remove partial output when the provider permits. Never truncate the user’s original file to perform an in-place encrypt or decrypt. [Tauri dialog plugin](https://v2.tauri.app/plugin/dialog/) · [Tauri mobile plugins](https://v2.tauri.app/develop/plugins/develop-mobile/)
+**Exporting to a document provider.** Platform adapters give Rust a reader or writer for the selected document, including when a provider only supports sequential access. Rust verifies signed contents in private staging and applies the sender-review policy before export. If the provider lacks atomic rename, write to a fresh destination and mark export complete only after a successful close. Report or remove partial output when the provider permits. Preserve the user’s original file throughout. [Apple document picker](https://developer.apple.com/documentation/uikit/uidocumentpickerviewcontroller) · [Android Storage Access Framework](https://developer.android.com/training/data-storage/shared/documents-files)
 
 ### Application and supply-chain security
 
-The Tauri webview and release pipeline are part of the trusted computing base. Use a restrictive content security policy, prohibit remote web content in privileged windows unless a separately reviewed design requires it, and treat all frontend data as untrusted. A frontend compromise must not implicitly gain access to every Rust command. Apply strict IPC schemas, per-window capabilities, active-identity checks, user-presence requirements for sensitive operations, and authorization against the specific document handle and job rather than relying on hidden buttons. Narrow asset-protocol scopes, deep links, custom URL handlers, file access, and native-plugin permissions. Test XSS and malicious imported names, cards, offers, and links against the privileged command boundary.
+The native clients, generated mobile bindings, and release pipeline are part of the trusted computing base. Treat filenames, contact cards, transfer offers, deep links, and documents opened through the OS as untrusted input. Each client presents the requested action. The Rust service validates the active identity, document handle, and job on each sensitive call, including calls through the bindings. Bind approval to the specific operation and require user presence where called for. Test that opening an external file or link, passing a stale handle, or resuming a canceled job cannot authorize export or device enrollment.
 
-Sign desktop and mobile releases and updates, protect update-signing keys separately from ordinary build credentials, and define secure key rotation and revocation for the updater. Generate and retain an SBOM, pin direct and transitive dependencies, monitor advisories, review native plugins and build scripts, and produce verifiable release provenance. Verify provenance against the expected source revision and build identity on a sample of installed artifacts for every target. Run an update rollback and signing-key-compromise drill. Reject an older signed update below the trusted security floor and reject updates under a retired key. Rehearse restoring trust through the documented platform distribution channel. [SLSA build provenance](https://slsa.dev/spec/v1.2/build-provenance) Recovery fixtures and release-signing materials must survive dependency and hosting changes.
+Sign desktop and mobile releases and updates, protect update-signing keys separately from ordinary build credentials, and define secure key rotation and revocation for the updater. Generate and retain an SBOM, pin direct and transitive dependencies, and monitor advisories. Review the native platform adapters, binding generator, and build scripts. Verify the source revision and build identity for a sample of installed artifacts on every target, including the Rust library and matching bindings packaged in each mobile app. Run an update rollback and signing-key-compromise drill. Reject an older signed update below the trusted security floor and reject updates under a retired key. Rehearse restoring trust through the documented platform distribution channel. Recovery fixtures and release-signing materials must survive dependency and hosting changes. [SLSA build provenance](https://slsa.dev/spec/v1.2/build-provenance)
 
 ### Relay and peer service security
 
@@ -361,9 +357,9 @@ Apply bounded connection counts, record and chain sizes, bandwidth, storage, and
 | Milestone | Deliverable | Acceptance test |
 |---|---|---|
 | 1 · Identity and offline files | Rust identity/file crates, CLI, identity derivation specification, raw age interoperability | Restore the same public keys from a fixture on all target architectures. Encrypt with Mooseoft and decrypt with the reference Go age CLI and vice versa. Exercise empty files, chunk boundaries, and multi-gigabyte inputs with bounded memory. |
-| 2 · Signed files and desktop | Signed package, contact exchange, protected stores, Tauri desktop | Alice signs on Windows, Bob decrypts on macOS, and a Linux CLI verifies the sender. Mutate the signer, digest, filename, recipient, or final chunk. Every case must fail or expose the appropriate trust state without publishing corrupted plaintext. |
+| 2 · Signed files and desktop | Signed package, contact exchange, protected stores, and one GPUI app for macOS, Windows, and Linux | Open a CLI-created file in GPUI on each desktop. Review an unfamiliar sender with a keyboard and screen reader, approve export, and compare the saved bytes with the original. Exchange a file between Windows and macOS and verify the sender with the Linux CLI. Mutate the signer, digest, filename, recipient, or final chunk and check the §5 outcome before export. |
 | 3 · P2P | Encrypted outbox, signed offers, iroh direct/relay transport, persistent resume | Run separate tests with a confirmed direct path and with direct UDP blocked and a working relay. Confirm path telemetry. Interrupt both endpoints and resume the same ciphertext. Deny expired, replayed-as-new, wrong-peer, and unauthorized raw-blob requests. |
-| 4 · Mobile and recovery | iOS and Android hosts, native secret/file access, lifecycle recovery | Force suspension and process death on real devices. Test provider permissions and disk-full handling. Restore an old signed file on a clean phone with a paper fixture and ciphertext, without network access. Link a replacement with a surviving phone and decrypt a pre-link file. Revoke a lost device, rotate the reading key, and show that the lost device cannot open a new file made with the updated card. |
+| 4 · Mobile and recovery | SwiftUI iOS app, Kotlin/Jetpack Compose Android app, UniFFI bindings, native document and secret storage, and lifecycle recovery | On iOS and Android, open the desktop fixture with the same contact pins and compare the sender report, approval requirement, and exported bytes. Force suspension and process death on real devices. Test provider permissions and disk-full handling. Restore an old signed file on a clean phone with a paper fixture and ciphertext offline. Link a replacement with a surviving phone and decrypt a pre-link file. Revoke a lost device, rotate the reading key, and show that the lost device cannot open a new file made with the updated card. |
 | 5 · Release readiness | Published formats, retained old fixtures, dependency review, reproducible recovery instructions | Run previous-release recovery files through the new release. Review signature framing, device admission, revocation and stale-card policy, conditional output commits, key handling, and mobile storage with independent reviewers. |
 
 ### Security release blockers
@@ -376,9 +372,9 @@ Milestone completion alone does not authorize production use for valuable or irr
 | Concrete pairing protocol | Published `pairing-v1.md`, exact transcripts and state machine, mutual authentication and downgrade resistance, and independent specialist review of both design and implementation. |
 | Private offer provider | Test the pinned, patched release through the installed clients. Admit the intended endpoint to the exact offered blob; deny a second endpoint on a device-scoped offer, unrelated hashes, unsolicited writes, and canceled or expired resumed requests. Withhold private transfer if any serving route bypasses the policy. |
 | Membership and recovery state machine | Normative behavior for concurrent transitions, withheld updates, same-revision forks, manager revocation during pairing, conflicting valid root resets, and reconciliation. No “last writer,” “highest generation,” or newest timestamp automatic resolution. |
-| Signed-file trust policy | Shared CLI/GUI implementation and tests for every outcome in §5, including historical revocation, unverified roots, audience mismatch, conflicts, and invalid evidence. |
+| Signed-file trust policy | Test every §5 outcome in the shared Rust service, including historical revocation, unverified roots, audience mismatch, conflicts, and invalid evidence. Run the same signed fixtures and contact state through the CLI, GPUI, SwiftUI, and Compose clients and compare sender reports and export decisions. |
 | Cryptographic-format review | Independent review of identity derivation, COSE/CBOR signed inputs, membership evidence, backup composition, offer/receipt binding, and the composition of the signed inner package with age. Interoperability tests alone are insufficient. |
-| Application and update hardening | IPC/XSS threat tests, least-privilege Tauri capabilities, signed-update verification, update-key protection, SBOM/provenance, and relay/peer abuse controls. |
+| Application and update hardening | Exercise native file and link entry points and the mobile bindings with malformed input, expired document access, and canceled jobs. Verify operation-specific authorization, signed updates, update-key protection, SBOM/provenance, and relay/peer abuse controls. |
 | Adversarial and resilience testing | Fuzzing and differential tests for CBOR/COSE, cards, chains, packages, offers, backups, and parsers; resource-exhaustion tests; disk-full, power-loss, crash-consistency, and concurrent-job tests. Bound evidence depth, recipient counts, stanza trials, frames, ranges, caches, and retained versions. |
 | Historical export policy | Test the ordinary recipient, the original retained sender, a same-identity rewrapped personal archive, an unrelated key holder, and words-only restore with an unknown sender. For overlapping failures, invalid integrity always blocks output. |
 | Recovery assurance | Successful clean-device recovery from retained historical fixtures and independent ciphertext copies, same-identity restore with the words alone, and offline opening of a pre-rotation USB file with just the words and ciphertext. Verify that a recovered personal copy reopens after restart using normal device unlock. Test conflicting contact exports and recovery generations, and verify that an imported export cannot advance a roster. |

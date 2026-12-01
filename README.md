@@ -2,7 +2,9 @@
 
 Mooseoft is an offline Rust CLI for signing, encrypting and recovering files. You can protect a file for yourself, share an encrypted copy with verified contacts over any file-delivery channel, and recover it from the ciphertext and your 24 words.
 
-This is a development implementation of the offline milestones. Use disposable data while evaluating it. The architecture lists independent review and recovery gates for production use. Live peer-to-peer delivery, device linking, membership rotation and the graphical clients are later milestones. [Architecture](ARCHITECTURE.md) · [Security status](SECURITY.md)
+The CLI is the only client implemented today. We plan one GPUI desktop app in Rust for macOS, Windows and Linux, a SwiftUI app in Swift for iOS, and a Jetpack Compose app in Kotlin for Android. All three will use the same Rust core as the CLI for identity, encryption, sender verification and recovery. [Client architecture](ARCHITECTURE.md#1-repository-and-dependency-boundaries)
+
+Use disposable data while evaluating this development build. Independent review and recovery testing are release gates. Live peer-to-peer delivery, device linking and membership rotation are later milestones. [Roadmap and release gates](ARCHITECTURE.md#9-build-order-release-criteria-and-recovery-vector) · [Security status](SECURITY.md)
 
 Signed files use age’s hybrid ML-KEM-768 + X25519 encryption for everyday access and paper recovery. The CLI handles the larger keys inside contact cards. Sender signatures use Ed25519. This v1 replaces the early classic-only prototype. For an old test installation, recover the same words into a fresh `--home` and exchange new cards. Keep the earlier build if you need to open its signed archives.
 
