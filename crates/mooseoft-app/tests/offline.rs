@@ -550,3 +550,232 @@ fn an_open_sender_report_requires_new_approval_after_a_conflict() -> Result<()> 
     assert!(pending.is_empty());
     Ok(())
 }
+
+#[test]
+fn paper_restores_the_tree_and_rewrap_preserves_the_signed_collection() -> Result<()> {
+    let source = tempdir()?;
+    let photos = source.path().join("Photos");
+    let empty = photos.join("Summer/Empty");
+    fs::create_dir_all(&empty)?;
+    let long = format!("{}.bin", "a".repeat(110));
+    let bytes = (0..160_000).map(|i| (i % 251) as u8).collect::<Vec<_>>();
+    fs::write(photos.join("Summer").join(&long), &bytes)?;
+    fs::write(photos.join("Empty file"), [])?;
+    let letter = source.path().join("Letter.txt");
+    fs::write(&letter, b"Hello!")?;
+    let words = new_phrase()?;
+    let cipher = {
+        let home = tempdir()?;
+        let p = Profile::create(home.path(), "Sender", &Recovery::derive(&words)?, pass())?;
+        let selection = Collection::from_paths(&[letter, photos.clone()])?;
+        let mut cipher = Vec::new();
+        p.encrypt_collection(
+            &p.unlock(pass())?,
+            &selection,
+            Destination::Stream(&mut cipher),
+            "Delivery",
+            &[],
+            true,
+        )?;
+        let checked =
+            ReaderIdentity::recovery(Recovery::derive(&words)?, None)?.check_file(&cipher[..])?;
+        assert_eq!(checked.report().length, selection.staging_bytes());
+        cipher
+    };
+    source.close()?;
+    let scratch = tempdir()?;
+    let new_tree = scratch.path().join("Paper restore");
+    let reader = ReaderIdentity::recovery(Recovery::derive(&words)?, None)?;
+    let mut checked = reader.check_file(&cipher[..])?;
+    let index = checked.collection().unwrap();
+    assert_eq!((index.file_count(), index.byte_length()), (3, 160_006));
+    assert!(
+        checked
+            .save(Destination::Directory(&new_tree), Report::require_verified)
+            .is_err()
+    );
+    assert!(!new_tree.exists());
+    let mut stdout = Vec::new();
+    assert!(
+        checked
+            .save(Destination::Stream(&mut stdout), |_| Ok(()))
+            .is_err()
+    );
+    assert!(stdout.is_empty());
+    checked.save(Destination::Directory(&new_tree), |_| Ok(()))?;
+    let verify = |out: &std::path::Path| -> Result<()> {
+        assert_eq!(fs::read(out.join("Photos/Summer").join(&long))?, bytes);
+        assert!(out.join("Photos/Summer/Empty").is_dir());
+        assert_eq!(fs::read_dir(out.join("Photos/Summer/Empty"))?.count(), 0);
+        assert!(fs::read(out.join("Photos/Empty file"))?.is_empty());
+        assert_eq!(fs::read(out.join("Letter.txt"))?, b"Hello!");
+        Ok(())
+    };
+    verify(&new_tree)?;
+    // A conflicting destination, a tight staging limit, or damaged ciphertext cannot publish a tree.
+    assert!(
+        checked
+            .save(Destination::Directory(&new_tree), |_| Ok(()))
+            .is_err()
+    );
+    let denied = scratch.path().join("denied");
+    assert!(
+        ReaderIdentity::recovery(Recovery::derive(&words)?, None)?
+            .with_staging_limit(bytes.len() as u64)
+            .decrypt(&cipher[..], Destination::Directory(&denied), |_| panic!(
+                "unexpected review"
+            ))
+            .is_err()
+    );
+    let mut truncated = cipher.clone();
+    truncated.pop();
+    assert!(
+        reader
+            .decrypt(&truncated[..], Destination::Directory(&denied), |_| panic!(
+                "unexpected review"
+            ))
+            .is_err()
+    );
+    assert!(!denied.exists());
+
+    let new_home = tempdir()?;
+    let owner = Recovery::derive(&words)?;
+    let p = Profile::create(new_home.path(), "Replacement", &owner, pass())?;
+    let device = p.unlock(pass())?;
+    let archive = scratch.path().join("replacement.age");
+    ReaderIdentity::recovery(&owner, Some(&p))?.recover_archive(
+        &cipher[..],
+        &archive,
+        &device,
+        |_| Ok(()),
+    )?;
+    let mut original = Vec::new();
+    mooseoft_file::open_age(&cipher[..], &owner.reading)?.read_to_end(&mut original)?;
+    let mut restored = Vec::new();
+    mooseoft_file::open_age(fs::File::open(&archive)?, &device.reading())?
+        .read_to_end(&mut restored)?;
+    assert_eq!(original, restored);
+    let daily = scratch.path().join("Daily restore");
+    ReaderIdentity::daily(&p, &device)?.decrypt(
+        fs::File::open(archive)?,
+        Destination::Directory(&daily),
+        |_| Ok(()),
+    )?;
+    verify(&daily)
+}
+
+#[test]
+fn single_folder_exports_its_contents_including_an_empty_root() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path().join("Project");
+    fs::create_dir(&root)?;
+    let words = owner()?;
+    let p = Profile::create(dir.path(), "Owner", &words, pass())?;
+    let device = p.unlock(pass())?;
+    for (count, output) in [(0, "empty"), (1, "populated")] {
+        if count == 1 {
+            fs::write(root.join(".notes"), b"notes")?;
+        }
+        let plan = Collection::from_paths(std::slice::from_ref(&root))?;
+        let mut cipher = Vec::new();
+        p.encrypt_collection(
+            &device,
+            &plan,
+            Destination::Stream(&mut cipher),
+            plan.suggested_name(),
+            &[],
+            true,
+        )?;
+        let mut checked = ReaderIdentity::daily(&p, &device)?.check_file(&cipher[..])?;
+        assert_eq!(checked.report().name, "Project");
+        let out = dir.path().join(output);
+        checked.save(Destination::Directory(&out), Report::require_verified)?;
+        assert_eq!(fs::read_dir(&out)?.count(), count);
+        if count == 1 {
+            assert_eq!(fs::read(out.join(".notes"))?, b"notes");
+        }
+    }
+    let mut cipher = Vec::new();
+    let tar = [0; 1024];
+    p.encrypt(
+        &device,
+        &tar[..],
+        Destination::Stream(&mut cipher),
+        "backup.tar",
+        &[],
+        true,
+    )?;
+    let mut checked = ReaderIdentity::daily(&p, &device)?.check_file(&cipher[..])?;
+    assert!(checked.collection().is_none());
+    let saved = dir.path().join("backup.tar");
+    checked.save(Destination::File(&saved), Report::require_verified)?;
+    assert_eq!(fs::read(saved)?, tar);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn changed_source_link_aborts_collection_encryption_before_publication() -> Result<()> {
+    use std::os::unix::fs::symlink;
+    let dir = tempdir()?;
+    let root = dir.path().join("Folder");
+    fs::create_dir(&root)?;
+    fs::write(root.join("selected"), b"public")?;
+    let plan = Collection::from_paths(std::slice::from_ref(&root))?;
+    fs::rename(root.join("selected"), dir.path().join("outside"))?;
+    symlink(dir.path().join("outside"), root.join("selected"))?;
+    assert!(Collection::from_paths(&[root]).is_err());
+    let p = Profile::create(dir.path(), "Sender", &owner()?, pass())?;
+    let out = dir.path().join("delivery.age");
+    assert!(
+        p.encrypt_collection(
+            &p.unlock(pass())?,
+            &plan,
+            Destination::File(&out),
+            "Folder",
+            &[],
+            true
+        )
+        .is_err()
+    );
+    assert!(!out.exists());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn plans_a_deep_tree_with_a_small_file_descriptor_limit() -> Result<()> {
+    use std::{path::PathBuf, process::Command};
+    const CHILD: &str = "MOOSEOFT_TEST_DEEP_TREE";
+    if let Some(path) = std::env::var_os(CHILD) {
+        let collection = Collection::from_paths(&[PathBuf::from(path)])?;
+        assert_eq!((collection.file_count(), collection.byte_length()), (1, 4));
+        return Ok(());
+    }
+
+    let root = tempdir()?;
+    let mut leaf = root.path().to_owned();
+    for _ in 0..127 {
+        leaf.push("d");
+    }
+    fs::create_dir_all(&leaf)?;
+    fs::write(leaf.join("file"), b"deep")?;
+    // Only the child gets a lower soft limit. Parallel tests and fixture cleanup
+    // retain the test runner's original descriptor budget.
+    let output = Command::new("sh")
+        .args(["-c", r#"ulimit -n 64 && exec "$@""#, "sh"])
+        .arg(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "plans_a_deep_tree_with_a_small_file_descriptor_limit",
+            "--nocapture",
+        ])
+        .env(CHILD, root.path())
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}

@@ -20,8 +20,8 @@ pub enum Mode {
 impl Mode {
     pub fn title(self) -> &'static str {
         match self {
-            Self::Protect => "Protect a file",
-            Self::Share => "Prepare a file to share",
+            Self::Protect => "Protect files and folders",
+            Self::Share => "Prepare files to share",
             Self::Open => "Open a protected file",
             Self::Archive => "Recover a protected copy",
             Self::RawEncrypt => "Encrypt a plain age file",
@@ -53,7 +53,10 @@ pub enum KeySource {
     External,
 }
 pub struct Draft {
-    pub path: Option<PathBuf>,
+    pub paths: Vec<PathBuf>,
+    pub collection: Option<std::sync::Arc<core::Collection>>,
+    pub page: usize,
+    pub show_contents: bool,
     pub key_file: Option<PathBuf>,
     pub recipients: BTreeSet<String>,
     pub retained: bool,
@@ -63,7 +66,10 @@ pub struct Draft {
 impl Default for Draft {
     fn default() -> Self {
         Self {
-            path: None,
+            paths: Vec::new(),
+            collection: None,
+            page: 0,
+            show_contents: false,
             key_file: None,
             recipients: BTreeSet::new(),
             retained: true,
@@ -131,7 +137,7 @@ impl Desktop {
             people: vec![],
             selected_person: None,
             draft: Draft {
-                path: args.file.filter(|_| !stdin),
+                paths: args.file.filter(|_| !stdin).into_iter().collect(),
                 ..Default::default()
             },
             fields: BTreeMap::new(),
@@ -329,15 +335,34 @@ impl Desktop {
         cx: &mut Context<Self>,
         selected: impl FnOnce(&mut Self, PathBuf, &mut Window, &mut Context<Self>) + 'static,
     ) {
+        self.pick_paths(
+            PathPromptOptions {
+                files: !directory,
+                directories: directory,
+                multiple: false,
+                prompt: Some(label.into()),
+            },
+            w,
+            cx,
+            move |v, paths, w, cx| {
+                if let Some(path) = paths.into_iter().next() {
+                    selected(v, path, w, cx);
+                }
+            },
+        );
+    }
+
+    fn pick_paths(
+        &mut self,
+        options: PathPromptOptions,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+        selected: impl FnOnce(&mut Self, Vec<PathBuf>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         if self.busy.is_some() {
             return;
         }
-        let picker = cx.prompt_for_paths(PathPromptOptions {
-            files: !directory,
-            directories: directory,
-            multiple: false,
-            prompt: Some(label.into()),
-        });
+        let picker = cx.prompt_for_paths(options);
         self.busy = Some("Choosing a location…");
         cx.notify();
         cx.spawn_in(w, async move |view, cx| {
@@ -346,8 +371,8 @@ impl Desktop {
                 v.busy = None;
                 match result {
                     Ok(Some(paths)) => {
-                        if let Some(path) = paths.into_iter().next() {
-                            selected(v, path, w, cx)
+                        if !paths.is_empty() {
+                            selected(v, paths, w, cx);
                         }
                     }
                     Ok(None) => (),
@@ -367,9 +392,9 @@ impl Desktop {
     ) {
         let dir = self
             .draft
-            .path
-            .as_deref()
-            .and_then(Path::parent)
+            .paths
+            .first()
+            .and_then(|p| p.parent())
             .filter(|p| !p.as_os_str().is_empty())
             .map(Path::to_path_buf)
             .or_else(std::env::home_dir)
@@ -393,7 +418,8 @@ impl Desktop {
     }
     pub fn selected_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if path.is_file() {
-            self.draft.path = Some(path);
+            self.draft.paths = vec![path];
+            self.draft.collection = None;
             self.fields.remove("display");
             self.error = None;
         } else {
@@ -402,9 +428,55 @@ impl Desktop {
         cx.notify();
     }
     pub fn pick_source(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.pick(false, "Choose file", w, cx, |v, path, _, cx| {
-            v.selected_file(path, cx)
-        })
+        if matches!(self.mode, Mode::Protect | Mode::Share) {
+            self.pick_inputs(false, w, cx);
+        } else {
+            self.pick(false, "Choose file", w, cx, |v, path, _, cx| {
+                v.selected_file(path, cx)
+            });
+        }
+    }
+
+    pub fn pick_inputs(&mut self, folders_only: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let options = PathPromptOptions {
+            files: !folders_only,
+            directories: folders_only || cx.can_select_mixed_files_and_dirs(),
+            multiple: true,
+            prompt: Some("Choose".into()),
+        };
+        self.pick_paths(options, w, cx, |v, paths, w, cx| {
+            v.drop_paths(&paths, w, cx)
+        });
+    }
+
+    pub fn set_inputs(&mut self, paths: Vec<PathBuf>, w: &mut Window, cx: &mut Context<Self>) {
+        if paths.is_empty() {
+            self.draft.paths.clear();
+            self.draft.collection = None;
+            self.fields.remove("display");
+            self.error = None;
+            cx.notify();
+        } else if let [path] = paths.as_slice()
+            && !path.is_dir()
+        {
+            self.selected_file(path.clone(), cx);
+        } else {
+            self.job(
+                "Counting files and folders…",
+                w,
+                cx,
+                move || {
+                    let plan = core::Collection::from_paths(&paths)?;
+                    Ok((paths, plan))
+                },
+                |v, (paths, plan), _, _| {
+                    v.draft.page = 0;
+                    v.draft.paths = paths;
+                    v.draft.collection = Some(std::sync::Arc::new(plan));
+                    v.fields.remove("display");
+                },
+            );
+        }
     }
     pub fn completed(&mut self, title: &str, message: String, path: Option<PathBuf>) {
         self.fields.clear();

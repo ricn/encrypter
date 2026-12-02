@@ -71,6 +71,20 @@ Bob imports and verifies Alice's card the same way. After receiving the cipherte
 
 A card authorizes offline encryption for 30 days from issue. Export and import a fresh card to renew it. A different root-signed membership head pauses encryption for that contact. Compare the fingerprint, generation and head with the owner using `identity show`. Use `contact verify NAME --fingerprint FP --generation GEN --head HEAD` to choose the confirmed branch. If a conflicting card cannot fit in the contact book, the contact stays paused and `contact list` shows the retained checkpoints.
 
+## Protect files and folders together
+
+Drop files or folders onto the desktop File desk, or choose **Protect files and folders** and add them to the selection. Protect or share the whole selection as one signed `parcel.moose.age`. The recipient can review the sender, inspect the contents, and choose **Save unencrypted folder…**.
+
+```sh
+mooseoft encrypt Letter.txt Photos/ --to Bob --out parcel.moose.age
+mooseoft decrypt parcel.moose.age --out-dir "Client handoff"
+mooseoft decrypt parcel.moose.age --recovery --review --out-dir "Paper restore"
+```
+
+`--out-dir` names a new folder. For the example above, it contains `Letter.txt` and `Photos/`. When protecting just `Photos/`, the new folder contains its children directly. Hidden files and empty folders are included. Collections support ordinary files and directories with portable names. An unsupported link, special file or conflicting name stops the operation.
+
+Collections require a version of Mooseoft that supports the signed tar payload. One regular file, including a user-supplied tar file, continues to use the original single-file format and `decrypt --out`. The staging limit counts the complete uncompressed tar stream. Recovery with `--archive` saves a new encrypted file that opens with `--out-dir` on the replacement device.
+
 ## Recover from paper
 
 On a clean installation, recover the identity and a personal encrypted copy in one session.

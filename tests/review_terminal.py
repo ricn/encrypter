@@ -72,6 +72,48 @@ def check_export(binary, home, fixture, answer):
             assert status != 0 and out.read() == b""
 
 
+def run_prompted(command, replies):
+    master, slave = pty.openpty()
+    with os.fdopen(master, "r+b", buffering=0) as terminal, os.fdopen(slave, "rb") as tty:
+        with subprocess.Popen(command, stdin=tty, stdout=subprocess.DEVNULL,
+                              stderr=tty, preexec_fn=claim_terminal) as child:
+            tty.close()
+            try:
+                for prompt, answer in replies:
+                    read_terminal(terminal, prompt)
+                    terminal.write(answer + b"\n")
+                output = read_terminal(terminal)
+                assert child.wait(timeout=15) == 0, output
+            finally:
+                if child.poll() is None:
+                    child.kill()
+
+
+def check_collection(binary, folder, fixture):
+    folder = Path(folder)
+    words = json.loads((fixture / "identity/recovery-v1.json").read_text())["mnemonic"].encode()
+    paper = (b"24 English recovery words: ", words)
+    cli = [binary, "--home", folder / "sender"]
+    run_prompted(cli + ["identity", "recover", "--name", "Collection fixture", "--vault"], [
+        paper, (b"Type yes to enroll a replacement: ", b"yes"),
+        (b"Choose a vault passphrase: ", b"fixture pass"), (b"Repeat the vault passphrase: ", b"fixture pass"),
+    ])
+    report = folder / "Letter.txt"
+    report.write_bytes(b"Hello!\n")
+    photos = folder / "Photos"
+    (photos / "Summer" / "Empty").mkdir(parents=True)
+    (photos / "Summer" / "photo.bin").write_bytes(bytes(range(256)))
+    cipher = folder / "parcel.moose.age"
+    run_prompted(cli + ["encrypt", report, photos, "--out", cipher], [(b"Vault passphrase: ", b"fixture pass")])
+    restored = folder / "opened"
+    run_prompted([binary, "--home", folder / "fresh", "decrypt", cipher, "--out-dir", restored,
+                  "--recovery", "--review"], [paper, (b"Type yes to proceed: ", b"yes")])
+    assert (restored / "Letter.txt").read_bytes() == report.read_bytes()
+    assert (restored / "Photos/Summer/photo.bin").read_bytes() == bytes(range(256))
+    assert list((restored / "Photos/Summer/Empty").iterdir()) == []
+    return cipher
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mooseoft")
@@ -80,3 +122,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as home:
         for answer in (b"no", b"yes"):
             check_export(binary, home, fixture, answer)
+        check_collection(binary, home, fixture)

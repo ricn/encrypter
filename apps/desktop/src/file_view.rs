@@ -29,24 +29,35 @@ impl Desktop {
                 Mode::RawEncrypt | Mode::RawDecrypt => "Plain age files carry no Mooseoft sender signature.",
             },
         ));
-        let path = self.draft.path.as_deref();
+        let collecting = matches!(mode, Mode::Protect | Mode::Share);
+        let collection = self.draft.collection.as_deref();
+        let is_collection = collection.is_some();
+        let path = self.draft.paths.first();
         let piped = path.is_none() && self.has_piped_input();
-        let filename = path
-            .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
+        let filename = collection
+            .map(|plan| format!("{} files", plan.file_count()))
+            .or_else(|| {
+                path.and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+            })
             .unwrap_or_else(|| {
                 if piped {
                     "Standard input".into()
+                } else if collecting {
+                    "Drop files or folders here".into()
                 } else {
                     "Drop a file here".into()
                 }
             });
         let detail = match path {
+            _ if collection.is_some() => "One protected copy".into(),
             Some(p) => p.display().to_string(),
             None if piped => "Read from the calling program.".into(),
             None => "Or choose a document from your computer.".into(),
         };
-        let length = path.and_then(|p| p.metadata().ok()).map(|m| bytes(m.len()));
+        let length = collection
+            .map(|c| bytes(c.byte_length()))
+            .or_else(|| path.and_then(|p| p.metadata().ok()).map(|m| bytes(m.len())));
         let row = h_flex()
             .gap_3()
             .child(tile(
@@ -70,12 +81,16 @@ impl Desktop {
                             .child(ink(filename))
                             .when_some(length, |r, n| r.child(note(n).text_xs())),
                     )
-                    .child(note(detail)),
+                    .child(note(detail).truncate()),
             )
             .child(
                 button(
                     "choose-file",
-                    if path.is_some() || piped {
+                    if collecting && cx.can_select_mixed_files_and_dirs() {
+                        "Add items…"
+                    } else if collecting {
+                        "Add files…"
+                    } else if path.is_some() || piped {
                         "Change…"
                     } else {
                         "Choose file…"
@@ -83,11 +98,62 @@ impl Desktop {
                 )
                 .on_click(cx.listener(|v, _, w, cx| v.pick_source(w, cx))),
             );
-        let source = section()
+        let mut source = section()
             .id("file-drop")
             .when(path.is_none() && !piped, |d| d.border_dashed())
             .drag_over::<ExternalPaths>(|s, _, _, _| s.border_color(rgb(ORANGE)).bg(rgb(PEACH)))
             .child(row);
+        if collecting {
+            if !cx.can_select_mixed_files_and_dirs() || (collection.is_none() && path.is_some()) {
+                source =
+                    source.child(
+                        h_flex()
+                            .gap_2()
+                            .when(!cx.can_select_mixed_files_and_dirs(), |row| {
+                                row.child(button("add-folder", "Add folders…").on_click(
+                                    cx.listener(|v, _, w, cx| v.pick_inputs(true, w, cx)),
+                                ))
+                            })
+                            .when(collection.is_none() && path.is_some(), |row| {
+                                row.child(button("clear-file", "Remove").ghost().on_click(
+                                    cx.listener(|v, _, w, cx| v.set_inputs(Vec::new(), w, cx)),
+                                ))
+                            }),
+                    );
+            }
+            if let Some(plan) = collection {
+                const PAGE: usize = 8;
+                for (i, path) in self
+                    .draft
+                    .paths
+                    .iter()
+                    .enumerate()
+                    .skip(self.draft.page * PAGE)
+                    .take(PAGE)
+                {
+                    source = source.child(
+                        h_flex()
+                            .gap_2()
+                            .justify_between()
+                            .child(note(path.display().to_string()))
+                            .child(button(("remove-input", i), "Remove").ghost().on_click(
+                                cx.listener(move |v, _, w, cx| {
+                                    let mut paths = v.draft.paths.clone();
+                                    paths.remove(i);
+                                    v.set_inputs(paths, w, cx);
+                                }),
+                            )),
+                    );
+                }
+                if self.draft.paths.len() > PAGE {
+                    source =
+                        source.child(self.page_controls(self.draft.paths.len().div_ceil(PAGE), cx));
+                }
+                if plan.staging_bytes() > mooseoft_app::DEFAULT_MAX_STAGING_BYTES {
+                    source = source.child(note(format!("Opening this copy needs {} bytes of temporary storage. Recipients can raise the 1 GiB limit in Advanced.", plan.staging_bytes())));
+                }
+            }
+        }
         body = body.child(source);
         if matches!(mode, Mode::Protect | Mode::Share) {
             let mut audience = segmented_control();
@@ -332,12 +398,39 @@ impl Desktop {
             );
             if self.draft.details {
                 body = body.child(field(
-                    "Name inside the protected file",
-                    &self.input("display", "Use the original filename", false, w, cx),
+                    if is_collection {
+                        "Suggested folder name"
+                    } else {
+                        "Name inside the protected file"
+                    },
+                    &self.input("display", "Use the suggested name", false, w, cx),
                 ));
             }
         }
         body
+    }
+
+    fn page_controls(&self, pages: usize, cx: &Context<Self>) -> Div {
+        let page = self.draft.page;
+        h_flex()
+            .gap_2()
+            .child(
+                button("prev-entries", "Previous")
+                    .disabled(page == 0)
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.draft.page = page.saturating_sub(1);
+                        cx.notify();
+                    })),
+            )
+            .child(note(format!("{} / {}", page + 1, pages)))
+            .child(
+                button("next-entries", "Next")
+                    .disabled(page + 1 >= pages)
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.draft.page = (page + 1).min(pages - 1);
+                        cx.notify();
+                    })),
+            )
     }
 
     pub(crate) fn file_needs_profile(&self) -> bool {
@@ -384,10 +477,14 @@ impl Desktop {
                 .collect::<Vec<_>>()
                 .join("\n\n")
         };
+        let size = checked.collection().map_or_else(
+            || bytes(r.length),
+            |c| format!("{} files · {}", c.file_count(), bytes(c.byte_length())),
+        );
         let detail = format!(
             "{} · {}\n{}\n\nSender fingerprint\n{}",
             r.name,
-            bytes(r.length),
+            size,
             finding,
             grouped(&r.fingerprint)
         );
@@ -397,8 +494,11 @@ impl Desktop {
             PromptLevel::Warning
         };
         let archive = self.mode == Mode::Archive;
+        let folder = checked.collection().is_some() && !archive;
         let save = if archive {
             "Save protected copy once…"
+        } else if folder {
+            "Save unencrypted folder once…"
         } else {
             "Save unencrypted copy once…"
         };
@@ -443,17 +543,32 @@ impl Desktop {
         };
         let r = file.report();
         let warnings = !r.warnings.is_empty();
+        let collection = file.collection();
+        let folder = collection.is_some() && self.mode != Mode::Archive;
         let mut panel = section()
             .gap_3()
             .child(
                 h_flex()
                     .gap_3()
-                    .child(tile(IconName::File, ORANGE, PEACH))
+                    .child(tile(
+                        if collection.is_some() {
+                            IconName::FolderOpen
+                        } else {
+                            IconName::File
+                        },
+                        ORANGE,
+                        PEACH,
+                    ))
                     .child(
                         v_flex()
                             .min_w_0()
                             .child(ink(r.name.clone()).text_lg())
-                            .child(note(bytes(r.length))),
+                            .child(note(collection.map_or_else(
+                                || bytes(r.length),
+                                |c| {
+                                    format!("{} files · {}", c.file_count(), bytes(c.byte_length()))
+                                },
+                            ))),
                     ),
             )
             .child(
@@ -498,6 +613,42 @@ impl Desktop {
                             }),
                     ),
             );
+        if let Some(index) = collection {
+            let page = self.draft.page;
+            panel = panel.child(
+                h_flex().child(
+                    button(
+                        "show-contents",
+                        if self.draft.show_contents {
+                            "Hide contents"
+                        } else {
+                            "Show contents"
+                        },
+                    )
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        v.draft.show_contents = !v.draft.show_contents;
+                        cx.notify();
+                    })),
+                ),
+            );
+            if self.draft.show_contents {
+                const PAGE: usize = 25;
+                let entries = index.entries();
+                if entries.is_empty() {
+                    panel = panel.child(note("Empty folder"));
+                }
+                for entry in entries.iter().skip(page * PAGE).take(PAGE) {
+                    panel = panel.child(note(format!(
+                        "{}{}",
+                        entry.path(),
+                        if entry.is_dir() { "/" } else { "" }
+                    )));
+                }
+                if entries.len() > PAGE {
+                    panel = panel.child(self.page_controls(entries.len().div_ceil(PAGE), cx));
+                }
+            }
+        }
         if warnings {
             for warning in &r.warnings {
                 panel = panel.child(note(sender_warning(warning).to_owned()));
@@ -554,6 +705,8 @@ impl Desktop {
                         button(
                             "approve",
                             match (warnings, archive) {
+                                (true, false) if folder => "Save unencrypted folder once…",
+                                (false, false) if folder => "Save unencrypted folder…",
                                 (true, true) => "Save protected copy once…",
                                 (true, false) => "Save unencrypted copy once…",
                                 (false, true) => "Save recovered copy…",

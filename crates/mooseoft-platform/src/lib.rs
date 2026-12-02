@@ -1,7 +1,9 @@
 //! Private state, device-secret protection and conditional publication.
+mod directory;
 mod home;
 mod secrets;
 use anyhow::{Result, ensure};
+pub use directory::publish_directory;
 pub use home::default_home;
 pub use secrets::*;
 use std::{
@@ -86,6 +88,27 @@ pub fn private_stage() -> Result<File> {
 mod tests {
     use super::*;
     use std::thread;
+
+    #[test]
+    fn folder_publication_cleans_up_and_respects_a_concurrent_destination() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let out = dir.path().join("export");
+        let failed = publish_directory(&out, |stage| {
+            stage.write("partial", b"partial")?;
+            anyhow::bail!("interrupted")
+        });
+        assert!(failed.is_err());
+        assert_eq!(fs::read_dir(dir.path())?.count(), 0);
+        let raced = publish_directory(&out, |stage| {
+            stage.write("complete", b"complete")?;
+            fs::create_dir(&out)?;
+            Ok(())
+        });
+        assert!(raced.is_err());
+        assert_eq!(fs::read_dir(out)?.count(), 0);
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
 
     #[test]
     fn publication_is_no_clobber_even_for_aliases_and_competing_writers() -> Result<()> {

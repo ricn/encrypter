@@ -28,22 +28,32 @@ pub enum Command {
     Contact(Contact),
     /// Sign and encrypt for yourself or verified contacts.
     Encrypt {
-        #[command(flatten)]
-        files: Files,
+        /// One or more files or folders, or - alone for stdin.
+        #[arg(required = true, num_args = 1..)]
+        inputs: Vec<PathBuf>,
+        /// New encrypted output file, or - for stdout.
+        #[arg(long)]
+        out: PathBuf,
         /// Contact name or full fingerprint. Repeat to add recipients.
         #[arg(long)]
         to: Vec<String>,
         /// Omit the sender's retained copy when sharing.
         #[arg(long)]
         no_sender_copy: bool,
-        /// Display basename to sign (defaults to the input basename).
+        /// Suggested output name to sign (defaults to the input name or Files).
         #[arg(long)]
         name: Option<String>,
     },
     /// Open a signed package after verification.
     Decrypt {
-        #[command(flatten)]
-        files: Files,
+        /// Protected input file, or - for stdin.
+        input: PathBuf,
+        /// New output file, or - for stdout.
+        #[arg(long, required_unless_present = "out_dir", conflicts_with = "out_dir")]
+        out: Option<PathBuf>,
+        /// Restore a collection into this new folder.
+        #[arg(long, conflicts_with = "archive")]
+        out_dir: Option<PathBuf>,
         #[command(flatten)]
         staging: Staging,
         /// Open with the paper words in a private prompt.
