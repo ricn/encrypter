@@ -22,7 +22,8 @@ ciborium = "0.2"
 clap = { version = "4.5", features = ["derive", "env"] }
 coset = "0.4.2"
 directories = "6"
-ed25519-dalek = { version = "2.2", features = ["rand_core", "zeroize"] }
+aws-lc-rs = { version = "1.19", default-features = false, features = ["non-fips", "alloc", "prebuilt-nasm"] }
+serde_bytes = "0.11"
 hex = "0.4"
 hkdf = "0.12"
 keyring = { version = "3.6.3", default-features = false }

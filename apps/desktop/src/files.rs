@@ -47,7 +47,7 @@ impl FileKey {
     ) -> Result<std::sync::Arc<Recovery>> {
         let owner = match owner {
             Some(owner) => owner,
-            None => std::sync::Arc::new(Recovery::derive(&core::parse_phrase(words)?)?),
+            None => std::sync::Arc::new(Recovery::from_paper(words)?),
         };
         ensure!(
             expected.is_none_or(|id| id == owner.fingerprint()),
@@ -328,6 +328,32 @@ impl Desktop {
         });
         Ok(())
     }
+    pub fn write_personal(&mut self, path: PathBuf, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.copy_target.clone() else {
+            return;
+        };
+        let Ok(home) = self.home_path() else {
+            return;
+        };
+        let pass = self
+            .fields
+            .remove("copy-pass")
+            .map(|s| SecretString::from(s.read(cx).value().to_string()));
+        let Some(mut file) = self.staged.take() else {
+            return;
+        };
+        self.job("Protecting your personal copy…", w, cx, move || {
+            let result = (|| {
+                let profile = Profile::load(&home, &target)?;
+                file.protect_personal_copy(&profile, &profile.unlock(pass)?, &path, |_| Ok(()))
+            })();
+            Ok((file,path,result))
+        }, |v,(file,path,result),_,cx| match result {
+            Ok(()) => v.completed("Personal copy protected", "Your fresh identity signed this archive and holds its reading and recovery keys.".into(), Some(path)),
+            Err(e) => { v.staged = Some(file); v.screen = Screen::Review; v.set_error(e,cx); }
+        });
+    }
+
     pub fn export_review(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(file) = &self.staged else { return };
         let archive = self.mode == Mode::Archive;

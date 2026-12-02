@@ -1,5 +1,7 @@
 use anyhow::{Context, Result, ensure};
-use mooseoft_app::{Device, Profile, Recovery, Report, SecretString, new_phrase, parse_phrase};
+use mooseoft_app::{
+    CURRENT_PAPER_VERSION, Device, Profile, Recovery, Report, SecretString, new_phrase,
+};
 use rand::seq::index;
 use std::{
     fs::OpenOptions,
@@ -23,14 +25,17 @@ pub fn grouped(id: &str) -> String {
 
 pub fn create_owner() -> Result<Recovery> {
     let words = new_phrase()?;
-    let owner = Recovery::derive(&words)?;
+    let owner = Recovery::derive_version(&words, CURRENT_PAPER_VERSION)?;
     let mut tty = OpenOptions::new()
         .write(true)
         .open(if cfg!(windows) { "CONOUT$" } else { "/dev/tty" })
         .context("open a private terminal to record the paper backup")?;
+    confirm(
+        "Recovery words will appear in terminal scrollback. Use a private, unrecorded terminal. Type yes to show them: ",
+    )?;
     writeln!(
         tty,
-        "Mooseoft Encrypter · English recovery v1\nFingerprint  {}\nAnyone with these words controls the identity and can open its recoverable archives. Record them in order.",
+        "Mooseoft Encrypter · English recovery v{CURRENT_PAPER_VERSION}\nFingerprint  {}\nAnyone with these words controls the identity and can open its recoverable archives. Record them in order.",
         grouped(&owner.fingerprint())
     )?;
     for (i, word) in words.words().enumerate() {
@@ -49,7 +54,7 @@ pub fn create_owner() -> Result<Recovery> {
 
 pub fn recover_owner() -> Result<Recovery> {
     let phrase = prompt("Enter the 24 English recovery words: ")?;
-    let owner = Recovery::derive(&parse_phrase(&phrase)?)?;
+    let owner = Recovery::from_paper(&phrase)?;
     eprintln!("Recovered fingerprint  {}", grouped(&owner.fingerprint()));
     Ok(owner)
 }
@@ -83,9 +88,9 @@ pub fn unlock(profile: &Profile) -> Result<Device> {
     profile.unlock(password)
 }
 
-pub fn fingerprint() -> Result<String> {
+pub fn device_code() -> Result<String> {
     mooseoft_app::parse_fingerprint(&prompt(
-        "Enter the full fingerprint obtained independently from the owner: ",
+        "Enter the current device code from the owner over an independent channel: ",
     )?)
 }
 

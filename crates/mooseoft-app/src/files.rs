@@ -2,7 +2,7 @@ use crate::*;
 use anyhow::{Context, Result, ensure};
 pub use mooseoft_file::{Collection, CollectionIndex};
 use mooseoft_file::{
-    PackageSource, VerifiedPackage, encrypt_age, encrypt_hybrid_age, open_age, protect_payload,
+    PackageSource, VerifiedPackage, encrypt_hybrid_age, open_age, protect_payload,
     verify_into_staging,
 };
 use mooseoft_platform::{lock_home, private_stage, publish_directory};
@@ -17,6 +17,7 @@ use thiserror::Error;
 pub const DEFAULT_MAX_STAGING_BYTES: u64 = 1024 * 1024 * 1024;
 pub const WARN_CONFLICT: &str = "Identity state conflicted; verification required";
 pub const WARN_UNVERIFIED: &str = "Valid signature from an unverified identity";
+pub const WARN_RETIRED: &str = "The sender identity or device was retired";
 pub const WARN_HISTORICAL: &str = "Valid signature; historical device status uncertain";
 
 #[derive(Debug, Error)]
@@ -73,6 +74,17 @@ impl Report {
 }
 
 impl Profile {
+    fn allow_archive_copy(&self) -> Result<()> {
+        ensure!(
+            !self
+                .contacts()?
+                .by_root(self.card.fingerprint())
+                .is_some_and(|c| c.retired() || c.device_retired(self.card.head())),
+            "these credentials were retired; protect a new personal copy for a fresh identity"
+        );
+        Ok(())
+    }
+
     fn encryption_audience(&self, to: &[String]) -> Result<Vec<Card>> {
         let book = self.signing_contacts()?;
         if to.is_empty() {
@@ -259,12 +271,12 @@ impl<'a> ReaderIdentity<'a> {
     pub fn check_file(&self, source: impl Read) -> Result<CheckedExport> {
         let mut stage = StagingFile::new(self.max_staging_bytes)?;
         let package = verify_into_staging(open(source, &self.key)?, &mut stage)?;
-        let report = self.reviewer.assess(&package)?.0;
         let mut stage = stage.into_reader()?;
         let collection = package
             .is_collection()
             .then(|| CollectionIndex::read_seekable(&mut stage, package.manifest.length))
             .transpose()?;
+        let report = self.reviewer.assess(&package)?.0;
         Ok(CheckedExport {
             report,
             collection,
@@ -292,6 +304,7 @@ impl<'a> ReaderIdentity<'a> {
         let profile = self
             .profile
             .context("restore an identity before creating a personal archive")?;
+        profile.allow_archive_copy()?;
         device.validate(&profile.card)?;
         let mut inner = StagingFile::new(self.max_staging_bytes)?;
         let archive = ArchiveReader {
@@ -299,7 +312,6 @@ impl<'a> ReaderIdentity<'a> {
             staging: &mut inner,
         };
         let package = verify_into_staging(archive, io::sink())?;
-        let report = self.reviewer.assess(&package)?.0;
         let mut stage = inner.into_reader()?;
         let collection = package.archive_collection(&mut stage)?;
         let keys = [
@@ -311,6 +323,7 @@ impl<'a> ReaderIdentity<'a> {
                 .parse()
                 .map_err(anyhow::Error::msg)?,
         ];
+        let report = self.reviewer.assess(&package)?.0;
         Ok(CheckedExport {
             report,
             collection,
@@ -369,6 +382,9 @@ impl ReviewIdentity {
         let contact = book.by_root(sender.fingerprint());
         let own = profile.filter(|p| p.card.fingerprint() == sender.fingerprint());
         let mut warnings = Vec::new();
+        if contact.is_some_and(|c| c.retired() || c.device_retired(sender.head())) {
+            warnings.push(WARN_RETIRED);
+        }
         if contact.is_some_and(Contact::conflicted)
             || book
                 .by_root(&self.fingerprint)
@@ -391,7 +407,12 @@ impl ReviewIdentity {
                 && contact.is_none_or(|c| c.selected_head() == Some(sender.head()))
         } else if let Some(c) = contact {
             let (pin, expiry) = c.snapshot()?;
-            pin.head() == sender.head() && Contact::is_fresh(expiry, now()?)
+            {
+                let at = now()?;
+                pin.head() == sender.head()
+                    && c.device_confirmed(at)
+                    && Contact::is_fresh(expiry, at)
+            }
         } else {
             false
         };
@@ -404,7 +425,7 @@ impl ReviewIdentity {
                 length: package.manifest.length,
                 fingerprint: sender.fingerprint().into(),
                 trusted_name,
-                signing_device: sender.state().signing.clone(),
+                signing_device: sender.signing_device_id(),
                 head: sender.head().into(),
                 retained_copy: role.retained,
                 warnings,
@@ -433,6 +454,81 @@ impl CheckedExport {
         &self.report
     }
 
+    pub fn reader_fingerprint(&self) -> &str {
+        &self.reviewer.fingerprint
+    }
+
+    /// Issue a new self-addressed archive from the reviewed content. Its sender and
+    /// audience deliberately belong to the fresh identity. Keep the original as evidence.
+    pub fn protect_personal_copy(
+        &mut self,
+        fresh: &Profile,
+        device: &Device,
+        path: &Path,
+        review: impl FnOnce(&Report) -> Result<()>,
+    ) -> Result<()> {
+        ensure!(
+            self.archive.is_none(),
+            "open the original file for review first"
+        );
+        ensure!(
+            fresh.card.fingerprint() != self.reader_fingerprint(),
+            "choose a different identity with fresh recovery words"
+        );
+        ensure!(
+            self.reviewer
+                .home
+                .as_ref()
+                .is_none_or(|home| home == &fresh.home),
+            "select the new identity in the same profile folder"
+        );
+        review(&self.report)?;
+        let (current, guard) = self.reviewer.assess(&self.package)?;
+        if current != self.report {
+            self.report = current;
+            return Err(FileError::ReviewChanged.into());
+        }
+        let _guard = match guard {
+            Some(guard) => guard,
+            None => {
+                let guard = lock_home(&fresh.home)?;
+                ensure!(
+                    Profile::find(&fresh.home, self.reader_fingerprint())?.is_none(),
+                    "source identity changed; reopen the archive for review"
+                );
+                guard
+            }
+        };
+        let target = Profile::load(&fresh.home, fresh.card.fingerprint())?;
+        target.signing_contacts()?;
+        device.validate(&target.card)?;
+        ensure!(
+            mooseoft_identity::digest(target.card.state().recovery.as_bytes())
+                != self.reviewer.recovery_digest,
+            "the new identity must have independent recovery words"
+        );
+        self.stage.rewind()?;
+        let source = if self.collection.is_some() {
+            PackageSource::VerifiedCollection(&mut self.stage)
+        } else {
+            PackageSource::File(&mut self.stage)
+        };
+        publish(path, |out| {
+            protect_payload(
+                source,
+                &mut *out,
+                &self.report.name,
+                &target.card,
+                device,
+                std::slice::from_ref(&target.card),
+                false,
+            )?;
+            out.rewind()?;
+            verify_into_staging(open(out, &device.reading())?, io::sink())?;
+            Ok(())
+        })
+    }
+
     pub fn save(
         &mut self,
         destination: Destination<'_>,
@@ -456,6 +552,12 @@ impl CheckedExport {
         }
         self.stage.rewind()?;
         if let Some((keys, reading)) = &self.archive {
+            let home = self
+                .reviewer
+                .home
+                .as_deref()
+                .context("missing archive profile")?;
+            Profile::load(home, &self.reviewer.fingerprint)?.allow_archive_copy()?;
             let Destination::File(path) = destination else {
                 anyhow::bail!("choose a new archive file path");
             };
@@ -554,20 +656,12 @@ pub fn raw_encrypt(
     out: Destination<'_>,
     recipients: &[String],
 ) -> Result<()> {
-    let write = |stream: &mut dyn Write| Ok(io::copy(&mut source, stream)?);
-    if recipients.iter().any(|r| r.starts_with("age1pq1")) {
-        let keys = recipients
-            .iter()
-            .map(|r| r.parse::<hybrid::Recipient>().map_err(anyhow::Error::msg))
-            .collect::<Result<Vec<_>>>()?;
-        out.write(|w| encrypt_hybrid_age(&keys, w, write))?;
-    } else {
-        let keys = recipients
-            .iter()
-            .map(|r| r.parse::<x25519::Recipient>().map_err(anyhow::Error::msg))
-            .collect::<Result<Vec<_>>>()?;
-        out.write(|w| encrypt_age(&keys, w, write))?;
-    }
+    let keys = recipients.iter().map(|recipient| {
+        recipient.parse::<hybrid::Recipient>().map_err(|_| anyhow::anyhow!(
+            "Use a post-quantum age recipient starting with age1pq1. Ask the recipient for a new address."
+        ))
+    }).collect::<Result<Vec<_>>>()?;
+    out.write(|w| encrypt_hybrid_age(&keys, w, |stream| Ok(io::copy(&mut source, stream)?)))?;
     Ok(())
 }
 

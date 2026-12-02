@@ -5,13 +5,13 @@ use gpui_component::{Disableable, IconName, button::*, checkbox::Checkbox, h_fle
 fn sender_warning(reason: &str) -> &str {
     match reason {
         mooseoft_app::WARN_UNVERIFIED => {
-            "The signature is valid. You haven’t verified who it belongs to. Confirm the fingerprint with the sender on a channel you already trust."
+            "The signature is valid. You haven’t verified who it belongs to. Confirm the sender’s current device code on a channel you already trust."
         }
         mooseoft_app::WARN_HISTORICAL => {
             "The signature is valid, but the available records can’t confirm whether the signing device is still current."
         }
         mooseoft_app::WARN_CONFLICT => {
-            "Identity records disagree. Check the recovery generation and device record with the owner before relying on this file."
+            "Identity records disagree. Confirm the current device code with the owner before relying on this file."
         }
         other => other,
     }
@@ -231,7 +231,7 @@ impl Desktop {
                     )),
             );
             if self.people.is_empty() {
-                people = people.child(note("Add a colleague’s public contact card and verify their fingerprint to share with them."));
+                people = people.child(note("Add a colleague’s public contact card and confirm their device code to share with them."));
             }
             if self.people.len() > 1 {
                 people = people.child(self.contact_search("recipient-search", w, cx));
@@ -326,8 +326,8 @@ impl Desktop {
             );
             body = body.child(
                 section()
-                    .child(field("Paper recovery words", &input))
-                    .child(note("Enter the words from the owner’s paper backup.")),
+                    .child(secret_field("Paper recovery words", &input))
+                    .child(note("Enter the paper words. If a version is printed, prefix the words with that version and a colon, for example v1:.")),
             );
         }
         if self.draft.key == KeySource::External {
@@ -371,7 +371,9 @@ impl Desktop {
             body = body.child(
                 section()
                     .child(field("Public age recipients", &state))
-                    .child(note("Use all hybrid or all classic addresses in one file.")),
+                    .child(note(
+                        "Use post-quantum age addresses starting with age1pq1.",
+                    )),
             );
         }
         if needs_profile || mode == Mode::Archive {
@@ -529,6 +531,68 @@ impl Desktop {
         })
         .detach();
     }
+    pub fn protect_copy_view(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        let mut form = section().child(ink("Choose the fresh identity that will sign and open this copy."))
+            .child(note("The new personal archive contains the reviewed file or folder. Keep the original separately if you need its sender signature."));
+        let Some(file) = &self.staged else {
+            return form;
+        };
+        for warning in &file.report().warnings {
+            form = form.child(note(sender_warning(warning).to_owned()));
+        }
+        let mut vault = false;
+        for p in &self.profiles.available {
+            let id = p.card.fingerprint().to_owned();
+            if id == file.reader_fingerprint() {
+                continue;
+            }
+            let selected = self.copy_target.as_deref() == Some(&id);
+            if selected {
+                vault = p.is_vault();
+            }
+            form = form.child(
+                button(
+                    SharedString::from(format!("target-{id}")),
+                    SharedString::from(format!("{} · {}", p.card.state().name, grouped(&id))),
+                )
+                .disabled(selected)
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.copy_target = Some(id.clone());
+                    v.fields.remove("copy-pass");
+                    cx.notify();
+                })),
+            );
+        }
+        if vault {
+            form = form.child(secret_field(
+                "Fresh identity vault passphrase",
+                &self.input("copy-pass", "Unlock the new identity", true, w, cx),
+            ));
+        }
+        form.child(
+            actions()
+                .child(
+                    button("back-review", "Back to sender review").on_click(cx.listener(
+                        |v, _, _, cx| {
+                            v.screen = Screen::Review;
+                            v.fields.remove("copy-pass");
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(
+                    button("save-personal", "Sign and save personal copy…")
+                        .primary()
+                        .disabled(self.copy_target.is_none())
+                        .on_click(cx.listener(|v, _, w, cx| {
+                            v.save_as("personal.moose.age", w, cx, |v, path, w, cx| {
+                                v.write_personal(path, w, cx)
+                            })
+                        })),
+                ),
+        )
+    }
+
     pub fn review_view(&self, cx: &Context<Self>) -> Div {
         let mut body = v_flex().gap_4().child(heading(
             "Review this file",
@@ -689,6 +753,23 @@ impl Desktop {
                 .child(self.public_value("Device record", &r.head, cx));
         }
         body = body.child(panel);
+        if self.mode == Mode::Open
+            && self.stdout.is_none()
+            && self
+                .profiles
+                .available
+                .iter()
+                .any(|p| p.card.fingerprint() != file.reader_fingerprint())
+        {
+            body = body.child(
+                button("protect-copy", "Protect for a fresh identity…").on_click(cx.listener(
+                    |v, _, _, cx| {
+                        v.screen = Screen::ProtectCopy;
+                        cx.notify();
+                    },
+                )),
+            );
+        }
         let archive = self.mode == Mode::Archive;
         body.child(note(if archive {
             "This saves a protected copy for your restored device."

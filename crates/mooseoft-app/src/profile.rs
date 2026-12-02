@@ -1,4 +1,4 @@
-use crate::*;
+use crate::{local_format::PROFILE_V1, *};
 use anyhow::{Context, Result, ensure};
 use mooseoft_identity::{Credentials, check_hex};
 use mooseoft_platform::{Protected, lock_home};
@@ -13,14 +13,16 @@ use zeroize::Zeroizing;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Stored {
-    version: u8,
     evidence: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replacement: Option<String>,
     credentials: Protected,
     sealed_reading_key: Vec<u8>,
 }
 
 pub struct Profile {
     pub card: Card,
+    pub(crate) replacement: Option<Vec<u8>>,
     protected: Protected,
     sealed_reading_key: Vec<u8>,
     pub(crate) home: PathBuf,
@@ -38,8 +40,11 @@ pub struct UnavailableProfile {
 }
 
 impl UnavailableProfile {
-    pub fn legacy(&self) -> Option<&LegacyMembership> {
-        self.error.downcast_ref()
+    pub fn is_prototype(&self) -> bool {
+        matches!(
+            self.error.downcast_ref(),
+            Some(UnsupportedLocalFormat::PrototypeProfile)
+        )
     }
 }
 
@@ -54,31 +59,41 @@ impl Profile {
         owner: &Recovery,
         vault: Option<SecretString>,
     ) -> Result<Self> {
+        Self::create_replacement(home, name, owner, vault, None)
+    }
+
+    pub fn create_replacement(
+        home: &Path,
+        name: &str,
+        owner: &Recovery,
+        vault: Option<SecretString>,
+        lost_device: Option<&str>,
+    ) -> Result<Self> {
         let _lock = lock_home(home)?;
         let id = owner.fingerprint();
         let path = profile_path(home, &id);
-        if path.try_exists()? {
-            if Self::load(home, &id).is_err_and(|error| error.is::<LegacyMembership>()) {
-                anyhow::bail!(
-                    "The earlier version of this identity is in this folder. Choose a new, empty profile folder and restore your 24 words there to keep both versions."
-                );
-            }
-            anyhow::bail!("this identity already exists in this home");
-        }
+        ensure!(
+            !path.try_exists()?,
+            "this identity already exists in this home"
+        );
         let (device, card) = Device::enroll(owner, name)?;
+        let replacement = lost_device
+            .map(|head| owner.authorize_replacement(head, &card))
+            .transpose()?;
         let bytes = Zeroizing::new(serde_json::to_vec(device.credentials())?);
         // Each enrollment has a fresh random generation, including words-only restores.
         let sealed_reading_key = device.seal_reading_key()?;
         let protected = Protected::seal(&store_id(&card), &bytes, vault)?;
         let stored = Stored {
-            version: 1,
             evidence: hex::encode(card.evidence()),
+            replacement: replacement.as_ref().map(hex::encode),
             credentials: protected,
             sealed_reading_key,
         };
-        publish(&path, |f| Ok(f.write_all(&serde_json::to_vec(&stored)?)?))?;
+        publish(&path, |f| Ok(f.write_all(&PROFILE_V1.encode(&stored)?)?))?;
         Ok(Self {
             card,
+            replacement,
             protected: stored.credentials,
             sealed_reading_key: stored.sealed_reading_key,
             home: home.into(),
@@ -90,7 +105,7 @@ impl Profile {
         if let Some(issue) = inventory
             .unavailable
             .into_iter()
-            .find(|issue| inventory.available.is_empty() || issue.legacy().is_none())
+            .find(|issue| inventory.available.is_empty() || !issue.is_prototype())
         {
             return Err(issue.error.context(issue.path.display().to_string()));
         }
@@ -129,21 +144,17 @@ impl Profile {
     pub fn load(home: &Path, id: &str) -> Result<Self> {
         check_hex::<32>(id)?;
         let data = bounded_read(File::open(profile_path(home, id))?, 128 * 1024)?;
-        let stored: Stored = serde_json::from_slice(&data)?;
-        ensure!(stored.version == 1, "unsupported local profile");
-        let card = match Card::verify(&hex::decode(stored.evidence)?) {
-            Err(error)
-                if error
-                    .downcast_ref::<LegacyMembership>()
-                    .is_some_and(|old| old.fingerprint != id) =>
-            {
-                anyhow::bail!("profile fingerprint mismatch")
-            }
-            result => result?,
-        };
+        let stored: Stored = PROFILE_V1.decode(&data)?;
+        let evidence = hex::decode(stored.evidence)?;
+        let card = Card::verify(&evidence)?;
+        let replacement = stored.replacement.map(hex::decode).transpose()?;
+        if let Some(proof) = &replacement {
+            card.replaced_device(proof)?;
+        }
         ensure!(card.fingerprint() == id, "profile fingerprint mismatch");
         Ok(Self {
             card,
+            replacement,
             protected: stored.credentials,
             sealed_reading_key: stored.sealed_reading_key,
             home: home.into(),

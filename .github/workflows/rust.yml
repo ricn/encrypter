@@ -32,3 +32,10 @@ jobs:
           export GOBIN="$RUNNER_TEMP/age-bin"
           go install filippo.io/age/cmd/...@v1.3.2
           PATH="$GOBIN:$PATH" python3 tests/age_interop.py target/release/mooseoft
+      - name: Verify v1 fixtures and a fresh contact with independent implementations
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/interop-env"
+          "$RUNNER_TEMP/interop-env/bin/pip" install 'cryptography==51.0.0' 'cbor2==5.9.0' 'bech32==1.2.0'
+          PATH="$RUNNER_TEMP/age-bin:$PATH" "$RUNNER_TEMP/interop-env/bin/python" tests/signature_interop.py target/release/mooseoft

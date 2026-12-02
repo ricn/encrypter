@@ -181,7 +181,7 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
     fs::write(&bob_card, bob.introduction(&b).unwrap()).unwrap();
     bob.import(&alice.introduction(&a).unwrap(), None).unwrap();
     let alice_id = alice.card.fingerprint();
-    bob.verify_contact(alice_id, alice_id, None).unwrap();
+    bob.confirm_device(alice_id, alice.card.head()).unwrap();
     let input = dir.path().join("finance.txt");
     fs::write(&input, b"Quarterly forecast").unwrap();
     let launch = Launch {
@@ -198,11 +198,11 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
         })
     });
     cx.run_until_parked();
-    set_field(&view, cx, "fingerprint", &alice_id[..63]);
+    set_field(&view, cx, "device-code", &alice_id[..63]);
     cx.run_until_parked();
     assert!(cx.debug_bounds("fingerprints-match").is_none());
     assert!(cx.debug_bounds("fingerprints-differ").is_none());
-    set_field(&view, cx, "fingerprint", alice_id);
+    set_field(&view, cx, "device-code", alice_id);
     cx.run_until_parked();
     assert!(cx.debug_bounds("fingerprints-differ").is_some());
     cx.update(|w, cx| view.update(cx, |v, cx| v.verify(w, cx)));
@@ -219,15 +219,10 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
     click(cx, "verify-contact");
     cx.update(|_, cx| {
         let v = view.read(cx);
-        assert!(v.value("fingerprint", cx).is_empty());
+        assert!(v.value("device-code", cx).is_empty());
         assert!(v.screen == Screen::Verify && v.error.is_none());
     });
-    set_field(
-        &view,
-        cx,
-        "fingerprint",
-        &ui::grouped(bob.card.fingerprint()),
-    );
+    set_field(&view, cx, "device-code", &ui::grouped(bob.card.head()));
     cx.run_until_parked();
     assert!(cx.debug_bounds("fingerprints-match").is_some());
     cx.update(|_, cx| assert!(view.read(cx).people.iter().all(|p| !p.usable)));
@@ -388,10 +383,7 @@ fn restoring_during_protection_resumes_the_original_file(tcx: &mut TestAppContex
     cx.update(|w, cx| {
         view.update(cx, |v, cx| {
             assert!(v.profile().is_none() && v.error.is_none());
-            assert_eq!(
-                v.profiles.unavailable[0].legacy().unwrap().name,
-                "Classic fixture"
-            );
+            assert!(v.profiles.unavailable[0].is_prototype());
             v.navigate(Screen::File(Mode::Protect), w, cx);
             v.selected_file(source.clone(), cx);
         })
@@ -462,7 +454,7 @@ fn a_blocked_recipient_can_only_be_removed(cx: &mut TestAppContext) {
             .unwrap();
         alice.import(&card, None).unwrap();
         let id = person.card.fingerprint();
-        alice.verify_contact(id, id, None).unwrap();
+        alice.confirm_device(id, person.card.head()).unwrap();
     }
     let id = bob.card.fingerprint();
     let other = charlie.card.fingerprint();
@@ -496,7 +488,7 @@ fn a_blocked_recipient_can_only_be_removed(cx: &mut TestAppContext) {
         })
     });
     cx.run_until_parked();
-    let row = "recipient-2acd97b0e978ff4bf0d38a5503e97d26d1585c38dd4485bae4bb14601ca69f20";
+    let row = "recipient-449361834f7b6aaae3c946ef73ae598ea480cc5e6660f7e36a774899f1ba80f9";
     click(cx, row);
     cx.update(|_, cx| assert!(!view.read(cx).draft.recipients.contains(id)));
     click(cx, row);
@@ -674,4 +666,42 @@ fn desktop_protects_files_and_folders_dropped_on_the_desk(cx: &mut TestAppContex
         .unwrap();
     assert_eq!(fs::read(output.join("Letter")).unwrap(), b"hello");
     assert!(output.join("Photos").is_dir());
+}
+
+#[gpui::test]
+fn paper_entry_keeps_copy_and_cut_off_the_clipboard(cx: &mut TestAppContext) {
+    use gpui::ClipboardItem;
+    use gpui_component::input::{Copy, Cut, SelectAll};
+    let dir = tempfile::tempdir().unwrap();
+    let (desk, cx) = desk(
+        cx,
+        Launch {
+            file: None,
+            home: Some(dir.path().into()),
+            identity: None,
+            stdout: false,
+        },
+    );
+    cx.update(|w, cx| desk.update(cx, |v, cx| v.navigate(Screen::Restore, w, cx)));
+    cx.run_until_parked();
+    set_field(&desk, cx, "words", "paper test");
+    cx.update(|w, cx| {
+        desk.read(cx).fields["words"]
+            .clone()
+            .update(cx, |field, cx| field.focus(w, cx));
+        cx.write_to_clipboard(ClipboardItem::new_string("previous".into()));
+    });
+    cx.dispatch_action(SelectAll);
+    cx.dispatch_action(Copy);
+    cx.dispatch_action(Cut);
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("previous")
+        );
+        assert_eq!(desk.read(cx).value("words", cx), "paper test");
+    });
 }

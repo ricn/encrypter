@@ -1,6 +1,6 @@
 # Signed package framing v1
 
-Signed files use binary age v1 with native `mlkem768x25519` recipients (X-Wing in HPKE Base). Every recipient gets one independent hybrid wrap of the same age file key. Plain age mode encrypts the input bytes directly and accepts either all hybrid or all classic X25519 recipients. Signed mode uses the following inner representation. All lengths in the framing are unsigned 32-bit big-endian integers.
+Signed files use binary age v1 with native `mlkem768x25519` recipients (X-Wing in HPKE Base). Every recipient gets one independent hybrid wrap of the same age file key. Plain age mode encrypts the input bytes directly and requires hybrid recipients for encryption. Classic X25519 identities can open earlier raw age files. Signed mode uses the following inner representation. All lengths in the framing are unsigned 32-bit big-endian integers.
 
 | Bytes in order | Meaning |
 | --- | --- |
@@ -18,7 +18,7 @@ Compute SHA-256 and a checked unsigned 64-bit length over the concatenated conte
  audience, display_basename, byte_length, sha256_hex]
 ```
 
-The package ID contains 16 random bytes in lowercase hex. The sender fingerprint, device signing public key, membership-head digest and content digest each encode 32 bytes in lowercase hex. The head binds the exact attached membership evidence. The display basename is 1–255 UTF-8 bytes and has no path separators, control characters, bidirectional overrides/isolates, reserved Windows device names, trailing dots/spaces or Windows-forbidden punctuation. The recipient chooses an explicit export path.
+The package ID contains 16 random bytes in lowercase hex. The sender fingerprint, SHA-256 of the raw ML-DSA-87 device signing public key, membership-head digest and content digest each encode 32 bytes in lowercase hex. The head binds the exact attached membership evidence. The display basename is 1–255 UTF-8 bytes and has no path separators, control characters, bidirectional overrides/isolates, reserved Windows device names, trailing dots/spaces or Windows-forbidden punctuation. The recipient chooses an explicit export path.
 
 Each audience entry is an array, ordered as follows.
 
@@ -42,9 +42,11 @@ Paths use relative slash-separated components, each subject to the display basen
 
 After verifying the signed payload and eligible audience, the reader validates and indexes the entire tree. Export requires sender review under the same rules as a single file. It publishes the completed tree to a new directory. Recovery rewraps the original inner framing intact.
 
+A copy for a fresh paper identity receives a new v1 manifest, signature, audience and outer file key. Its content and file or collection type come from the verified original. The application reopens the new ciphertext before committing it and retains the original as separate authorship evidence.
+
 ## Retained vectors
 
-The public recovery fixture opens both archives below. Their original content is the 21 bytes in `message.txt`, including the LF terminator.
+The public recovery fixture opens both archives below. Both contain the 21 bytes in `message.txt`, including the LF terminator.
 
 | Archive | What it exercises |
 | --- | --- |
@@ -54,3 +56,5 @@ The public recovery fixture opens both archives below. Their original content is
 The fixture owner can open the signed archive without saved device state. Its sender initially requires review. Both archives are permanent read-compatibility inputs. [Original bytes](../../testdata/age/message.txt) · [Recovery vector and public recipient](../../testdata/identity/recovery-v1.json) · [Identity and COSE encoding](identity-v1.md)
 
 The CLI-produced [collection fixture](../../testdata/packages/collection-v1.moose.age) uses the same public recovery words. It contains `Letter.txt` (the seven bytes `Hello!\n`), `Photos/Summer/photo.bin` (bytes 0 through 255), and the empty `Photos/Summer/Empty/` directory. The desktop recovery test opens it in a fresh profile folder.
+
+The first seven inner bytes identify the package family, and the eighth selects its framing version. The reader rejects unknown versions before processing content frames. The signed manifest selects file or collection semantics. The outer age version is independent. A retained Ed25519 prototype archive exercises rejection of an unsupported signature suite even when the framing version matches.

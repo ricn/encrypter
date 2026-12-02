@@ -41,7 +41,7 @@ fn default_moves_to_dot_directory_and_overrides_select_their_own_store() -> Resu
         pass(),
     )?;
     alice.import(&bob.introduction(&bob.unlock(pass())?)?, None)?;
-    alice.verify_contact("Bob", bob.card.fingerprint(), None)?;
+    alice.confirm_device("Bob", bob.card.head())?;
     fs::write(legacy.join("unrelated"), b"keep in place")?;
 
     let overridden = cli(home)
@@ -137,21 +137,8 @@ fn legacy_profiles_are_reported_separately_and_never_used_as_hybrid_profiles() -
         "{}art",
         "abandon ".repeat(23)
     ))?)?;
-    let create = Profile::create(home, "Replacement", &old_owner, Some("unused".into()));
-    assert!(
-        create
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("empty profile folder")
-    );
-
-    let current = Profile::create(
-        home,
-        "Current",
-        &Recovery::derive(&new_phrase()?)?,
-        Some("test vault".into()),
-    )?;
+    assert_ne!(old_owner.fingerprint(), old_id);
+    let current = Profile::create(home, "Current", &old_owner, Some("test vault".into()))?;
     let list = cli(home)
         .arg("--home")
         .arg(home)
@@ -162,7 +149,7 @@ fn legacy_profiles_are_reported_separately_and_never_used_as_hybrid_profiles() -
         String::from_utf8(list.stdout)?,
         format!("{}  Current\n", current.card.fingerprint())
     );
-    assert!(String::from_utf8(list.stderr)?.contains("older X25519 identity format"));
+    assert!(String::from_utf8(list.stderr)?.contains("experimental profile"));
     assert_eq!(
         Profile::select(home, None)?.card.fingerprint(),
         current.card.fingerprint()
@@ -171,10 +158,13 @@ fn legacy_profiles_are_reported_separately_and_never_used_as_hybrid_profiles() -
         Profile::select(home, Some(old_id))
             .err()
             .unwrap()
-            .is::<mooseoft_app::LegacyMembership>()
+            .is::<mooseoft_app::UnsupportedLocalFormat>()
     );
 
-    fs::write(home.join(format!("{}.profile", "0".repeat(64))), &original)?;
+    fs::copy(
+        current.path(),
+        home.join(format!("{}.profile", "0".repeat(64))),
+    )?;
     let inventory = Profile::discover(home)?;
     assert_eq!(inventory.available.len(), 1);
     assert_eq!(inventory.unavailable.len(), 2);
@@ -182,7 +172,7 @@ fn legacy_profiles_are_reported_separately_and_never_used_as_hybrid_profiles() -
         inventory
             .unavailable
             .iter()
-            .any(|issue| issue.legacy().is_none()
+            .any(|issue| !issue.is_prototype()
                 && issue.error.to_string() == "profile fingerprint mismatch")
     );
     assert!(Profile::select(home, None).is_err());

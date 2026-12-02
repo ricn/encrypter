@@ -266,11 +266,14 @@ impl Render for Desktop {
                 Screen::Home => self.home_view(cx),
                 Screen::File(_) => self.file_view(w, cx),
                 Screen::Review => self.review_view(cx),
+                Screen::ProtectCopy => self.protect_copy_view(w, cx),
                 Screen::Done => self.done_view(cx),
-                Screen::People | Screen::Verify | Screen::ImportCard | Screen::ExportCard => {
-                    self.people_view(w, cx)
-                }
-                Screen::Identity => self.identity_view(cx),
+                Screen::People
+                | Screen::RetireContact
+                | Screen::Verify
+                | Screen::ImportCard
+                | Screen::ExportCard => self.people_view(w, cx),
+                Screen::Identity | Screen::Exposed => self.identity_view(cx),
                 Screen::Advanced => self.advanced_view(w, cx),
                 _ => self.setup_view(w, cx),
             }
@@ -438,8 +441,11 @@ impl Desktop {
             Screen::Restore => 6,
             Screen::Backup => 7,
             Screen::Confirm => 8,
+            Screen::RetireContact => 24,
+            Screen::Exposed => 25,
             Screen::File(mode) => 10 + mode as usize,
             Screen::Review => 20,
+            Screen::ProtectCopy => 26,
             Screen::Done => 21,
         }
     }

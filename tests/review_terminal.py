@@ -80,8 +80,9 @@ def run_prompted(command, replies):
             tty.close()
             try:
                 for prompt, answer in replies:
-                    read_terminal(terminal, prompt)
-                    terminal.write(answer + b"\n")
+                    output = read_terminal(terminal, prompt)
+                    response = answer(output) if callable(answer) else answer
+                    terminal.write(response + b"\n")
                 output = read_terminal(terminal)
                 assert child.wait(timeout=15) == 0, output
             finally:
@@ -114,6 +115,43 @@ def check_collection(binary, folder, fixture):
     return cipher
 
 
+def check_exposed_words(binary, directory, fixture):
+    home = Path(directory) / "incident"
+    cli = [binary, "--home", home]
+    vector = json.loads((fixture / "identity/recovery-v1.json").read_text())
+    old = vector["fingerprint"]
+    words = vector["mnemonic"].encode()
+    passphrase = b"disposable test vault"
+    set_pass = [(b"Choose a vault passphrase: ", passphrase), (b"Repeat the vault passphrase: ", passphrase)]
+    paper = (b"24 English recovery words: ", words)
+    run_prompted(cli + ["identity", "recover", "--name", "Owner", "--vault"], [
+        paper, (b"Type yes to enroll a replacement: ", b"yes"), *set_pass,
+    ])
+
+    # Capture only the throwaway backup generated in this test's private PTY.
+    generated = {}
+    def confirm_word(output):
+        generated.update(re.findall(rb"(?m)^ *(\d+)\. ([a-z]+)\r?$", output))
+        position = re.search(rb"Enter backup word (\d+): ", output)
+        return generated[position[1]]
+
+    run_prompted(cli + ["--identity", old, "identity", "exposed", "--vault"], [
+        (b"create fresh recovery words? Type yes: ", b"yes"), (b"Type yes to show them: ", b"yes"),
+        (b"Enter backup word ", confirm_word), (b"Enter backup word ", confirm_word), *set_pass,
+    ])
+    identities = [row.split()[0] for row in subprocess.check_output(cli + ["identity", "list"], text=True).splitlines()]
+    fresh, = [fp for fp in identities if fp != old]
+    archive = fixture / "packages/signed-v1.moose.age"
+    protected = home / "personal.moose.age"
+    run_prompted(cli + ["--identity", old, "decrypt", archive, "--recovery", "--review",
+                        "--protect-for", fresh, "--out", protected], [
+        paper, (b"Vault passphrase: ", passphrase), (b"Type yes to proceed: ", b"yes"),
+    ])
+    reopened = home / "reopened.txt"
+    run_prompted(cli + ["--identity", fresh, "decrypt", protected, "--out", reopened], [(b"Vault passphrase: ", passphrase)])
+    assert reopened.read_bytes() == (fixture / "age/message.txt").read_bytes()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mooseoft")
@@ -123,3 +161,4 @@ if __name__ == "__main__":
         for answer in (b"no", b"yes"):
             check_export(binary, home, fixture, answer)
         check_collection(binary, home, fixture)
+        check_exposed_words(binary, home, fixture)

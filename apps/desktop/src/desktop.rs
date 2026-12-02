@@ -36,6 +36,8 @@ pub enum Screen {
     ImportCard,
     ExportCard,
     Verify,
+    RetireContact,
+    Exposed,
     Identity,
     Advanced,
     Create,
@@ -44,6 +46,7 @@ pub enum Screen {
     Confirm,
     File(Mode),
     Review,
+    ProtectCopy,
     Done,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -99,6 +102,7 @@ pub struct Desktop {
     pub progress: Option<std::sync::Arc<crate::progress::FileProgress>>,
     pub mode: Mode,
     pub staged: Option<CheckedExport>,
+    pub copy_target: Option<String>,
     pub receipt: Option<Receipt>,
     pub vault: bool,
     pub enrollment: Option<Enrollment>,
@@ -148,6 +152,7 @@ impl Desktop {
             progress: None,
             mode: Mode::Open,
             staged: None,
+            copy_target: None,
             receipt: None,
             vault: false,
             enrollment: None,
@@ -197,7 +202,7 @@ impl Desktop {
                 .profiles
                 .unavailable
                 .iter()
-                .all(|issue| issue.legacy().is_some())
+                .all(|issue| issue.is_prototype())
         {
             self.active = Some(only.card.fingerprint().into());
         }
@@ -222,6 +227,7 @@ impl Desktop {
         self.enrollment = None;
         self.restored = None;
         self.staged = None;
+        self.copy_target = None;
         self.receipt = None;
         self.vault = false;
         self.fields.clear();
@@ -483,6 +489,7 @@ impl Desktop {
         self.restored = None;
         self.enrollment = None;
         self.staged = None;
+        self.copy_target = None;
         self.return_to = None;
         self.screen = Screen::Done;
         self.receipt = Some(Receipt {

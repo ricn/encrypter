@@ -3,7 +3,7 @@ mod directory;
 mod home;
 mod secrets;
 use anyhow::{Result, ensure};
-pub use directory::publish_directory;
+pub use directory::{publish, publish_directory};
 pub use home::default_home;
 pub use secrets::*;
 use std::{
@@ -58,17 +58,6 @@ fn sync_parent(path: &Path) -> Result<()> {
     #[cfg(not(unix))]
     let _ = path;
     Ok(())
-}
-
-pub fn publish<T>(path: &Path, write: impl FnOnce(&mut File) -> Result<T>) -> Result<T> {
-    ensure!(!path.try_exists()?, "destination already exists");
-    let mut file = NamedTempFile::new_in(parent(path))?;
-    let result = write(file.as_file_mut())?;
-    file.as_file_mut().flush()?;
-    file.as_file().sync_all()?;
-    file.persist_noclobber(path)?;
-    sync_parent(path)?;
-    Ok(result)
 }
 
 /// Caller must hold the state lock. Only internal state files may be replaced.

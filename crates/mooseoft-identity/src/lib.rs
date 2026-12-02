@@ -5,7 +5,11 @@ mod recovery;
 pub mod signed;
 
 pub use age::x25519;
-pub use ed25519_dalek::SigningKey;
+use aws_lc_rs::signature::{ML_DSA_87_SIGNING, PqdsaKeyPair};
+
+fn signing_key(seed: &[u8; 32]) -> Result<PqdsaKeyPair> {
+    Ok(PqdsaKeyPair::from_seed(&ML_DSA_87_SIGNING, seed)?)
+}
 pub use membership::*;
 pub use recovery::*;
 
@@ -50,18 +54,6 @@ pub fn check_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Validate the public X25519 input before handing it to the age writer.
-pub fn recipient_bytes(address: &str) -> Result<[u8; 32]> {
-    let key: x25519::Recipient = address.parse().map_err(anyhow::Error::msg)?;
-    ensure!(key.to_string() == address, "noncanonical age recipient");
-    let (_, bytes) = bech32::decode(address)?;
-    let point: [u8; 32] = bytes
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("invalid X25519 key length"))?;
-    validate_coordinate(&point)?;
-    Ok(point)
-}
-
 fn validate_coordinate(point: &[u8; 32]) -> Result<()> {
     // age includes the exact recipient bytes in its key derivation. Require a
     // unique little-endian field encoding (u < 2^255 - 19) for each coordinate.
@@ -89,12 +81,9 @@ mod tests {
 
     #[test]
     fn imported_coordinates_must_be_canonical_and_contributory() -> Result<()> {
-        let address = |point: &[u8]| {
-            bech32::encode::<bech32::Bech32>(bech32::Hrp::parse("age").unwrap(), point)
-        };
         let mut base = [0; 32];
         base[0] = 9;
-        assert_eq!(recipient_bytes(&address(&base)?)?, base);
+        validate_coordinate(&base)?;
         let mut high_bit = base;
         high_bit[31] = 0x80;
         let mut modulus = [0xff; 32];
@@ -104,11 +93,11 @@ mod tests {
         above[0] += 9;
         for point in [high_bit, modulus, above] {
             assert_eq!(
-                recipient_bytes(&address(&point)?).unwrap_err().to_string(),
+                validate_coordinate(&point).unwrap_err().to_string(),
                 "noncanonical X25519 public coordinate"
             );
         }
-        assert!(recipient_bytes(&address(&[0; 32])?).is_err());
+        assert!(validate_coordinate(&[0; 32]).is_err());
         Ok(())
     }
 }

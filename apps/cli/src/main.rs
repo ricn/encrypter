@@ -33,7 +33,7 @@ fn destination<'a>(path: &'a Path, stdout: &'a mut dyn Write) -> Destination<'a>
 
 fn show(card: &app::Card) {
     println!(
-        "{}\nFingerprint  {}\nGeneration   {}\nHead         {}",
+        "{}\nFingerprint  {}\nGeneration   {}\nDevice code  {}",
         card.state().name,
         card.fingerprint(),
         card.state().generation,
@@ -90,6 +90,13 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
         Identity::Show => {
             let profile = Profile::select(home, active_id)?;
             show(&profile.card);
+            if profile
+                .contacts()?
+                .by_root(profile.card.fingerprint())
+                .is_some_and(|c| c.retired())
+            {
+                println!("Archive-only identity · recovery words were reported exposed");
+            }
             println!(
                 "Reading key  {}\nRecovery key {}",
                 profile.card.state().reading,
@@ -107,7 +114,30 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
                 &Profile::create(home, &args.name, &owner, terminal::new_vault(args.vault)?)?.card,
             );
         }
+        Identity::Exposed { vault } => {
+            let old = Profile::select(home, active_id)?;
+            show(&old.card);
+            terminal::confirm(
+                "Retire this fingerprint for new sharing and create fresh recovery words? Type yes: ",
+            )?;
+            old.retire_exposed_identity()?;
+            eprintln!(
+                "Old identity retired locally. Ask contacts to retire its fingerprint. Old copies can still be opened with the exposed words."
+            );
+            let owner = terminal::create_owner()?;
+            let fresh = Profile::create(
+                home,
+                &old.card.state().name,
+                &owner,
+                terminal::new_vault(vault)?,
+            )?;
+            show(&fresh.card);
+            eprintln!(
+                "Export the new contact card and confirm its device code independently with each contact. Protect fresh copies of archives you still control."
+            );
+        }
         Identity::Recover {
+            replaces,
             enroll,
             staging,
             file,
@@ -129,8 +159,17 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
                 "Compare with your paper fingerprint. Type yes to enroll a replacement: ",
             )?;
             let pass = terminal::new_vault(enroll.vault)?;
-            let profile = Profile::create(home, &enroll.name, &owner, pass.clone())?;
+            let profile = Profile::create_replacement(
+                home,
+                &enroll.name,
+                &owner,
+                pass.clone(),
+                replaces.as_deref(),
+            )?;
             show(&profile.card);
+            eprintln!(
+                "Send contacts your replacement card. Have them retire the lost device and confirm this new device code independently."
+            );
             if let (Some(path), Some(out)) = (file, out) {
                 let device = profile.unlock(pass)?;
                 let reader = ReaderIdentity::recovery(owner, Some(&profile))?
@@ -158,45 +197,90 @@ fn contacts(action: Contact, profile: &Profile) -> Result<()> {
             let imported = book
                 .by_root(card.fingerprint())
                 .context("imported contact missing")?;
-            if imported.conflicted() {
+            if imported.retired() {
+                eprintln!("This fingerprint was retired. Import a card from the new identity.");
+            } else if imported.conflicted() {
                 eprintln!(
-                    "Conflicting membership. Compare the owner's generation and head before sending."
+                    "Sending paused. Ask the owner for the current device code over an independent channel."
                 );
             } else if !imported.pinned() {
-                eprintln!("Unverified contact. Compare the owner's fingerprint before use.");
+                eprintln!(
+                    "Unverified contact. Compare the current device code with the owner before use."
+                );
             }
         }
         Contact::List => {
             for (id, c) in profile.contacts()?.entries() {
-                let status = if c.conflicted() {
-                    "conflicted"
-                } else if c.pinned() {
-                    "pinned"
-                } else {
+                let status = if c.retired() {
+                    "retired identity"
+                } else if c.conflicted() {
+                    "sending paused"
+                } else if !c.pinned() {
                     "unverified"
+                } else if !c.device_confirmed(app::now()?) {
+                    "confirm the device again"
+                } else if c.for_encryption().is_ok() {
+                    "confirmed"
+                } else {
+                    "update contact card"
                 };
                 println!("{}  {}  {}", c.alias, id, status);
+                if let Some(at) = c.last_confirmation() {
+                    let days = app::now()?.saturating_sub(at) / 86_400;
+                    println!("  independently confirmed {days} days ago");
+                }
                 for card in c.branches()? {
                     println!(
-                        "  generation {}  head {}",
+                        "  generation {}  device code {}{}",
                         card.state().generation,
-                        card.head()
+                        card.head(),
+                        if c.device_retired(card.head()) {
+                            " (retired)"
+                        } else {
+                            ""
+                        }
                     );
                 }
             }
         }
         Contact::Verify {
             contact,
+            device_code,
             fingerprint,
             generation,
-            head,
         } => {
-            let id = match fingerprint {
-                Some(s) => app::parse_fingerprint(&s)?,
-                None => terminal::fingerprint()?,
+            let code = match device_code {
+                Some(code) => code,
+                None => terminal::device_code()?,
             };
-            profile.verify_contact(&contact, &id, generation.as_deref().zip(head.as_deref()))?;
-            println!("Verified contact  {id}");
+            profile.confirm_checkpoint(
+                &contact,
+                &code,
+                fingerprint.as_deref(),
+                generation.as_deref(),
+            )?;
+            println!("Current device confirmed for 30 days.");
+        }
+        Contact::Retire {
+            contact,
+            exposed_words,
+        } => {
+            let book = profile.contacts()?;
+            let (id, person) = book.resolve(&contact)?;
+            let head = person.selected_head().context("missing device")?;
+            eprintln!("{} · fingerprint {id} · device {head}", person.alias);
+            terminal::confirm(if exposed_words {
+                "Permanently retire this entire fingerprint? Type yes: "
+            } else {
+                "Permanently retire this lost device? Type yes: "
+            })?;
+            let scope = if exposed_words {
+                app::Retirement::ExposedIdentity
+            } else {
+                app::Retirement::LostDevice
+            };
+            profile.retire_checked(id, head, scope)?;
+            println!("Sending to the reported credentials is blocked on this installation.");
         }
     }
     Ok(())
@@ -280,6 +364,7 @@ fn run(cli: Cli) -> Result<()> {
             recovery,
             review,
             archive,
+            protect_for,
         } => {
             let owner = recovery.then(terminal::recover_owner).transpose()?;
             let folder = home()?;
@@ -313,7 +398,21 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 reader.check_file(input(&path)?)?
             };
-            save_checked(checked, &dest, directory, review)?;
+            if let Some(id) = protect_for {
+                ensure!(dest != Path::new("-"), "choose a new archive file path");
+                let fresh = Profile::load(&folder, &app::parse_fingerprint(&id)?)?;
+                let mut checked = checked;
+                eprintln!(
+                    "New personal archive signed by {} ({})",
+                    fresh.card.state().name,
+                    fresh.card.fingerprint()
+                );
+                checked.protect_personal_copy(&fresh, &terminal::unlock(&fresh)?, &dest, |r| {
+                    terminal::review(r, review)
+                })?;
+            } else {
+                save_checked(checked, &dest, directory, review)?;
+            }
         }
         Command::Raw(Raw::Encrypt { files, recipient }) => {
             app::raw_encrypt(

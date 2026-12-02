@@ -1,13 +1,15 @@
 //! Offline workflows shared by the CLI and desktop app.
 mod contacts;
 mod files;
+mod local_format;
 mod profile;
 pub use age::{Identity as AgeIdentity, secrecy::SecretString};
 pub use contacts::*;
 pub use files::*;
+pub use local_format::UnsupportedLocalFormat;
 pub use mooseoft_identity::{
-    Card, Device, LegacyMembership, Recovery, check_name, hybrid, new_phrase, parse_fingerprint,
-    parse_phrase, x25519,
+    CURRENT_PAPER_VERSION, Card, Device, Recovery, check_name, hybrid, new_phrase,
+    parse_fingerprint, parse_phrase, x25519,
 };
 pub use mooseoft_platform::{bounded_read, default_home, publish};
 pub use profile::*;
