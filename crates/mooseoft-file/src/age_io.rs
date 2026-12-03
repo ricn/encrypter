@@ -68,7 +68,7 @@ impl Identity for LimitedKey<'_> {
     }
 }
 
-pub fn open_age(source: impl Read, key: &dyn Identity) -> Result<impl Read> {
+pub fn open_age<R: Read>(source: R, key: &dyn Identity) -> Result<impl Read + use<R>> {
     let remaining = Rc::new(Cell::new(Some(HEADER_BYTES)));
     let input = BufReader::new(Budget {
         source,

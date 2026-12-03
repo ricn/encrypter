@@ -1,4 +1,6 @@
-use crate::{Recovery, check_hex, check_name, digest, fingerprint, hybrid, signed, signing_key};
+use crate::{
+    Recovery, check_hex, check_name, digest, fingerprint, hybrid, recipient, signed, signing_key,
+};
 use age::secrecy::ExposeSecret;
 use anyhow::{Result, ensure};
 use aws_lc_rs::signature::{KeyPair, PqdsaKeyPair};
@@ -9,6 +11,8 @@ use std::collections::HashSet;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 const MEMBERSHIP: &str = "mooseoft.membership.v1";
+
+const SIGNED_MEMBERSHIP: &str = "mooseoft.membership.mlkem1024.v1";
 
 #[derive(Clone, Serialize_tuple, Deserialize_tuple)]
 pub struct Membership {
@@ -31,6 +35,7 @@ pub struct Membership {
 #[derive(Clone)]
 pub struct Card {
     state: Membership,
+    signed_keys: Option<[recipient::Recipient; 2]>,
     evidence: Vec<u8>,
     fingerprint: String,
     head: String,
@@ -70,7 +75,27 @@ impl Recovery {
 impl Card {
     pub fn verify(evidence: &[u8]) -> Result<Self> {
         let record = signed::Signed::parse(evidence)?;
-        let state: Membership = record.payload_for(&[MEMBERSHIP])?;
+        let (state, signed_keys) = if record.record_type()? == SIGNED_MEMBERSHIP {
+            let (_, state, reading, recovery): (
+                String,
+                Membership,
+                serde_bytes::ByteBuf,
+                serde_bytes::ByteBuf,
+            ) = record.payload_for(&[SIGNED_MEMBERSHIP])?;
+            ensure!(
+                state.kind == MEMBERSHIP && reading != recovery,
+                "invalid signed-file membership"
+            );
+            (
+                state,
+                Some([
+                    recipient::Recipient::from_bytes(&reading)?,
+                    recipient::Recipient::from_bytes(&recovery)?,
+                ]),
+            )
+        } else {
+            (record.payload_for(&[MEMBERSHIP])?, None)
+        };
         record.verify(&state.root)?;
         check_name(&state.name)?;
         check_hex::<16>(&state.generation)?;
@@ -88,6 +113,7 @@ impl Card {
         let fingerprint = fingerprint(&state.root);
         Ok(Self {
             state,
+            signed_keys,
             evidence: evidence.to_vec(),
             fingerprint,
             head: digest(evidence),
@@ -104,6 +130,17 @@ impl Card {
             "replacement notice refers to a different device"
         );
         Ok(replacement.retired_head)
+    }
+
+    pub fn needs_encryption_upgrade(&self) -> bool {
+        self.signed_keys.is_none()
+    }
+
+    /// Daily and paper keys authenticated by the root, in that order.
+    pub fn signed_keys(&self) -> Result<&[recipient::Recipient; 2]> {
+        self.signed_keys.as_ref().ok_or_else(|| anyhow::anyhow!(
+            "This identity card predates ML-KEM-1024. Its owner must recover with the same 24 words and share the updated contact card."
+        ))
     }
 
     pub fn state(&self) -> &Membership {
@@ -134,6 +171,8 @@ pub struct Credentials {
     management: [u8; 32],
     wrapping: String,
     endpoint: [u8; 32],
+    #[serde(default)]
+    signed_reading: Option<[u8; 32]>,
 }
 
 pub struct Device {
@@ -166,6 +205,16 @@ impl Credentials {
 
 impl Device {
     pub fn enroll(owner: &Recovery, name: &str) -> Result<(Self, Card)> {
+        Self::enroll_with_age_key(owner, name, hybrid::Identity::generate()?)
+    }
+
+    /// During an in-place format upgrade keep the existing raw age address.
+    /// A lost-device enrollment always generates a new daily age key.
+    pub fn enroll_with_age_key(
+        owner: &Recovery,
+        name: &str,
+        reading: hybrid::Identity,
+    ) -> Result<(Self, Card)> {
         check_name(name)?;
         let mut generation = [0u8; 16];
         OsRng.try_fill_bytes(&mut generation)?;
@@ -175,6 +224,7 @@ impl Device {
             Ok(seed)
         };
         let credentials = Credentials {
+            signed_reading: Some(random_seed()?),
             signing: random_seed()?,
             management: random_seed()?,
             wrapping: hybrid::Identity::generate()?
@@ -185,7 +235,7 @@ impl Device {
         };
         let device = Self {
             credentials,
-            reading: hybrid::Identity::generate()?,
+            reading,
         };
         let state = Membership {
             kind: MEMBERSHIP.into(),
@@ -199,7 +249,13 @@ impl Device {
             wrapping: device.credentials.wrapping()?.to_public().to_string(),
             endpoint: public(&signing_key(&device.credentials.endpoint)?),
         };
-        let card = Card::verify(&signed::sign(&state, &owner.root)?)?;
+        let membership = (
+            SIGNED_MEMBERSHIP,
+            state,
+            serde_bytes::ByteBuf::from(device.signed_reading()?.to_public().bytes()),
+            serde_bytes::ByteBuf::from(owner.signed_reading.to_public().bytes()),
+        );
+        let card = Card::verify(&signed::sign(&membership, &owner.root)?)?;
         Ok((device, card))
     }
 
@@ -209,6 +265,11 @@ impl Device {
 
     pub fn reading(&self) -> hybrid::Identity {
         self.reading.clone()
+    }
+
+    pub fn signed_reading(&self) -> Result<recipient::Identity> {
+        self.credentials.signed_reading.as_ref().map(recipient::Identity::from_seed)
+            .ok_or_else(|| anyhow::anyhow!("Recover this pre-production identity with the same 24 words to write new signed files."))
     }
 
     pub fn credentials(&self) -> &Credentials {
@@ -223,6 +284,15 @@ impl Device {
     }
 
     pub fn validate(&self, card: &Card) -> Result<()> {
+        ensure!(
+            match (&card.signed_keys, self.credentials.signed_reading.as_ref()) {
+                (None, None) => true,
+                (Some(keys), Some(seed)) =>
+                    recipient::Identity::from_seed(seed).to_public() == keys[0],
+                _ => false,
+            },
+            "signed-file credentials do not match membership"
+        );
         ensure!(
             public(&self.signer()?) == card.state.signing
                 && self.reading.to_public().to_string() == card.state.reading

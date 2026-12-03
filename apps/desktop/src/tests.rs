@@ -74,7 +74,9 @@ fn signed_fixture_requires_review_and_exports_the_checked_bytes(cx: &mut TestApp
     cx.update(|_, cx| {
         let v = view.read(cx);
         assert!(v.screen == Screen::Review, "{:?}", v.error);
-        assert!(!v.staged.as_ref().unwrap().report().warnings.is_empty());
+        let report = v.staged.as_ref().unwrap().report();
+        assert_eq!(report.envelope, core::EnvelopeSuite::LegacyAge);
+        assert!(report.requires_review());
     });
     click(cx, "read-report");
     assert_eq!(cx.pending_prompt().unwrap().0, "Sender report");
@@ -138,6 +140,12 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     });
     cx.run_until_parked();
     let restored = dir.path().join("restored.moose.age");
+    cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).staged.as_ref().unwrap().report().envelope,
+            core::EnvelopeSuite::LegacyAge
+        )
+    });
     click(cx, "review-save");
     save_to(cx, &restored);
     cx.update(|w, cx| {
@@ -151,6 +159,12 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     cx.run_until_parked();
     set_field(&view, cx, "pass", "temporary fixture vault");
     click(cx, "file-action");
+    cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).staged.as_ref().unwrap().report().envelope,
+            core::EnvelopeSuite::MlKem1024P384Aes256
+        )
+    });
     click(cx, "review-save");
     let plain = dir.path().join("plain.txt");
     save_to(cx, &plain);
@@ -703,5 +717,71 @@ fn paper_entry_keeps_copy_and_cut_off_the_clipboard(cx: &mut TestAppContext) {
             Some("previous")
         );
         assert_eq!(desk.read(cx).value("words", cx), "paper test");
+    });
+}
+
+#[gpui::test]
+fn upgrade_existing_vault_with_the_original_paper(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let words = format!("{}art", "abandon ".repeat(23));
+    let id = Recovery::from_paper(&words).unwrap().fingerprint();
+    fs::write(
+        dir.path().join(format!("{id}.profile")),
+        include_bytes!("../../../testdata/identity/legacy-v1.profile"),
+    )
+    .unwrap();
+    let launch = Launch {
+        file: None,
+        home: Some(dir.path().into()),
+        identity: Some(id.clone()),
+        stdout: false,
+    };
+    let (view, cx) = desk(cx, launch);
+    cx.simulate_resize(size(px(1000.), px(1000.)));
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(Screen::Restore, w, cx);
+            v.vault = true;
+        })
+    });
+    cx.run_until_parked();
+    set_field(&view, cx, "name", "Replacement");
+    set_field(&view, cx, "words", &words);
+    set_field(&view, cx, "pass", "public fixture");
+    set_field(&view, cx, "repeat", "public fixture");
+    click(cx, "enrollment-next");
+    click(cx, "enroll");
+    cx.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .error
+                .as_deref()
+                .is_some_and(|s| s.contains("new profile folder"))
+        )
+    });
+    assert_eq!(
+        fs::read(dir.path().join(format!("{id}.profile"))).unwrap(),
+        include_bytes!("../../../testdata/identity/legacy-v1.profile")
+    );
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::Identity, w, cx)));
+    cx.run_until_parked();
+    click(cx, "upgrade-encryption");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::Upgrade && v.vault);
+        assert_eq!(v.value("name", cx), "Upgrade fixture");
+        assert!(!v.fields.contains_key("lost-device") && !v.fields.contains_key("repeat"));
+    });
+    set_field(&view, cx, "words", &words);
+    set_field(&view, cx, "pass", "public fixture");
+    click(cx, "enrollment-next");
+    click(cx, "enroll");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::Identity, "{:?}", v.error);
+        assert!(v.restored.is_none() && v.enrollment.is_none());
+        let card = &v.profile().unwrap().card;
+        assert_eq!(card.fingerprint(), id);
+        assert!(!card.needs_encryption_upgrade());
     });
 }

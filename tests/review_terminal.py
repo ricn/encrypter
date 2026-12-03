@@ -53,6 +53,7 @@ def check_export(binary, home, fixture, answer):
                 read_terminal(terminal, b"24 English recovery words: ")
                 os.write(terminal.fileno(), phrase.encode() + b"\n")
                 prompt = read_terminal(terminal, b"Type yes to proceed: ")
+                assert b"Earlier signed v1 encryption (age)" in prompt
                 assert b"Valid signature from an unverified identity" in prompt
                 assert b"historical device status uncertain" in prompt
                 sender = re.search(rb"Sender fingerprint  [0-9a-f]{4}(?: [0-9a-f]{4}){15}\b", prompt)
@@ -72,7 +73,7 @@ def check_export(binary, home, fixture, answer):
             assert status != 0 and out.read() == b""
 
 
-def run_prompted(command, replies):
+def run_prompted(command, replies, expected_status=0):
     master, slave = pty.openpty()
     with os.fdopen(master, "r+b", buffering=0) as terminal, os.fdopen(slave, "rb") as tty:
         with subprocess.Popen(command, stdin=tty, stdout=subprocess.DEVNULL,
@@ -84,7 +85,8 @@ def run_prompted(command, replies):
                     response = answer(output) if callable(answer) else answer
                     terminal.write(response + b"\n")
                 output = read_terminal(terminal)
-                assert child.wait(timeout=15) == 0, output
+                assert child.wait(timeout=15) == expected_status, output
+                return output
             finally:
                 if child.poll() is None:
                     child.kill()
@@ -113,6 +115,46 @@ def check_collection(binary, folder, fixture):
     assert (restored / "Photos/Summer/photo.bin").read_bytes() == bytes(range(256))
     assert list((restored / "Photos/Summer/Empty").iterdir()) == []
     return cipher
+
+
+def check_fixed_signed_recovery(binary, folder, fixture):
+    words = json.loads((fixture / "identity/recovery-v1.json").read_text())["mnemonic"].encode()
+    expected = (fixture / "age/message.txt").read_bytes()
+
+    def approve(report):
+        assert b"File encryption  ML-KEM-1024 + P-384 / AES-256-GCM" in report
+        return b"yes"
+
+    for kind, option in [("signed", "--out"), ("collection", "--out-dir")]:
+        home = Path(folder) / f"clean-{kind}"
+        out = Path(folder) / f"fixed-{kind}"
+        run_prompted([binary, "--home", home, "decrypt", fixture / f"packages/{kind}-v1.moose",
+                      "--recovery", "--review", option, out],
+                     [(b"24 English recovery words: ", words), (b"Type yes to proceed: ", approve)])
+        if kind == "collection":
+            assert list(out.iterdir()) == [out / "message.txt"]
+            out = out / "message.txt"
+        assert out.read_bytes() == expected
+
+
+def check_trusted_legacy_archive(binary, folder, fixture):
+    home = Path(folder) / "legacy-owner"
+    home.mkdir()
+    fingerprint = json.loads((fixture / "identity/recovery-v1.json").read_text())["fingerprint"]
+    (home / f"{fingerprint}.profile").write_bytes((fixture / "identity/legacy-v1.profile").read_bytes())
+    out = home / "restored.txt"
+    cmd = [binary, "--home", home, "decrypt", fixture / "packages/trusted-sender-v1.moose.age", "--out", out]
+    unlock = (b"Vault passphrase: ", b"public fixture")
+
+    def check_report(report):
+        assert b"Verified sender" in report and b"Earlier signed v1 encryption (age)" in report
+        assert not out.exists()
+        return b"yes"
+
+    report = run_prompted(cmd, [unlock], expected_status=5)
+    check_report(report)
+    run_prompted([*cmd, "--review"], [unlock, (b"Type yes to proceed: ", check_report)])
+    assert out.read_bytes() == (fixture / "age/message.txt").read_bytes()
 
 
 def check_exposed_words(binary, directory, fixture):
@@ -160,5 +202,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as home:
         for answer in (b"no", b"yes"):
             check_export(binary, home, fixture, answer)
+        check_fixed_signed_recovery(binary, home, fixture)
+        check_trusted_legacy_archive(binary, home, fixture)
         check_collection(binary, home, fixture)
         check_exposed_words(binary, home, fixture)

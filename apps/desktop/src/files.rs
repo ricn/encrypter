@@ -186,7 +186,7 @@ impl Desktop {
         let name = match mode {
             Mode::RawDecrypt => "opened-file",
             Mode::RawEncrypt => "parcel.age",
-            _ => "parcel.moose.age",
+            _ => "parcel.moose",
         };
         if self.stdout.is_some() {
             self.write_file(None, w, cx);
@@ -358,7 +358,7 @@ impl Desktop {
         let Some(file) = &self.staged else { return };
         let archive = self.mode == Mode::Archive;
         let suggested = if archive {
-            "restored.moose.age"
+            "restored.moose"
         } else {
             file.report().name.as_str()
         }

@@ -37,5 +37,5 @@ jobs:
         shell: bash
         run: |
           python3 -m venv "$RUNNER_TEMP/interop-env"
-          "$RUNNER_TEMP/interop-env/bin/pip" install 'cryptography==51.0.0' 'cbor2==5.9.0' 'bech32==1.2.0'
+          "$RUNNER_TEMP/interop-env/bin/pip" install 'cryptography==51.0.0' 'cbor2==5.9.0' 'bech32==1.2.0' 'tink==1.14.1'
           PATH="$RUNNER_TEMP/age-bin:$PATH" "$RUNNER_TEMP/interop-env/bin/python" tests/signature_interop.py target/release/mooseoft

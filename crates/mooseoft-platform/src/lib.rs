@@ -52,7 +52,8 @@ fn parent(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
-fn sync_parent(path: &Path) -> Result<()> {
+/// Make a published directory entry durable before retiring an external credential.
+pub fn sync_parent(path: &Path) -> Result<()> {
     #[cfg(unix)]
     File::open(parent(path))?.sync_all()?;
     #[cfg(not(unix))]

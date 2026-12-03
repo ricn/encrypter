@@ -42,6 +42,7 @@ pub enum Screen {
     Advanced,
     Create,
     Restore,
+    Upgrade,
     Backup,
     Confirm,
     File(Mode),

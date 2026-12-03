@@ -97,8 +97,13 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
             {
                 println!("Archive-only identity · recovery words were reported exposed");
             }
+            if profile.card.needs_encryption_upgrade() {
+                println!(
+                    "Upgrade signed encryption with your existing 24 words using identity recover."
+                );
+            }
             println!(
-                "Reading key  {}\nRecovery key {}",
+                "Plain age reading address  {}\nPlain age recovery address {}",
                 profile.card.state().reading,
                 profile.card.state().recovery
             );
@@ -155,21 +160,50 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
                     "recovered fingerprint differs from --identity"
                 );
             }
-            terminal::confirm(
-                "Compare with your paper fingerprint. Type yes to enroll a replacement: ",
-            )?;
-            let pass = terminal::new_vault(enroll.vault)?;
-            let profile = Profile::create_replacement(
-                home,
-                &enroll.name,
-                &owner,
-                pass.clone(),
-                replaces.as_deref(),
-            )?;
+            let existing = Profile::find(home, &owner.fingerprint())?;
+            let pass = if let Some(old) = &existing {
+                ensure!(
+                    old.card.needs_encryption_upgrade(),
+                    "this identity already exists in this home"
+                );
+                ensure!(
+                    replaces.is_none(),
+                    "For a lost device, recover in a new profile folder."
+                );
+                terminal::confirm(
+                    "This in-place upgrade keeps this device’s plain age address. To replace a lost device, recover in a new folder with --home. Compare with your paper fingerprint. Type yes to upgrade this installation: ",
+                )?;
+                if old.is_vault() {
+                    terminal::vault_passphrase(old)?
+                } else {
+                    terminal::new_vault(enroll.vault)?
+                }
+            } else {
+                terminal::confirm(
+                    "Compare with your paper fingerprint. Type yes to enroll a replacement: ",
+                )?;
+                terminal::new_vault(enroll.vault)?
+            };
+            let profile = match &existing {
+                Some(old) => old.upgrade_encryption(&enroll.name, &owner, pass.clone())?,
+                None => Profile::create_replacement(
+                    home,
+                    &enroll.name,
+                    &owner,
+                    pass.clone(),
+                    replaces.as_deref(),
+                )?,
+            };
             show(&profile.card);
-            eprintln!(
-                "Send contacts your replacement card. Have them retire the lost device and confirm this new device code independently."
-            );
+            if existing.is_some() {
+                eprintln!(
+                    "Signed encryption upgraded. Share the updated contact card and confirm its new device code with each contact."
+                );
+            } else {
+                eprintln!(
+                    "Send contacts your replacement card. Have them retire the lost device and confirm this new device code independently."
+                );
+            }
             if let (Some(path), Some(out)) = (file, out) {
                 let device = profile.unlock(pass)?;
                 let reader = ReaderIdentity::recovery(owner, Some(&profile))?
@@ -199,6 +233,8 @@ fn contacts(action: Contact, profile: &Profile) -> Result<()> {
                 .context("imported contact missing")?;
             if imported.retired() {
                 eprintln!("This fingerprint was retired. Import a card from the new identity.");
+            } else if imported.device_retired(card.head()) {
+                eprintln!("This card belongs to a retired device.");
             } else if imported.conflicted() {
                 eprintln!(
                     "Sending paused. Ask the owner for the current device code over an independent channel."

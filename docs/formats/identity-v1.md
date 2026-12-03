@@ -4,14 +4,15 @@
 
 Encode 32 random OS bytes with English BIP-39 and the eight-bit checksum. Parse exactly 24 words with checksum validation. Apply BIP-39 NFKD normalization and PBKDF2-HMAC-SHA-512, 2,048 rounds, with an empty BIP-39 passphrase to obtain 64 bytes.
 
-Paper backup v1 derives the signing root and hybrid recovery recipient with distinct labels. HKDF-Extract uses SHA-256 with the seed as input key material and the UTF-8 salt `Mooseoft Encrypter identity v1`. Independently expand 32 bytes for each of the following labels. All labels in this profile omit trailing terminators.
+Paper backup v1 derives the signing root and both recovery recipients with distinct labels. HKDF-Extract uses SHA-256 with the seed as input key material and the UTF-8 salt `Mooseoft Encrypter identity v1`. Independently expand 32 bytes for each of the following labels. All labels in this profile omit trailing terminators.
 
 | HKDF info | Use |
 | --- | --- |
 | `root-signing-ml-dsa-87` | FIPS 204 ML-DSA-87 key generation seed |
 | `recovery-age-mlkem768x25519` | Native age hybrid identity seed (32 bytes, used directly as the X-Wing private seed) |
+| `recovery-mlkem1024-p384` | 32-byte private seed for the signed-file ML-KEM-1024 + P-384 hybrid. Expand directly with SHAKE256 to the 64-byte ML-KEM seed followed by the 48-byte P-384 scalar seed. |
 
-The identity fingerprint is SHA-256 over the UTF-8 string `Mooseoft Encrypter identity fingerprint v1`, one zero byte and the raw 2,592-byte ML-DSA-87 root public key. Stable machine-readable identifiers use full lowercase hexadecimal. The recovery recipient uses standard lowercase age Bech32 encoding beginning with `age1pq1`. The English words alone reproduce both keys. [Public test vector](../../testdata/identity/recovery-v1.json)
+The identity fingerprint is SHA-256 over the UTF-8 string `Mooseoft Encrypter identity fingerprint v1`, one zero byte and the raw 2,592-byte ML-DSA-87 root public key. Stable machine-readable identifiers use full lowercase hexadecimal. The raw age recovery recipient uses standard lowercase age Bech32 encoding beginning with `age1pq1`. The English words alone reproduce all three keys. [Public test vector](../../testdata/identity/recovery-v1.json)
 
 ## Signed record encoding
 
@@ -19,14 +20,16 @@ All signed payloads in this offline profile are fixed-length, definite CBOR arra
 
 ## Single-device membership
 
-The reading, recovery and wrapping fields contain canonical lowercase Bech32 hybrid recipients with HRP `age1pq`. Each decodes to 1,216 bytes, an ML-KEM-768 public key (1,184 bytes) followed by an X25519 coordinate (32 bytes, little-endian). Validate the ML-KEM encoding and require a canonical, contributory X25519 coordinate. The private identity string uses uppercase Bech32 with HRP `AGE-SECRET-KEY-PQ-` and contains the 32-byte seed. The device stores its reading identity string inside an age file encrypted to its independent hybrid wrapping key. [age recipient specification](https://c2sp.org/age#the-mlkem768-x25519-ie-x-wing-hybrid-post-quantum-recipient-type)
+The reading, recovery and wrapping fields contain canonical lowercase Bech32 hybrid recipients with HRP `age1pq`. Each decodes to 1,216 bytes, an ML-KEM-768 public key (1,184 bytes) followed by an X25519 coordinate (32 bytes, little-endian). Validate the ML-KEM encoding and require a canonical, contributory X25519 coordinate. The private identity string uses uppercase Bech32 with HRP `AGE-SECRET-KEY-PQ-` and contains the 32-byte seed. The device stores its raw age reading identity string inside an age file encrypted to its independent hybrid wrapping key. [age recipient specification](https://c2sp.org/age#the-mlkem768-x25519-ie-x-wing-hybrid-post-quantum-recipient-type)
 
-The root signs the following array. The four ML-DSA public keys are CBOR byte strings. All other fields are CBOR text. The offline profile implements the root-authorized starting state of each generation.
+The earlier membership signed the following base array directly. The four ML-DSA public keys are CBOR byte strings. All other fields are CBOR text. The offline profile implements the root-authorized starting state of each generation.
 
 ```text
 ["mooseoft.membership.v1", name, root_mldsa87, generation, recovery_age,
  reading_age, signing_mldsa87, management_mldsa87, wrapping_age, endpoint_mldsa87]
 ```
+
+This ten-field array is the base membership. The current root signs the four-field array `["mooseoft.membership.mlkem1024.v1", base_membership, daily_public_bstr, recovery_public_bstr]`. Both additional public keys use the 1,665-byte encoding in the signed envelope specification. Daily and paper keys must differ. The earlier root signature over the base array alone remains readable for historical verification. Sending requires a current card.
 
 The generation is a fresh random 16-byte identifier in hex. Each signing public key contains exactly 2,592 raw FIPS 204 bytes. The endpoint key is reserved for application-level proof of possession in a future transport profile. The account reading key, device wrapping key and device signing, management and endpoint credentials are generated independently on enrollment. Names are 1–128 UTF-8 bytes, trimmed, with alphanumerics, spaces, hyphens, underscores, periods and apostrophes allowed. The head digest is SHA-256 of the complete encoded membership COSE_Sign1, including its signature. The signing device is identified by the lowercase hexadecimal SHA-256 digest of its raw signing public key. The root fingerprint is derived from the validated root key.
 
@@ -54,3 +57,5 @@ Check the root signature against the root in the verified membership and require
 This profile has no network addresses. The signed formats are development formats. The November review covers the earlier classical prototype. Independent review of the v1 identity and archive formats remains open. [Signed format review](../signed-format-review-2026-11-29.md)
 
 The first item of each signed record is its type and version, encoded as 1–64 lowercase ASCII letters, digits, dots or hyphens. Readers inspect that field before decoding the remaining items and require the fixed v1 signature suite. The paper backup identifies its recovery version alongside the fingerprint. Restore accepts the printed prefix `v1:` and the 24 English words. Unlabelled words use the v1 derivation. An unknown prefix stops recovery. [Format evolution](../../ARCHITECTURE.md#compatibility-and-upgrade-gates)
+
+The [earlier portable profile fixture](../../testdata/identity/legacy-v1.profile) belongs to the public recovery vector. Its vault passphrase is `public fixture`. It exercises the original on-disk vault, same-folder upgrade, old daily age access and contact re-verification.

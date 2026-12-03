@@ -6,7 +6,7 @@ The GPUI desktop app targets macOS, Windows and Linux. It shares the CLI’s Rus
 
 Use disposable data while evaluating this development build. Independent review and recovery testing are release gates. Live peer-to-peer delivery, device linking and membership rotation are later milestones. [Roadmap and release gates](ARCHITECTURE.md#9-build-order-release-criteria-and-recovery-vector) · [Security status](SECURITY.md)
 
-Signed files use age’s hybrid ML-KEM-768 + X25519 encryption for everyday access and paper recovery. ML-DSA-87 authenticates identities, contact cards, files and folders. The CLI and desktop app handle the keys inside contact cards. The owner keeps 24 words and confirms a single public fingerprint.
+Signed files use ML-KEM-1024 with P-384 to protect a fresh 256-bit file key, and AES-256-GCM to encrypt the contents. ML-DSA-87 authenticates identities, contact cards, files and folders. The CLI and desktop app handle the keys inside contact cards. The owner keeps 24 words and confirms a single public fingerprint.
 
 ![Alice encrypts field-note.txt for Bob. Bob decrypts parcel.age, sees Alice listed as the verified sender, and reads the original note.](docs/cli-demo.gif)
 
@@ -37,13 +37,13 @@ Install Rust via rustup and a platform C/C++ toolchain for AWS-LC. Then run thes
 cargo build --locked --release
 cargo install --locked --path apps/cli
 mooseoft identity create --name Alice
-mooseoft encrypt report.pdf --out parcel.moose.age
-mooseoft decrypt parcel.moose.age --out reopened.pdf
+mooseoft encrypt report.pdf --out parcel.moose
+mooseoft decrypt parcel.moose --out reopened.pdf
 ```
 
 Setup displays the numbered recovery words on the controlling terminal and asks you to confirm two positions. Record the fingerprint and the words privately. Anyone holding the words controls this identity and can open its recoverable archives. Keep at least one independent copy of the ciphertext.
 
-The default device store uses macOS Keychain, Windows user-scoped DPAPI or Linux Secret Service. On a headless machine, use `identity create --name Alice --vault` to choose an age scrypt vault. Recovery accepts the same option. Secrets are entered on a controlling terminal. The vault passphrase only unlocks that installation.
+The default device store uses macOS Keychain, Windows user-scoped DPAPI or Linux Secret Service. On a headless machine, use `identity create --name Alice --vault` to choose an AES-256-GCM vault protected by scrypt. Recovery accepts the same option. Secrets are entered on a controlling terminal. The vault passphrase only unlocks that installation.
 
 On macOS and Linux, profiles and contact pins live in `~/.mooseoft/encrypter/`. Windows uses `%LOCALAPPDATA%\Mooseoft\Encrypter\data\`. To use another directory, pass `--home DIR` or set `MOOSEOFT_HOME`. The flag takes precedence over the environment variable. Run `identity show` to see the full profile path, public age keys, and recovery-generation checkpoint. `identity list` shows the installed fingerprints. With multiple profiles, pass `--identity FULL_FINGERPRINT` to select one.
 
@@ -64,10 +64,10 @@ After exchanging cards, Alice runs the following commands. Ask Bob for the **Dev
 ```sh
 mooseoft contact import bob.contact
 mooseoft contact verify Bob
-mooseoft encrypt report.pdf --to Bob --out parcel.moose.age
+mooseoft encrypt report.pdf --to Bob --out parcel.moose
 ```
 
-Bob imports and verifies Alice's card the same way. After receiving the ciphertext, he runs `mooseoft decrypt parcel.moose.age --out report.pdf`. Output paths must be new. Repeat `--to` for multiple contacts. You can also pass a full fingerprint, including its space-grouped form in quotes. Fingerprint-shaped names are reserved. Alice also receives a decryptable retained copy by default. She can omit it with `--no-sender-copy`.
+Bob imports and verifies Alice's card the same way. After receiving the ciphertext, he runs `mooseoft decrypt parcel.moose --out report.pdf`. Output paths must be new. Repeat `--to` for multiple contacts. You can also pass a full fingerprint, including its space-grouped form in quotes. Fingerprint-shaped names are reserved. Alice also receives a decryptable retained copy by default. She can omit it with `--no-sender-copy`.
 
 Sharing requires a card issued within 30 days and a device code independently confirmed within 30 days. A refreshed card alone cannot renew that confirmation. A changed device pauses sending until you import its card and confirm its code. The code identifies the entire signed device record, including the owner’s root and the device keys. After upgrading an earlier development installation, confirm existing contacts once before sending again.
 
@@ -85,19 +85,19 @@ mooseoft contact export --out replacement.contact
 **Protect an archive after exposure.** Open the old archive, review the sender, and choose **Protect for a fresh identity**. Choose the new profile and save to a new path. For example, on the CLI:
 
 ```sh
-mooseoft --identity OLD_FINGERPRINT decrypt old.moose.age --recovery --review --protect-for NEW_FINGERPRINT --out fresh.moose.age
+mooseoft --identity OLD_FINGERPRINT decrypt old.moose --recovery --review --protect-for NEW_FINGERPRINT --out fresh.moose
 ```
 
 The fresh identity signs a new personal archive containing the verified file or folder. Only its new daily and recovery keys receive access. Open the new archive to check it. Keep the original wherever you need its original signature. People who already hold old ciphertext and the exposed words can still open that copy.
 
 ## Protect files and folders together
 
-Drop files or folders onto the desktop File desk, or choose **Protect files and folders** and add them to the selection. Protect or share the whole selection as one signed `parcel.moose.age`. The recipient can review the sender, inspect the contents, and choose **Save unencrypted folder…**.
+Drop files or folders onto the desktop File desk, or choose **Protect files and folders** and add them to the selection. Protect or share the whole selection as one signed `parcel.moose`. The recipient can review the sender, inspect the contents, and choose **Save unencrypted folder…**.
 
 ```sh
-mooseoft encrypt Letter.txt Photos/ --to Bob --out parcel.moose.age
-mooseoft decrypt parcel.moose.age --out-dir "Client handoff"
-mooseoft decrypt parcel.moose.age --recovery --review --out-dir "Paper restore"
+mooseoft encrypt Letter.txt Photos/ --to Bob --out parcel.moose
+mooseoft decrypt parcel.moose --out-dir "Client handoff"
+mooseoft decrypt parcel.moose --recovery --review --out-dir "Paper restore"
 ```
 
 `--out-dir` names a new folder. For the example above, it contains `Letter.txt` and `Photos/`. When protecting just `Photos/`, the new folder contains its children directly. Hidden files and empty folders are included. Collections support ordinary files and directories with portable names. An unsupported link, special file or conflicting name stops the operation.
@@ -111,15 +111,21 @@ Collections require a version of Mooseoft that supports the signed tar payload. 
 On a clean installation, recover the identity and a personal encrypted copy in one session.
 
 ```sh
-mooseoft identity recover --name Bob --file parcel.moose.age --out restored.moose.age --review
-mooseoft decrypt restored.moose.age --out report.pdf --review
+mooseoft identity recover --name Bob --file parcel.moose --out restored.moose --review
+mooseoft decrypt restored.moose --out report.pdf --review
 ```
 
 Enter the 24 words, optionally prefixed with the printed version (for example `v1:`). Compare the recovered fingerprint with the paper backup. The first command enrolls fresh operational keys and verifies the archive before wrapping its original signed package for the replacement device. The second opens the new copy with daily credentials. Re-import and verify Alice's card to restore her trusted name.
 
 For identity-only recovery, omit the file options. For a file found later, `decrypt INPUT --recovery --archive --out NEW` creates another personal archive. For a one-time plaintext export, `decrypt INPUT --recovery --out NEW --review` works with just the paper and ciphertext.
 
-By default, decryption requires a verified sender. `--review` displays applicable sender warnings and requires a separate terminal confirmation before export. Integrity failures and ineligible recipients always block export. Eligible owners can recover files even after losing their address book.
+By default, CLI decryption requires a verified sender and current file encryption. The report identifies the encryption used on the input. Earlier age-wrapped signed archives require one-time approval, even with a verified sender. Use `--review` to see the report and approve the export. Integrity failures and ineligible recipients always block export. Eligible owners can recover files even after losing their address book.
+
+## Upgrade an earlier pre-production identity
+
+In **Identity**, choose **Upgrade signed encryption**, or run `mooseoft identity recover --name NAME` in the same profile folder. Enter your existing 24 words and, for a vault, its existing passphrase. This in-place upgrade preserves your fingerprint and the installation’s plain age reading address. Share a fresh contact card and confirm the new device code with each correspondent. Old cards can still verify earlier files. For a lost device or an inaccessible vault, recover from the words in a fresh profile folder. This generates a new daily age address as well as new signed-file keys. Earlier signed archives open for review. **Save a protected copy for this device** writes a copy with current encryption and preserves the original sender signature.
+
+If an earlier build already upgraded a device that used Keychain or Secret Service, unlock that store on the original computer and import your saved pre-upgrade contact card. The next device unlock uses that card to finish cleaning up the previous credential.
 
 ## Pipes and plain age files
 
@@ -132,16 +138,16 @@ mooseoft raw encrypt report.pdf --recipient age1pq1... --out report.age
 mooseoft raw decrypt report.age --identity-file key.txt --out original.pdf
 ```
 
-Raw mode carries the original bytes and provides age integrity only. It supports native hybrid or classic X25519 age identity files containing one key, the active device's reading key, or `raw decrypt --recovery`. New raw files require hybrid `age1pq1…` recipients. Classic X25519 identities can open existing raw files. Go age 1.3 or later can open a signed file with a matching hybrid identity and return the inner package.
+Raw mode carries the original bytes and provides age integrity only. It supports native hybrid or classic X25519 age identity files containing one key, the active device's reading key, or `raw decrypt --recovery`. New raw files require hybrid `age1pq1…` recipients. Classic X25519 identities can open existing raw files. Go age can exchange raw files with Mooseoft. Use Mooseoft to open signed `.moose` files.
 
-The CLI writes trust reports and errors to stderr. Exit code 0 means success, 2 means invalid command syntax, 3 means no matching file key, 4 means the signed audience excludes the active identity, and 5 means sender review is required. Other failures use 1.
+The CLI writes trust reports and errors to stderr. Exit code 0 means success, 2 means invalid command syntax, 3 means no matching file key, 4 means the signed audience excludes the active identity, and 5 means the file needs review. Other failures use 1.
 
 ## Workspace and verification
 
 | Package | Responsibility |
 | --- | --- |
 | `mooseoft-identity` | Recovery derivation, device credentials, membership proofs and signed records |
-| `mooseoft-file` | Streaming hybrid age, signed framing, digest and signature checks |
+| `mooseoft-file` | Signed encryption, streaming age compatibility, framing, digest and signature checks |
 | `mooseoft-platform` | Device stores, headless vault, staging and conditional file publication |
 | `mooseoft-app` | Profile selection, contact trust, recipient resolution, export policy and recovery |
 | `apps/desktop` | GPUI file desk, onboarding, contact verification and interactive sender review |
@@ -153,4 +159,4 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --release
 ```
 
-The test suite includes the published identity vector, an archive from Go age, v1 signed file and collection fixtures, rejection of prototype signatures and unknown versions, and clean-home recovery. An independent interop test derives the ML-DSA root, opens both archives with Go age, and verifies a fresh contact and the archived signatures with OpenSSL. CI runs the workspace tests on macOS, Windows and Linux and exchanges hybrid files with the reference age CLI, reads its classic files and rejects classic-only writes. [Identity profile](docs/formats/identity-v1.md) · [Signed package](docs/formats/package-v1.md) · [Threat model](docs/threat-model.md)
+The test suite includes the published identity vector, an archive from Go age, v1 signed file and collection fixtures, rejection of prototype signatures and unknown versions, and clean-home recovery. An independent interop test derives the ML-DSA root, opens current signed archives independently, opens earlier archives with Go age, and verifies contact and archive signatures using OpenSSL. CI runs the workspace tests on macOS, Windows and Linux and exchanges hybrid files with the reference age CLI, reads its classic files and rejects classic-only writes. [Identity profile](docs/formats/identity-v1.md) · [Signed package](docs/formats/package-v1.md) · [Threat model](docs/threat-model.md)

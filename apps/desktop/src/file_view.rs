@@ -484,16 +484,17 @@ impl Desktop {
             |c| format!("{} files · {}", c.file_count(), bytes(c.byte_length())),
         );
         let detail = format!(
-            "{} · {}\n{}\n\nSender fingerprint\n{}",
+            "{} · {}\n{}\nFile encryption · {}\n\nSender fingerprint\n{}",
             r.name,
             size,
             finding,
+            r.envelope.label(),
             grouped(&r.fingerprint)
         );
-        let level = if r.warnings.is_empty() {
-            PromptLevel::Info
-        } else {
+        let level = if r.requires_review() {
             PromptLevel::Warning
+        } else {
+            PromptLevel::Info
         };
         let archive = self.mode == Mode::Archive;
         let folder = checked.collection().is_some() && !archive;
@@ -537,6 +538,10 @@ impl Desktop {
         let Some(file) = &self.staged else {
             return form;
         };
+        form = form.child(note(format!(
+            "Original file encryption · {}",
+            file.report().envelope.label()
+        )));
         for warning in &file.report().warnings {
             form = form.child(note(sender_warning(warning).to_owned()));
         }
@@ -585,7 +590,7 @@ impl Desktop {
                         .primary()
                         .disabled(self.copy_target.is_none())
                         .on_click(cx.listener(|v, _, w, cx| {
-                            v.save_as("personal.moose.age", w, cx, |v, path, w, cx| {
+                            v.save_as("personal.moose", w, cx, |v, path, w, cx| {
                                 v.write_personal(path, w, cx)
                             })
                         })),
@@ -677,6 +682,7 @@ impl Desktop {
                             }),
                     ),
             );
+        panel = panel.child(note(format!("File encryption · {}", r.envelope.label())));
         if let Some(index) = collection {
             let page = self.draft.page;
             panel = panel.child(
@@ -785,7 +791,7 @@ impl Desktop {
                     div().debug_selector(|| "review-save".into()).child(
                         button(
                             "approve",
-                            match (warnings, archive) {
+                            match (r.requires_review(), archive) {
                                 (true, false) if folder => "Save unencrypted folder once…",
                                 (false, false) if folder => "Save unencrypted folder…",
                                 (true, true) => "Save protected copy once…",

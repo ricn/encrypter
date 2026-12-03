@@ -195,6 +195,7 @@ impl Contact {
             Self::is_fresh(expires, at),
             "contact needs updating; import a fresh contact card"
         );
+        card.signed_keys()?;
         Ok(card)
     }
 }
@@ -285,21 +286,57 @@ impl Profile {
     }
 
     pub fn contacts(&self) -> Result<Contacts> {
-        match File::open(self.contacts_path()) {
+        let mut book = match File::open(self.contacts_path()) {
             Ok(file) => match CONTACT_BOOK_V1.decode(&bounded_read(file, BOOK_STATE_LIMIT)?)? {
-                StoredBook::Current(book) => Ok(book.entries),
+                StoredBook::Current(book) => book.entries,
                 StoredBook::Earlier(mut book) => {
                     // Older pins proved the root alone. Only an explicit current-device
                     // check in this policy can start a confirmation interval.
                     for contact in book.0.values_mut() {
                         contact.confirmed_at = None;
                     }
-                    Ok(book)
+                    book
                 }
             },
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Contacts::default()),
-            Err(e) => Err(e.into()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Contacts::default(),
+            Err(e) => return Err(e.into()),
+        };
+        if let Some(own) = book.0.get_mut(self.card.fingerprint()) {
+            self.apply_own_retirement(own)?;
         }
+        Ok(book)
+    }
+
+    fn new_own_contact(&self) -> Result<Contact> {
+        let mut own = Contact::new(self.card.fingerprint(), self.card.head(), true);
+        own.branches.insert(
+            self.card.head().into(),
+            Branch::Evidence(hex::encode(self.card.evidence())),
+        );
+        self.apply_own_retirement(&mut own)?;
+        Ok(own)
+    }
+
+    fn apply_own_retirement(&self, own: &mut Contact) -> Result<()> {
+        if let Some(proof) = &self.replacement {
+            let prior = self.card.replaced_device(proof)?;
+            // Only transfer an uncontested selection. Retirement itself is unconditional.
+            if own.selected_head() == Some(&prior)
+                && !own.conflicted()
+                && !own.retired()
+                && !own.device_retired(&prior)
+                && !own.device_retired(self.card.head())
+            {
+                own.selected = Some(self.card.head().into());
+                own.confirmed_at = None;
+                own.branches.insert(
+                    self.card.head().into(),
+                    Branch::Evidence(hex::encode(self.card.evidence())),
+                );
+            }
+            own.retired_heads.insert(prior);
+        }
+        Ok(())
     }
 
     // Called under the home lock for trust-only changes, including fallback
@@ -336,10 +373,29 @@ impl Profile {
         Ok(card)
     }
 
+    pub(crate) fn is_own_predecessor(&self, sender: &Card) -> Result<bool> {
+        if sender.fingerprint() != self.card.fingerprint() {
+            return Ok(false);
+        }
+        Ok(self
+            .replacement
+            .as_ref()
+            .map(|p| self.card.replaced_device(p))
+            .transpose()?
+            .as_deref()
+            == Some(sender.head()))
+    }
+
     /// A signed package can reveal a second root-authorized branch, even if it
     /// carries no freshness assertion suitable for encrypting a new file.
     pub(crate) fn observe_sender_locked(&self, sender: &Card, guard: &File) -> Result<()> {
         if sender.head() == self.card.head() {
+            return Ok(());
+        }
+        if self.is_own_predecessor(sender)? {
+            if !self.is_vault() {
+                self.remember_previous_system_entry(sender, guard)?;
+            }
             return Ok(());
         }
         match self.contacts()?.by_root(sender.fingerprint()) {
@@ -367,23 +423,20 @@ impl Profile {
         card: &Card,
         import: Option<ImportedCard<'_>>,
         evidence_limit: usize,
-        _guard: &File,
+        guard: &File,
     ) -> Result<bool> {
+        self.remember_previous_system_entry(card, guard)?;
         let mut book = self.contacts()?;
         let id = card.fingerprint();
         let head = card.head();
-        if book.by_root(id).is_none() {
+        let new_contact = book.by_root(id).is_none();
+        if new_contact {
             let contact = if id == self.card.fingerprint() {
                 ensure!(
                     head != self.card.head(),
                     "this is your own current identity"
                 );
-                let mut own = Contact::new(id, self.card.head(), true);
-                own.branches.insert(
-                    self.card.head().into(),
-                    Branch::Evidence(hex::encode(self.card.evidence())),
-                );
-                own
+                self.new_own_contact()?
             } else if let Some(intro) = &import {
                 let name = intro.alias.unwrap_or(&card.state().name);
                 check_name(name)?;
@@ -420,7 +473,7 @@ impl Profile {
             }
         }
         if contact.retired || contact.device_retired(head) {
-            if applied_notice {
+            if applied_notice || new_contact {
                 self.save_contact_state(&book)?;
             }
             return Ok(true);
@@ -562,14 +615,9 @@ impl Profile {
         let mut book = self.contacts()?;
         let id = if who == self.card.fingerprint() {
             let id = self.card.fingerprint().to_owned();
-            book.0.entry(id.clone()).or_insert_with(|| {
-                let mut own = Contact::new(&id, self.card.head(), true);
-                own.branches.insert(
-                    self.card.head().into(),
-                    Branch::Evidence(hex::encode(self.card.evidence())),
-                );
-                own
-            });
+            if let std::collections::btree_map::Entry::Vacant(entry) = book.0.entry(id.clone()) {
+                entry.insert(self.new_own_contact()?);
+            }
             id
         } else {
             book.resolve(who)?.0.clone()

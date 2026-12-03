@@ -1,4 +1,4 @@
-use crate::{hybrid, signing_key};
+use crate::{hybrid, recipient, signing_key};
 use anyhow::{Result, ensure};
 use aws_lc_rs::signature::{KeyPair, PqdsaKeyPair};
 use bip39::{Language, Mnemonic};
@@ -25,6 +25,7 @@ impl PaperFormat {
 pub struct Recovery {
     pub(crate) root: PqdsaKeyPair,
     pub reading: hybrid::Identity,
+    pub signed_reading: recipient::Identity,
 }
 
 pub fn new_phrase() -> Result<Mnemonic> {
@@ -91,7 +92,14 @@ impl Recovery {
         hkdf.expand(b"recovery-age-mlkem768x25519", key.as_mut())
             .expect("32-byte output");
         let reading = hybrid::Identity::from_seed(&key);
-        Ok(Self { root, reading })
+        hkdf.expand(b"recovery-mlkem1024-p384", key.as_mut())
+            .expect("32-byte output");
+        let signed_reading = recipient::Identity::from_seed(&key);
+        Ok(Self {
+            root,
+            reading,
+            signed_reading,
+        })
     }
 
     pub fn fingerprint(&self) -> String {
@@ -109,6 +117,7 @@ mod tests {
         mnemonic: String,
         root_public_hex: String,
         recovery_recipient_sha256: String,
+        signed_recovery_recipient_sha256: String,
         fingerprint: String,
         recovery_recipient: String,
     }
@@ -124,6 +133,10 @@ mod tests {
             v.root_public_hex
         );
         assert_eq!(owner.fingerprint(), v.fingerprint);
+        assert_eq!(
+            crate::digest(&owner.signed_reading.to_public().bytes()),
+            v.signed_recovery_recipient_sha256
+        );
         assert!(Recovery::derive_version(&parse_phrase(&v.mnemonic).unwrap(), 99).is_err());
         assert!(
             Recovery::from_paper("v99: different future encoding")

@@ -1,6 +1,6 @@
-use crate::{Collection, CollectionIndex, encrypt_hybrid_age};
+use crate::{Collection, CollectionIndex, encrypt_signed};
 use anyhow::{Context, Result, ensure};
-use mooseoft_identity::{Card, Device, check_hex, digest, hybrid, signed};
+use mooseoft_identity::{Card, Device, check_hex, digest, signed};
 use rand::{RngCore, rngs::OsRng};
 use serde_tuple::{Deserialize_tuple, Serialize_tuple};
 use sha2::{Digest, Sha256};
@@ -30,8 +30,10 @@ impl PackageFormat {
 }
 
 const FRAME: usize = 65536;
-const KIND: &str = "mooseoft.file.v1";
-const COLLECTION_KIND: &str = "mooseoft.collection.tar.v1";
+const KIND: &str = "mooseoft.file.mlkem1024.v1";
+const LEGACY_KIND: &str = "mooseoft.file.v1";
+const COLLECTION_KIND: &str = "mooseoft.collection.tar.mlkem1024.v1";
+const LEGACY_COLLECTION: &str = "mooseoft.collection.tar.v1";
 const MAX_AUDIENCE: usize = 32;
 
 #[derive(Clone, Serialize_tuple, Deserialize_tuple)]
@@ -44,14 +46,15 @@ pub struct Audience {
 }
 
 impl Audience {
-    fn new(card: &Card, retained: bool) -> Self {
-        Self {
+    fn new(card: &Card, retained: bool) -> Result<Self> {
+        let [reading, recovery] = card.signed_keys()?;
+        Ok(Self {
             root: card.fingerprint().into(),
             head: card.head().into(),
-            reading: digest(card.state().reading.as_bytes()),
-            recovery: digest(card.state().recovery.as_bytes()),
+            reading: digest(&reading.bytes()),
+            recovery: digest(&recovery.bytes()),
             retained,
-        }
+        })
     }
 }
 
@@ -101,7 +104,14 @@ pub struct VerifiedPackage {
 
 impl VerifiedPackage {
     pub fn is_collection(&self) -> bool {
-        self.manifest.kind == COLLECTION_KIND
+        matches!(
+            self.manifest.kind.as_str(),
+            COLLECTION_KIND | LEGACY_COLLECTION
+        )
+    }
+
+    pub fn legacy(&self) -> bool {
+        matches!(self.manifest.kind.as_str(), LEGACY_KIND | LEGACY_COLLECTION)
     }
 
     /// Inspect the payload from the intact, already verified inner framing during rewrap.
@@ -184,20 +194,18 @@ pub fn protect_payload(
     );
     let mut recipients = Vec::new();
     for (card, _) in audience.values() {
-        for addr in [&card.state().reading, &card.state().recovery] {
-            let key = addr
-                .parse::<hybrid::Recipient>()
-                .map_err(anyhow::Error::msg)?;
-            if !recipients.contains(&key) {
-                recipients.push(key);
+        for key in card.signed_keys()? {
+            if !recipients.contains(key) {
+                recipients.push(key.clone());
             }
         }
     }
+    sender.signed_keys()?;
     let audience = audience
         .into_values()
         .map(|(card, retained)| Audience::new(card, retained))
-        .collect();
-    encrypt_hybrid_age(&recipients, out, |stream| {
+        .collect::<Result<Vec<_>>>()?;
+    encrypt_signed(&recipients, out, |stream| {
         stream.write_all(PACKAGE_MAGIC_V1)?;
         let mut frames = FrameWriter {
             out: stream,
@@ -347,7 +355,13 @@ fn verify_v1_into_staging(
     let sender = Card::verify(&record(&mut source)?)?;
     ensure!(source.read(&mut [0])? == 0, "trailing package data");
     signed_manifest.verify(sender.signing_public_key())?;
-    let manifest: Manifest = signed_manifest.payload_for(&[KIND, COLLECTION_KIND])?;
+    let legacy = sender.needs_encryption_upgrade();
+    let kinds = if legacy {
+        [LEGACY_KIND, LEGACY_COLLECTION]
+    } else {
+        [KIND, COLLECTION_KIND]
+    };
+    let manifest: Manifest = signed_manifest.payload_for(&kinds)?;
     ensure!(
         manifest.sender == sender.fingerprint()
             && manifest.head == sender.head()
@@ -381,10 +395,17 @@ fn verify_v1_into_staging(
             "invalid signed recipient role"
         );
         if a.root == manifest.sender {
+            let (reading, recovery) = if legacy {
+                (
+                    digest(sender.state().reading.as_bytes()),
+                    digest(sender.state().recovery.as_bytes()),
+                )
+            } else {
+                let [reading, recovery] = sender.signed_keys()?;
+                (digest(&reading.bytes()), digest(&recovery.bytes()))
+            };
             ensure!(
-                a.head == sender.head()
-                    && a.reading == digest(sender.state().reading.as_bytes())
-                    && a.recovery == digest(sender.state().recovery.as_bytes()),
+                a.head == sender.head() && a.reading == reading && a.recovery == recovery,
                 "invalid sender recipient snapshot"
             );
         }
@@ -395,7 +416,7 @@ fn verify_v1_into_staging(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::open_age;
+    use crate::open_signed;
     use mooseoft_identity::{Recovery, new_phrase};
     use std::io::Cursor;
 
@@ -420,9 +441,9 @@ mod tests {
             };
             let out = encrypt()?;
             assert_ne!(out, encrypt()?);
-            for key in [&device.reading(), &owner.reading] {
+            for key in [&device.signed_reading()?, &owner.signed_reading] {
                 let mut recovered = Vec::new();
-                let package = verify_into_staging(open_age(&out[..], key)?, &mut recovered)?;
+                let package = verify_into_staging(open_signed(&out[..], key)?, &mut recovered)?;
                 assert_eq!(recovered, data);
                 assert!(
                     package
@@ -431,8 +452,11 @@ mod tests {
                 );
             }
             assert!(
-                verify_into_staging(open_age(&out[..out.len() - 1], &owner.reading)?, io::sink())
-                    .is_err()
+                verify_into_staging(
+                    open_signed(&out[..out.len() - 1], &owner.signed_reading)?,
+                    io::sink()
+                )
+                .is_err()
             );
         }
         Ok(())
@@ -458,16 +482,9 @@ mod tests {
             &intended,
             true,
         )?;
-        let header_end = bytes.windows(5).position(|w| w == b"\n--- ").unwrap();
-        let header = std::str::from_utf8(&bytes[..header_end])?;
-        assert_eq!(
-            header
-                .lines()
-                .filter(|l| l.starts_with("-> mlkem768x25519 "))
-                .count(),
-            64
-        );
-        let package = verify_into_staging(open_age(&bytes[..], &last.reading)?, io::sink())?;
+        assert_eq!(&bytes[..10], b"MOOSECT\x01\x01\x40");
+        let package =
+            verify_into_staging(open_signed(&bytes[..], &last.signed_reading)?, io::sink())?;
         assert_eq!(package.manifest.audience.len(), MAX_AUDIENCE);
         Ok(())
     }
@@ -487,7 +504,7 @@ mod tests {
             true,
         )?;
         let mut inner = Vec::new();
-        open_age(&out[..], &owner.reading)?.read_to_end(&mut inner)?;
+        open_signed(&out[..], &owner.signed_reading)?.read_to_end(&mut inner)?;
         let reject = |bytes: &[u8]| assert!(verify_into_staging(bytes, io::sink()).is_err());
         for offset in [0, 8, 12, inner.len() - 1] {
             let mut damaged = inner.clone();

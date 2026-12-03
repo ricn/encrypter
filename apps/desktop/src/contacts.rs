@@ -147,13 +147,24 @@ impl Desktop {
                 let bytes = core::bounded_read(source.open()?, 65536)?;
                 let card =
                     profile.import(&bytes, (!alias.trim().is_empty()).then_some(alias.trim()))?;
-                Ok(card.fingerprint().to_string())
+                let retired = profile
+                    .contacts()?
+                    .by_root(card.fingerprint())
+                    .is_some_and(|c| c.retired() || c.device_retired(card.head()));
+                Ok((card.fingerprint().to_string(), retired))
             },
-            |v, id, _, _| {
+            |v, (id, retired), _, _| {
                 v.refresh();
                 v.fields.remove("alias");
                 v.show_contact(id);
-                v.info = Some("Contact card imported.".into());
+                v.info = Some(
+                    if retired {
+                        "This card belongs to a retired identity or device."
+                    } else {
+                        "Contact card imported."
+                    }
+                    .into(),
+                );
             },
         );
     }

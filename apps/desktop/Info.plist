@@ -11,7 +11,7 @@
   <key>NSHighResolutionCapable</key><true/>
   <key>CFBundleDocumentTypes</key><array><dict>
     <key>CFBundleTypeName</key><string>Protected file</string>
-    <key>CFBundleTypeExtensions</key><array><string>age</string></array>
+    <key>CFBundleTypeExtensions</key><array><string>moose</string><string>age</string></array>
     <key>CFBundleTypeRole</key><string>Viewer</string>
     <key>LSHandlerRank</key><string>Alternate</string>
   </dict></array>

@@ -77,15 +77,18 @@ pub fn new_vault(enabled: bool) -> Result<Option<SecretString>> {
     Ok(Some(SecretString::from(password.as_str().to_owned())))
 }
 
-pub fn unlock(profile: &Profile) -> Result<Device> {
-    let password = if profile.is_vault() {
+pub fn vault_passphrase(profile: &Profile) -> Result<Option<SecretString>> {
+    Ok(if profile.is_vault() {
         Some(SecretString::from(
             prompt("Vault passphrase: ")?.as_str().to_owned(),
         ))
     } else {
         None
-    };
-    profile.unlock(password)
+    })
+}
+
+pub fn unlock(profile: &Profile) -> Result<Device> {
+    profile.unlock(vault_passphrase(profile)?)
 }
 
 pub fn device_code() -> Result<String> {
@@ -107,7 +110,8 @@ pub fn review(report: &Report, interactive: bool) -> Result<()> {
         report.warnings.join("\n")
     };
     let mut details = format!(
-        "{status}\nSender fingerprint  {}\nSigning device  {}\nMembership head  {}",
+        "{status}\nFile encryption  {}\nSender fingerprint  {}\nSigning device  {}\nMembership head  {}",
+        report.envelope.label(),
         grouped(&report.fingerprint),
         report.signing_device,
         report.head
@@ -116,14 +120,14 @@ pub fn review(report: &Report, interactive: bool) -> Result<()> {
         details.push_str("\nYour retained copy");
     }
 
-    if interactive && !report.warnings.is_empty() {
+    if interactive && report.requires_review() {
         // The controlling terminal can differ from stderr. Keep redirected reports
         // available to callers and bind the decision to the details shown at the prompt.
         if !std::io::stderr().is_terminal() {
             eprintln!("{details}");
         }
         return confirm(&format!(
-            "{details}\nExport with the displayed warnings? Type yes to proceed: "
+            "{details}\nApprove this export? Type yes to proceed: "
         ));
     }
     eprintln!("{details}");

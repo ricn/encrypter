@@ -59,7 +59,7 @@ pub enum Command {
         /// Open with the paper words in a private prompt.
         #[arg(long)]
         recovery: bool,
-        /// Interactively review a valid file with sender trust warnings.
+        /// Review sender warnings or earlier age-wrapped signed encryption before export.
         #[arg(long)]
         review: bool,
         /// Re-encrypt the original signed package for the restored device.
@@ -109,7 +109,7 @@ pub enum Identity {
         /// Save a personal encrypted copy for the replacement device.
         #[arg(long, requires = "file")]
         out: Option<PathBuf>,
-        /// Interactively review the sender when recovering a file.
+        /// Review sender warnings or earlier age-wrapped signed encryption during recovery.
         #[arg(long, requires = "file")]
         review: bool,
     },

@@ -233,7 +233,7 @@ impl Desktop {
             return;
         }
         if self.screen == Screen::Home {
-            let open = matches!(paths, [p] if p.is_file() && p.extension().is_some_and(|s| s.eq_ignore_ascii_case("age")));
+            let open = matches!(paths, [p] if p.is_file() && p.extension().is_some_and(|s| s.eq_ignore_ascii_case("moose") || s.eq_ignore_ascii_case("age")));
             self.navigate(
                 Screen::File(if open { Mode::Open } else { Mode::Protect }),
                 w,
@@ -439,6 +439,7 @@ impl Desktop {
             Screen::Advanced => 4,
             Screen::Create => 5,
             Screen::Restore => 6,
+            Screen::Upgrade => 27,
             Screen::Backup => 7,
             Screen::Confirm => 8,
             Screen::RetireContact => 24,

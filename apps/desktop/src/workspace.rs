@@ -89,7 +89,12 @@ impl Desktop {
         );
         let identity_selected = matches!(
             self.screen,
-            Screen::Identity | Screen::Create | Screen::Restore | Screen::Backup | Screen::Confirm
+            Screen::Identity
+                | Screen::Create
+                | Screen::Restore
+                | Screen::Upgrade
+                | Screen::Backup
+                | Screen::Confirm
         );
         // Keep the full identity and recovery tools reachable even on a new installation.
         let account = Button::new("sidebar-identity")
