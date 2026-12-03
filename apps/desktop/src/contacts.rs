@@ -1,6 +1,6 @@
 use crate::desktop::{Desktop, Screen};
 use crate::{desktop::Mode, ui::*};
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use gpui::{prelude::*, *};
 use gpui_component::{
     Disableable, IconName,
@@ -25,7 +25,11 @@ pub struct Person {
     pub status: &'static str,
     pub usable: bool,
     pub conflict: bool,
-    pub branches: Vec<(String, String)>,
+    pub selected_head: Option<String>,
+    pub confirmed_at: Option<u64>,
+    pub recovery_renewal: Option<String>,
+    pub retired: bool,
+    pub branches: Vec<(String, String, bool)>,
 }
 impl Person {
     pub fn matches(&self, search: &str) -> bool {
@@ -36,10 +40,14 @@ impl Person {
         let book = profile.contacts()?;
         let mut people = Vec::new();
         for (id, c) in book.entries() {
-            let status = if c.conflicted() {
+            let status = if c.retired() {
+                "Retired identity"
+            } else if c.conflicted() {
                 "Sending paused"
             } else if !c.pinned() {
                 "Needs verification"
+            } else if !c.device_confirmed(core::now()?) {
+                "Confirm device again"
             } else if c.for_encryption().is_ok() {
                 "Verified"
             } else {
@@ -51,10 +59,24 @@ impl Person {
                 status,
                 usable: status == "Verified",
                 conflict: c.conflicted(),
+                selected_head: c.selected_head().map(str::to_owned),
+                confirmed_at: c.last_confirmation(),
+                recovery_renewal: profile
+                    .company_policy()
+                    .filter(|p| p.recipient == *id && status == "Verified")
+                    .map(|_| c.renew_before())
+                    .transpose()?,
+                retired: c.retired(),
                 branches: c
                     .branches()?
                     .into_iter()
-                    .map(|b| (b.state().generation.clone(), b.head().to_owned()))
+                    .map(|b| {
+                        (
+                            b.state().generation.clone(),
+                            b.head().to_owned(),
+                            c.device_retired(b.head()),
+                        )
+                    })
                     .collect(),
             });
         }
@@ -98,7 +120,7 @@ impl Desktop {
         )
     }
     fn show_contact(&mut self, id: String) {
-        for key in ["fingerprint", "generation", "head"] {
+        for key in ["device-code", "generation", "head"] {
             self.fields.remove(key);
         }
         self.selected_person = Some(id);
@@ -131,13 +153,24 @@ impl Desktop {
                 let bytes = core::bounded_read(source.open()?, 65536)?;
                 let card =
                     profile.import(&bytes, (!alias.trim().is_empty()).then_some(alias.trim()))?;
-                Ok(card.fingerprint().to_string())
+                let retired = profile
+                    .contacts()?
+                    .by_root(card.fingerprint())
+                    .is_some_and(|c| c.retired() || c.device_retired(card.head()));
+                Ok((card.fingerprint().to_string(), retired))
             },
-            |v, id, _, _| {
+            |v, (id, retired), _, _| {
                 v.refresh();
                 v.fields.remove("alias");
                 v.show_contact(id);
-                v.info = Some("Contact card imported.".into());
+                v.info = Some(
+                    if retired {
+                        "This card belongs to a retired identity or device."
+                    } else {
+                        "Contact card imported."
+                    }
+                    .into(),
+                );
             },
         );
     }
@@ -179,22 +212,9 @@ impl Desktop {
                 .iter()
                 .find(|p| Some(&p.id) == self.selected_person.as_ref())
                 .ok_or_else(|| anyhow::anyhow!("Select a contact."))?;
-            let fingerprint = core::parse_fingerprint(&self.value("fingerprint", cx))?;
-            let generation = compact_identifier(&self.value("generation", cx));
-            let head = compact_identifier(&self.value("head", cx));
-            let check_branch = person.conflict || !generation.is_empty() || !head.is_empty();
-            ensure!(
-                !check_branch || (!generation.is_empty() && !head.is_empty()),
-                "Ask for the full recovery generation and device record."
-            );
-            Ok((
-                p,
-                person.id.clone(),
-                fingerprint,
-                check_branch.then_some((generation, head)),
-            ))
+            Ok((p, person.id.clone(), self.value("device-code", cx)))
         };
-        let (p, id, fp, branch) = match begin() {
+        let (p, id, code) = match begin() {
             Ok(v) => v,
             Err(e) => {
                 self.set_error(e, cx);
@@ -205,16 +225,10 @@ impl Desktop {
             "Verifying this contact…",
             w,
             cx,
-            move || {
-                p.verify_contact(
-                    &id,
-                    &fp,
-                    branch.as_ref().map(|(g, h)| (g.as_str(), h.as_str())),
-                )
-            },
+            move || p.confirm_device(&id, &code),
             |v, _, _, _| {
                 v.refresh();
-                v.fields.remove("fingerprint");
+                v.fields.remove("device-code");
                 v.fields.remove("generation");
                 v.fields.remove("head");
                 v.screen = Screen::People;
@@ -301,7 +315,7 @@ impl Desktop {
                 );
             return body.child(form);
         }
-        if self.screen == Screen::Verify {
+        if matches!(self.screen, Screen::Verify | Screen::RetireContact) {
             let Some(person) = self
                 .people
                 .iter()
@@ -309,6 +323,47 @@ impl Desktop {
             else {
                 return body;
             };
+            if self.screen == Screen::RetireContact {
+                let Some(head) = person.selected_head.clone() else {
+                    return body;
+                };
+                let id = person.id.clone();
+                let mut options = section().child(ink(person.name.clone())).child(note(format!("Selected device {}", grouped(&head))))
+                    .child(note("A lost device can be replaced under the same paper identity. If the words were exposed, retire the entire fingerprint and ask for a new identity. Retirement on this computer is permanent."));
+                for (key, label, scope) in [
+                    ("lost", "Retire lost device", core::Retirement::LostDevice),
+                    (
+                        "compromised",
+                        "Retire exposed identity",
+                        core::Retirement::ExposedIdentity,
+                    ),
+                ] {
+                    let id = id.clone();
+                    let head = head.clone();
+                    options = options.child(button(key, label).on_click(cx.listener(
+                        move |v, _, w, cx| {
+                            let result = v
+                                .active_profile()
+                                .and_then(|p| p.retire_checked(&id, &head, scope));
+                            match result {
+                                Ok(()) => {
+                                    v.navigate(Screen::People, w, cx);
+                                    v.info = Some(
+                                        "Reported credentials retired on this computer.".into(),
+                                    );
+                                }
+                                Err(e) => v.set_error(e, cx),
+                            }
+                        },
+                    )));
+                }
+                return body.child(options.child(self.nav_button(
+                    "cancel-retire",
+                    "Cancel",
+                    Screen::People,
+                    cx,
+                )));
+            }
             let conflict = person.conflict;
             let mut panel = section()
                 .child(ink(person.name.clone()).text_lg())
@@ -332,52 +387,45 @@ impl Desktop {
                     .child(ink("Fingerprint on the imported card"))
                     .child(note(grouped(&person.id)));
             }
-            for (g, h) in person
+            for (g, h, retired) in person
                 .branches
                 .iter()
                 .filter(|_| self.public_details || conflict)
             {
                 panel = panel.child(note(format!(
-                    "Recovery generation · {}\nDevice record · {}",
+                    "Recovery generation · {}\nDevice code · {}{}",
                     grouped(g),
-                    grouped(h)
+                    grouped(h),
+                    if *retired { " (retired)" } else { "" }
                 )));
             }
-            let card_fingerprint = person.id.clone();
-            let input = self.live_input("fingerprint", "Full fingerprint from the owner", w, cx);
+            if let Some(at) = person.confirmed_at {
+                let days = core::now().unwrap_or(at).saturating_sub(at) / 86400;
+                panel = panel.child(note(format!(
+                    "Last independently confirmed {days} days ago."
+                )));
+            }
+            if person.retired {
+                return body.child(panel.child(note(
+                    "Import a card from the owner's fresh identity to share again.",
+                )));
+            }
+            let heads: Vec<_> = person
+                .branches
+                .iter()
+                .filter(|(_, _, retired)| !retired)
+                .map(|(_, head, _)| head.clone())
+                .collect();
+            let input = self.live_input("device-code", "Current device code from the owner", w, cx);
             let entered = input.read(cx).value();
-            let owner_fingerprint = core::parse_fingerprint(&entered).ok();
-            let exact_match = owner_fingerprint.as_deref() == Some(&card_fingerprint);
-            let sample = |label: &'static str, fingerprint: &str| {
-                h_flex()
-                    .gap_2()
-                    .child(identicon(fingerprint).size(px(54.)))
-                    .child(ink(label).text_sm())
-            };
-            let comparison = h_flex()
-                .gap_5()
-                .flex_wrap()
-                .child(sample("On the card", &card_fingerprint))
-                .when_some(owner_fingerprint.as_deref(), |row, fp| {
-                    row.child(sample("From the owner", fp))
-                });
-            panel = panel
-                .child(ink("Verify with the owner"))
-                .child(note("Get the full 64-digit fingerprint in person or by calling a number you already trust."))
-                .child(field("Fingerprint from the owner", &input))
-                .child(comparison);
-            if owner_fingerprint.is_some() {
-                let (message, icon, color) = if exact_match {
-                    ("The full fingerprints match.", IconName::Check, INK)
-                } else {
-                    (
-                        "The fingerprints differ. Check the card and the value with its owner.",
-                        IconName::TriangleAlert,
-                        RED,
-                    )
-                };
+            let code = core::parse_fingerprint(&entered).ok();
+            let exact_match = code.as_ref().is_some_and(|code| heads.contains(code));
+            panel = panel.child(note("Ask the owner for the device code shown in Identity, in person or over an independent channel. Confirm it every 30 days and after a replacement."))
+                .child(field("Device code from the owner", &input));
+            if let Some(code) = code {
                 panel = panel.child(
                     h_flex()
+                        .gap_2()
                         .debug_selector(move || {
                             if exact_match {
                                 "fingerprints-match".into()
@@ -385,35 +433,22 @@ impl Desktop {
                                 "fingerprints-differ".into()
                             }
                         })
-                        .gap_2()
-                        .child(symbol(icon, color))
-                        .child(note(message).text_color(rgb(color))),
+                        .child(identicon(&code))
+                        .child(note(if exact_match {
+                            "Device code matches."
+                        } else {
+                            "Device code differs. Ask for the current card."
+                        })),
                 );
-            } else if !entered.trim().is_empty() {
-                panel = panel.child(note(
-                    "Enter all 64 hexadecimal digits (0–9, a–f) to compare.",
-                ));
             }
-            if conflict {
-                panel = panel.child(note("These device records share one identity fingerprint. Confirm the current recovery generation and device record with the owner."));
-            }
-            if conflict || self.public_details {
-                panel = panel
-                    .child(field(
-                        "Confirmed recovery generation",
-                        &self.input(
-                            "generation",
-                            "From the owner’s current identity",
-                            false,
-                            w,
-                            cx,
-                        ),
-                    ))
-                    .child(field(
-                        "Confirmed device record",
-                        &self.input("head", "Full membership head", false, w, cx),
-                    ));
-            }
+            panel = panel.child(
+                button("retire-contact", "Report a lost device or exposed words…").on_click(
+                    cx.listener(|v, _, _, cx| {
+                        v.screen = Screen::RetireContact;
+                        cx.notify();
+                    }),
+                ),
+            );
             return body.child(panel).child(
                 actions()
                     .child(

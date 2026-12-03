@@ -22,8 +22,13 @@ def main():
             recipients.append(recipient)
             for length in [0, 1, 65535, 65536, 65537, 131072]:
                 source = (bytes(range(256)) * ((length + 255) // 256))[:length]
-                encrypted = run([binary, "raw", "encrypt", "-", "--out", "-", "--recipient", recipient], source)
-                assert run(["age", "-d", "-i", key], encrypted) == source
+                command = [binary, "raw", "encrypt", "-", "--out", "-", "--recipient", recipient]
+                if kind == "hybrid":
+                    encrypted = run(command, source)
+                    assert run(["age", "-d", "-i", key], encrypted) == source
+                else:
+                    rejected = subprocess.run(command, input=source, capture_output=True)
+                    assert rejected.returncode != 0 and not rejected.stdout
                 encrypted = run(["age", "-r", recipient], source)
                 assert run([binary, "raw", "decrypt", "-", "--out", "-", "--identity-file", key], encrypted) == source
         mixed = subprocess.run([binary, "raw", "encrypt", "-", "--out", "-",

@@ -36,14 +36,20 @@ pub enum Screen {
     ImportCard,
     ExportCard,
     Verify,
+    RetireContact,
+    Exposed,
     Identity,
     Advanced,
+    CompanyPolicy,
+    IssuePolicy,
     Create,
     Restore,
+    Upgrade,
     Backup,
     Confirm,
     File(Mode),
     Review,
+    ProtectCopy,
     Done,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -99,6 +105,9 @@ pub struct Desktop {
     pub progress: Option<std::sync::Arc<crate::progress::FileProgress>>,
     pub mode: Mode,
     pub staged: Option<CheckedExport>,
+    pub exposed_predecessor: Option<String>,
+    pub pending_policy: Option<(Vec<u8>, core::CompanyPolicy)>,
+    pub copy_target: Option<String>,
     pub receipt: Option<Receipt>,
     pub vault: bool,
     pub enrollment: Option<Enrollment>,
@@ -148,6 +157,9 @@ impl Desktop {
             progress: None,
             mode: Mode::Open,
             staged: None,
+            exposed_predecessor: None,
+            pending_policy: None,
+            copy_target: None,
             receipt: None,
             vault: false,
             enrollment: None,
@@ -181,6 +193,20 @@ impl Desktop {
             .context("Choose or set up an identity first.")?;
         Profile::load(&self.home_path()?, id)
     }
+    pub(crate) fn reviewed_profile(&self, id: &str) -> Result<Profile> {
+        let displayed = self
+            .profiles
+            .available
+            .iter()
+            .find(|p| p.card.fingerprint() == id)
+            .context("Choose an available identity.")?;
+        let current = Profile::load(&self.home_path()?, id)?;
+        ensure!(
+            displayed.company_policy() == current.company_policy(),
+            "Company recovery changed. Reopen this screen to review the current recipient."
+        );
+        Ok(current)
+    }
     pub fn refresh(&mut self) {
         self.people.clear();
         match self.home_path().and_then(|home| Profile::discover(&home)) {
@@ -197,7 +223,7 @@ impl Desktop {
                 .profiles
                 .unavailable
                 .iter()
-                .all(|issue| issue.legacy().is_some())
+                .all(|issue| issue.is_prototype())
         {
             self.active = Some(only.card.fingerprint().into());
         }
@@ -222,6 +248,9 @@ impl Desktop {
         self.enrollment = None;
         self.restored = None;
         self.staged = None;
+        self.copy_target = None;
+        self.pending_policy = None;
+        self.exposed_predecessor = None;
         self.receipt = None;
         self.vault = false;
         self.fields.clear();
@@ -483,6 +512,9 @@ impl Desktop {
         self.restored = None;
         self.enrollment = None;
         self.staged = None;
+        self.copy_target = None;
+        self.pending_policy = None;
+        self.exposed_predecessor = None;
         self.return_to = None;
         self.screen = Screen::Done;
         self.receipt = Some(Receipt {

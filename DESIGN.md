@@ -24,7 +24,7 @@ Use the bundled DM Sans for controls, names and prose. Give document titles a 29
 
 The sidebar opens **File desk**, **Contacts** and **Advanced**. The account control at its foot opens **Identity & recovery**. It shows the active local identity even while the document scrolls. A narrow window reduces the sidebar to icons with tooltips. On macOS, the native window controls sit above the sidebar.
 
-The file desk accepts a dropped file or a selection from the system picker. A document starts as a personal copy. A protected `.age` file goes to sender checking. The three file actions are also reachable from the File menu and the keyboard. Use Command on macOS and Control on Windows and Linux.
+The file desk accepts a dropped file or a selection from the system picker. A document starts as a personal copy. A protected `.moose` file goes to sender checking. The three file actions are also reachable from the File menu and the keyboard. Use Command on macOS and Control on Windows and Linux.
 
 | Action | Shortcut |
 | --- | --- |
@@ -48,7 +48,7 @@ Keep the primary file action and Cancel at the bottom of the window while the do
 
 ### Protect and share
 
-**Protect.** Choose or drop files and folders. A collection shows its file count and total size and lets the user add or remove selected items. Show the active identity under **Who can open this copy?**. **Save protected copy…** opens the system Save dialog. Offer a neutral outer name such as `parcel.moose.age` since the saved name is visible to anyone handling it. Save to a fresh path. After the write completes, show **Protected copy saved**, its location and **Show in folder**. Explain at selection time that the original file stays in its current location with its existing protection.
+**Protect.** Choose or drop files and folders. A collection shows its file count and total size and lets the user add or remove selected items. Show the active identity under **Who can open this copy?**. **Save protected copy…** opens the system Save dialog. Offer a neutral outer name such as `parcel.moose` since the saved name is visible to anyone handling it. Save to a fresh path. After the write completes, show **Protected copy saved**, its location and **Show in folder**. Explain at selection time that the original file stays in its current location with its existing protection.
 
 **Share.** Search verified contacts by familiar name and show the selected people together above the save action. Support multiple recipients. Explain that recipients can see who else the copy was prepared for. The checked **Include me** option gives the sender access to this same protected file. Turning it off removes that access from the summary. If a selected card expires or changes before saving, keep the draft, identify the affected person and return to it after verification. The success view names the saved copy and offers **Show in folder** so the user can attach the right file.
 

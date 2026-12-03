@@ -1,23 +1,36 @@
-use crate::*;
-use anyhow::{Context, Result, bail, ensure};
+use crate::{local_format::CONTACT_BOOK_V1, *};
+use anyhow::{Context, Result, ensure};
 use mooseoft_identity::{check_name, signed};
 use mooseoft_platform::{lock_home, replace_state};
 use serde::{Deserialize, Serialize};
 use serde_tuple::{Deserialize_tuple, Serialize_tuple};
-use std::{collections::BTreeMap, fs::File, io::ErrorKind, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    io::ErrorKind,
+    path::PathBuf,
+};
 
 const VALIDITY: u64 = 30 * 86400;
 const CONTACT_KIND: &str = "mooseoft.contact.v1";
+const REPLACEMENT_CARD: &str = "mooseoft.contact.replacement.v1";
 const BOOK_LIMIT: usize = 4 * 1024 * 1024;
 // A full book must still admit the owner's first conflict. Reserve space for its
 // hex-encoded local checkpoint (at most 128 KiB) and trust flags on existing entries.
 const BOOK_STATE_LIMIT: usize = BOOK_LIMIT + 256 * 1024;
 const BRANCH_LIMIT: usize = 32;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Retirement {
+    LostDevice,
+    ExposedIdentity,
+}
+
 struct ImportedCard<'a> {
     bytes: &'a [u8],
     expires: u64,
     alias: Option<&'a str>,
+    retired_head: Option<&'a str>,
 }
 
 #[derive(Serialize_tuple, Deserialize_tuple)]
@@ -25,19 +38,45 @@ struct Introduction {
     kind: String,
     issued: u64,
     expires: u64,
-    evidence: String,
+    #[serde(with = "serde_bytes")]
+    evidence: Vec<u8>,
 }
 
-fn inspect(bytes: &[u8]) -> Result<(Card, u64)> {
+#[derive(Serialize_tuple, Deserialize_tuple)]
+struct ReplacementCard {
+    kind: String,
+    issued: u64,
+    expires: u64,
+    #[serde(with = "serde_bytes")]
+    evidence: Vec<u8>,
+    #[serde(with = "serde_bytes")]
+    proof: Vec<u8>,
+}
+
+fn inspect(bytes: &[u8]) -> Result<(Card, u64, Option<String>)> {
     let record = signed::Signed::parse(bytes)?;
-    let intro: Introduction = record.payload()?;
-    let card = Card::verify(&hex::decode(intro.evidence)?)?;
-    record.verify(&card.signer()?)?;
+    let (intro, proof) = if record.record_type()? == REPLACEMENT_CARD {
+        let r: ReplacementCard = record.payload_for(&[REPLACEMENT_CARD])?;
+        (
+            Introduction {
+                kind: r.kind,
+                issued: r.issued,
+                expires: r.expires,
+                evidence: r.evidence,
+            },
+            Some(r.proof),
+        )
+    } else {
+        (record.payload_for::<Introduction>(&[CONTACT_KIND])?, None)
+    };
+    let card = Card::verify(&intro.evidence)?;
+    record.verify(card.signing_public_key())?;
     ensure!(
-        intro.kind == CONTACT_KIND && intro.expires.checked_sub(intro.issued) == Some(VALIDITY),
+        intro.expires.checked_sub(intro.issued) == Some(VALIDITY),
         "invalid contact validity period"
     );
-    Ok((card, intro.expires))
+    let retired_head = proof.map(|p| card.replaced_device(&p)).transpose()?;
+    Ok((card, intro.expires, retired_head))
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -49,7 +88,9 @@ enum Branch {
 impl Branch {
     fn inspect(&self) -> Result<(Card, u64)> {
         match self {
-            Self::Introduction(bytes) => inspect(&hex::decode(bytes)?),
+            Self::Introduction(bytes) => {
+                inspect(&hex::decode(bytes)?).map(|(card, expires, _)| (card, expires))
+            }
             Self::Evidence(bytes) => Ok((Card::verify(&hex::decode(bytes)?)?, 0)),
         }
     }
@@ -62,6 +103,12 @@ pub struct Contact {
     selected: Option<String>,
     pinned: bool,
     conflicted: bool,
+    #[serde(default)]
+    confirmed_at: Option<u64>,
+    #[serde(default)]
+    retired: bool,
+    #[serde(default)]
+    retired_heads: BTreeSet<String>,
 }
 
 impl Contact {
@@ -72,6 +119,9 @@ impl Contact {
             selected: Some(selected.into()),
             pinned,
             conflicted: false,
+            confirmed_at: None,
+            retired: false,
+            retired_heads: BTreeSet::new(),
         }
     }
 
@@ -92,6 +142,29 @@ impl Contact {
     pub fn conflicted(&self) -> bool {
         self.conflicted
     }
+    pub fn retired(&self) -> bool {
+        self.retired
+    }
+    pub fn last_confirmation(&self) -> Option<u64> {
+        self.confirmed_at
+    }
+    pub fn device_confirmed(&self, at: u64) -> bool {
+        self.confirmed_at
+            .is_some_and(|start| at.checked_sub(start).is_some_and(|age| age < VALIDITY))
+    }
+    pub fn device_retired(&self, head: &str) -> bool {
+        self.retired_heads.contains(head)
+    }
+    pub fn renew_before(&self) -> Result<String> {
+        let (_, expires) = self.snapshot()?;
+        let confirmed = self
+            .confirmed_at
+            .context("confirm the recovery device first")?;
+        let deadline = expires.min(confirmed.saturating_add(VALIDITY));
+        let utc = chrono::DateTime::from_timestamp(deadline.try_into()?, 0)
+            .context("invalid contact expiry")?;
+        Ok(utc.format("%Y-%m-%d %H:%M UTC").to_string())
+    }
     pub fn snapshot(&self) -> Result<(Card, u64)> {
         let head = self
             .selected
@@ -106,25 +179,54 @@ impl Contact {
         Ok((card, expiry))
     }
     pub fn for_encryption(&self) -> Result<Card> {
+        let at = now()?;
+        ensure!(
+            !self.retired,
+            "this identity was retired after exposure; verify a fresh identity"
+        );
         ensure!(
             !self.conflicted,
             "contact has conflicting membership; verify the precise branch"
         );
         ensure!(
             self.pinned,
-            "verify this contact's fingerprint before encryption"
+            "confirm the device code with this contact before encryption"
+        );
+        ensure!(
+            self.device_confirmed(at),
+            "confirm the current device code with the owner again"
         );
         let (card, expires) = self.snapshot()?;
         ensure!(
-            Self::is_fresh(expires, now()?),
+            !self.device_retired(card.head()),
+            "this device was reported lost"
+        );
+        ensure!(
+            Self::is_fresh(expires, at),
             "contact needs updating; import a fresh contact card"
         );
+        card.signed_keys()?;
         Ok(card)
     }
 }
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Contacts(BTreeMap<String, Contact>);
+
+// A pre-hardening reader must reject a book containing expiry and retirement decisions.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConfirmedBook<T> {
+    #[serde(rename = "device-confirmations.v1")]
+    entries: T,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StoredBook {
+    Current(ConfirmedBook<Contacts>),
+    Earlier(Contacts),
+}
 
 impl Contacts {
     pub fn entries(&self) -> impl Iterator<Item = (&String, &Contact)> {
@@ -142,7 +244,7 @@ impl Contacts {
         }
         self.0
             .iter()
-            .find(|(_, c)| c.alias == who)
+            .find(|(_, c)| c.alias == who && !c.retired)
             .context("contact not found")
     }
 }
@@ -152,8 +254,11 @@ impl Profile {
         let book = self.contacts()?;
         if let Some(own) = book.by_root(self.card.fingerprint()) {
             ensure!(
-                !own.conflicted() && own.selected_head() == Some(self.card.head()),
-                "resolve your identity's membership conflict before signing"
+                !own.retired()
+                    && !own.device_retired(self.card.head())
+                    && !own.conflicted()
+                    && own.selected_head() == Some(self.card.head()),
+                "this identity is retired or has a device conflict; choose a current identity before signing"
             );
         }
         Ok(book)
@@ -163,14 +268,26 @@ impl Profile {
         device.validate(&self.card)?;
         self.signing_contacts()?;
         let issued = now()?;
+        if let Some(proof) = &self.replacement {
+            return signed::sign(
+                &ReplacementCard {
+                    kind: REPLACEMENT_CARD.into(),
+                    issued,
+                    expires: issued + VALIDITY,
+                    evidence: self.card.evidence().to_vec(),
+                    proof: proof.clone(),
+                },
+                &device.signer()?,
+            );
+        }
         signed::sign(
             &Introduction {
                 kind: CONTACT_KIND.into(),
                 issued,
                 expires: issued + VALIDITY,
-                evidence: hex::encode(self.card.evidence()),
+                evidence: self.card.evidence().to_vec(),
             },
-            &device.signer(),
+            &device.signer()?,
         )
     }
     fn contacts_path(&self) -> PathBuf {
@@ -179,20 +296,63 @@ impl Profile {
     }
 
     pub fn contacts(&self) -> Result<Contacts> {
-        match File::open(self.contacts_path()) {
-            Ok(file) => Ok(serde_json::from_slice(&bounded_read(
-                file,
-                BOOK_STATE_LIMIT,
-            )?)?),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Contacts::default()),
-            Err(e) => Err(e.into()),
+        let mut book = match File::open(self.contacts_path()) {
+            Ok(file) => match CONTACT_BOOK_V1.decode(&bounded_read(file, BOOK_STATE_LIMIT)?)? {
+                StoredBook::Current(book) => book.entries,
+                StoredBook::Earlier(mut book) => {
+                    // Older pins proved the root alone. Only an explicit current-device
+                    // check in this policy can start a confirmation interval.
+                    for contact in book.0.values_mut() {
+                        contact.confirmed_at = None;
+                    }
+                    book
+                }
+            },
+            Err(e) if e.kind() == ErrorKind::NotFound => Contacts::default(),
+            Err(e) => return Err(e.into()),
+        };
+        if let Some(own) = book.0.get_mut(self.card.fingerprint()) {
+            self.apply_own_retirement(own)?;
         }
+        Ok(book)
+    }
+
+    fn new_own_contact(&self) -> Result<Contact> {
+        let mut own = Contact::new(self.card.fingerprint(), self.card.head(), true);
+        own.branches.insert(
+            self.card.head().into(),
+            Branch::Evidence(hex::encode(self.card.evidence())),
+        );
+        self.apply_own_retirement(&mut own)?;
+        Ok(own)
+    }
+
+    fn apply_own_retirement(&self, own: &mut Contact) -> Result<()> {
+        if let Some(proof) = &self.replacement {
+            let prior = self.card.replaced_device(proof)?;
+            // Only transfer an uncontested selection. Retirement itself is unconditional.
+            if own.selected_head() == Some(&prior)
+                && !own.conflicted()
+                && !own.retired()
+                && !own.device_retired(&prior)
+                && !own.device_retired(self.card.head())
+            {
+                own.selected = Some(self.card.head().into());
+                own.confirmed_at = None;
+                own.branches.insert(
+                    self.card.head().into(),
+                    Branch::Evidence(hex::encode(self.card.evidence())),
+                );
+            }
+            own.retired_heads.insert(prior);
+        }
+        Ok(())
     }
 
     // Called under the home lock for trust-only changes, including fallback
     // when a new branch exceeds the evidence quota.
     fn save_contact_state(&self, book: &Contacts) -> Result<()> {
-        let bytes = serde_json::to_vec(book)?;
+        let bytes = CONTACT_BOOK_V1.encode(&ConfirmedBook { entries: book })?;
         ensure!(
             bytes.len() <= BOOK_STATE_LIMIT,
             "contact state size limit reached"
@@ -201,7 +361,7 @@ impl Profile {
     }
 
     pub fn import(&self, bytes: &[u8], alias: Option<&str>) -> Result<Card> {
-        let (card, expires) = inspect(bytes)?;
+        let (card, expires, retired_head) = inspect(bytes)?;
         ensure!(
             now()? >= expires - VALIDITY,
             "contact card issued in the future"
@@ -212,6 +372,7 @@ impl Profile {
                 bytes,
                 expires,
                 alias,
+                retired_head: retired_head.as_deref(),
             }),
             BOOK_LIMIT,
         )?;
@@ -222,10 +383,29 @@ impl Profile {
         Ok(card)
     }
 
+    pub(crate) fn is_own_predecessor(&self, sender: &Card) -> Result<bool> {
+        if sender.fingerprint() != self.card.fingerprint() {
+            return Ok(false);
+        }
+        Ok(self
+            .replacement
+            .as_ref()
+            .map(|p| self.card.replaced_device(p))
+            .transpose()?
+            .as_deref()
+            == Some(sender.head()))
+    }
+
     /// A signed package can reveal a second root-authorized branch, even if it
     /// carries no freshness assertion suitable for encrypting a new file.
     pub(crate) fn observe_sender_locked(&self, sender: &Card, guard: &File) -> Result<()> {
         if sender.head() == self.card.head() {
+            return Ok(());
+        }
+        if self.is_own_predecessor(sender)? {
+            if !self.is_vault() {
+                self.remember_previous_system_entry(sender, guard)?;
+            }
             return Ok(());
         }
         match self.contacts()?.by_root(sender.fingerprint()) {
@@ -253,23 +433,20 @@ impl Profile {
         card: &Card,
         import: Option<ImportedCard<'_>>,
         evidence_limit: usize,
-        _guard: &File,
+        guard: &File,
     ) -> Result<bool> {
+        self.remember_previous_system_entry(card, guard)?;
         let mut book = self.contacts()?;
         let id = card.fingerprint();
         let head = card.head();
-        if book.by_root(id).is_none() {
+        let new_contact = book.by_root(id).is_none();
+        if new_contact {
             let contact = if id == self.card.fingerprint() {
                 ensure!(
                     head != self.card.head(),
                     "this is your own current identity"
                 );
-                let mut own = Contact::new(id, self.card.head(), true);
-                own.branches.insert(
-                    self.card.head().into(),
-                    Branch::Evidence(hex::encode(self.card.evidence())),
-                );
-                own
+                self.new_own_contact()?
             } else if let Some(intro) = &import {
                 let name = intro.alias.unwrap_or(&card.state().name);
                 check_name(name)?;
@@ -284,6 +461,33 @@ impl Profile {
             book.0.insert(id.into(), contact);
         }
         let contact = book.0.get_mut(id).context("missing contact")?;
+        // A replay of an old notice still retires its named predecessor, even if the
+        // replacement itself has since been retired. It can never select a branch.
+        let mut applied_notice = false;
+        if let Some(old) = import.as_ref().and_then(|i| i.retired_head)
+            && !contact.retired
+            && !contact.device_retired(old)
+        {
+            // Reserve room for all already known branches even when unsolicited notices accumulate.
+            if contact.branches.contains_key(old) || contact.retired_heads.len() < BRANCH_LIMIT {
+                contact.retired_heads.insert(old.into());
+                applied_notice = true;
+                if contact.selected_head() == Some(old) {
+                    contact.conflicted = true;
+                    contact.confirmed_at = None;
+                }
+            } else {
+                contact.conflicted = true;
+                self.save_contact_state(&book)?;
+                return Ok(false);
+            }
+        }
+        if contact.retired || contact.device_retired(head) {
+            if applied_notice || new_contact {
+                self.save_contact_state(&book)?;
+            }
+            return Ok(true);
+        }
         let previous = contact.branches.get(head);
         let conflict = previous.is_none() && !contact.branches.is_empty();
         if conflict {
@@ -298,6 +502,9 @@ impl Profile {
                 if let Some(old) = previous
                     && old.inspect()?.1 >= intro.expires
                 {
+                    if applied_notice {
+                        self.save_contact_state(&book)?;
+                    }
                     return Ok(true);
                 }
                 Branch::Introduction(hex::encode(intro.bytes))
@@ -306,9 +513,10 @@ impl Profile {
             None => Branch::Evidence(hex::encode(card.evidence())),
         };
         let refreshing = previous.is_some();
+        let previous_branch = previous.filter(|_| applied_notice).cloned();
         contact.branches.insert(head.into(), branch);
         let path = self.contacts_path();
-        let bytes = serde_json::to_vec(&book)?;
+        let bytes = CONTACT_BOOK_V1.encode(&ConfirmedBook { entries: &book })?;
         // A same-size refresh still works after a trust-only edit used the reserve.
         if bytes.len() <= evidence_limit
             || (refreshing && bytes.len() as u64 <= std::fs::metadata(&path)?.len())
@@ -317,6 +525,16 @@ impl Profile {
             return Ok(true);
         }
 
+        if let Some(old) = previous_branch {
+            // Commit the retirement while keeping the smaller previous introduction.
+            book.0
+                .get_mut(id)
+                .context("missing contact")?
+                .branches
+                .insert(head.into(), old);
+            self.save_contact_state(&book)?;
+            return Ok(false);
+        }
         ensure!(conflict, "contact book size limit reached");
         // Only the new branch is provisional. Keep the conflict and the previously
         // selected checkpoint in the same atomic commit, even on the first self fork.
@@ -329,38 +547,104 @@ impl Profile {
         Ok(false)
     }
 
-    pub fn verify_contact(
+    /// The full membership digest commits to the root, generation and all device keys.
+    /// Obtain it independently. Importing another device-signed card never renews it.
+    pub fn confirm_device(&self, who: &str, code: &str) -> Result<()> {
+        self.confirm_checkpoint(who, code, None, None)
+    }
+
+    /// Retain the fully specified checkpoint used by earlier CLI releases.
+    pub fn confirm_checkpoint(
         &self,
         who: &str,
-        fingerprint: &str,
-        checkpoint: Option<(&str, &str)>,
+        code: &str,
+        expected_root: Option<&str>,
+        expected_generation: Option<&str>,
     ) -> Result<()> {
         let _lock = lock_home(&self.home)?;
         let mut book = self.contacts()?;
-        let fingerprint = parse_fingerprint(fingerprint)?;
+        let head = parse_fingerprint(code)?;
         let (id, _) = book.resolve(who)?;
-        ensure!(*id == fingerprint, "independent fingerprint does not match");
-        let contact = book.0.get_mut(&fingerprint).context("contact missing")?;
-        if let Some((generation, head)) = checkpoint {
-            let bytes = contact
-                .branches
-                .get(head)
-                .context("unknown membership head")?;
-            let (card, _) = bytes.inspect()?;
-            ensure!(
-                card.fingerprint() == fingerprint
-                    && card.head() == head
-                    && card.state().generation == generation,
-                "checkpoint does not match this branch"
-            );
-            contact.selected = Some(head.into());
-            contact.conflicted = false;
-        } else if contact.conflicted {
-            bail!(
-                "compare the owner's generation and head, then supply both to resolve the conflict"
-            );
+        let id = id.clone();
+        let contact = book.0.get_mut(&id).context("contact missing")?;
+        ensure!(
+            !contact.retired,
+            "this identity was retired; verify a fresh identity"
+        );
+        ensure!(
+            !contact.device_retired(&head),
+            "this device was permanently retired"
+        );
+        let (card, _) = contact
+            .branches
+            .get(&head)
+            .context("device code differs; import the owner's current card and compare again")?
+            .inspect()?;
+        ensure!(
+            expected_root
+                .map(parse_fingerprint)
+                .transpose()?
+                .is_none_or(|root| root == id)
+                && expected_generation.is_none_or(|g| g == card.state().generation),
+            "independent checkpoint differs"
+        );
+        ensure!(
+            card.fingerprint() == id && card.head() == head,
+            "invalid device checkpoint"
+        );
+        if let Some(old) = &contact.selected
+            && contact.pinned
+            && old != &head
+        {
+            contact.retired_heads.insert(old.clone());
         }
+        contact.selected = Some(head);
+        contact.conflicted = false;
         contact.pinned = true;
+        contact.confirmed_at = Some(now()?);
+        self.save_contact_state(&book)
+    }
+
+    /// Retire the selected device, or the whole root after exposure of the paper words.
+    /// Keep the evidence for historical verification and reject later card replays.
+    pub fn retire_exposed_identity(&self) -> Result<()> {
+        self.retire_inner(self.card.fingerprint(), None, Retirement::ExposedIdentity)
+    }
+
+    pub fn retire_checked(&self, who: &str, expected_head: &str, scope: Retirement) -> Result<()> {
+        self.retire_inner(who, Some(expected_head), scope)
+    }
+
+    fn retire_inner(
+        &self,
+        who: &str,
+        expected_head: Option<&str>,
+        scope: Retirement,
+    ) -> Result<()> {
+        let _lock = lock_home(&self.home)?;
+        let mut book = self.contacts()?;
+        let id = if who == self.card.fingerprint() {
+            let id = self.card.fingerprint().to_owned();
+            if let std::collections::btree_map::Entry::Vacant(entry) = book.0.entry(id.clone()) {
+                entry.insert(self.new_own_contact()?);
+            }
+            id
+        } else {
+            book.resolve(who)?.0.clone()
+        };
+        let contact = book.0.get_mut(&id).context("contact missing")?;
+        ensure!(
+            expected_head.is_none() || expected_head == contact.selected_head(),
+            "contact changed; review its current device before retiring it"
+        );
+        if scope == Retirement::ExposedIdentity {
+            contact.retired = true;
+        } else {
+            let head = contact.selected.as_ref().context("no selected device")?;
+            contact.retired_heads.insert(head.clone());
+            contact.conflicted = true;
+        }
+        contact.confirmed_at = None;
         self.save_contact_state(&book)
     }
 }
@@ -375,6 +659,88 @@ mod tests {
         let profile = Profile::create(home, name, owner, Some(pass.clone()))?;
         let device = profile.unlock(Some(pass))?;
         Ok((profile, device))
+    }
+
+    #[test]
+    fn only_independent_confirmation_extends_the_device_deadline() -> Result<()> {
+        let home = tempdir()?;
+        let (alice, _) = create(home.path(), "Alice", &Recovery::derive(&new_phrase()?)?)?;
+        let (bob, device) = create(home.path(), "Bob", &Recovery::derive(&new_phrase()?)?)?;
+        let issued = now()? - 60;
+        let intro = signed::sign(
+            &Introduction {
+                kind: CONTACT_KIND.into(),
+                issued,
+                expires: issued + VALIDITY,
+                evidence: bob.card.evidence().to_vec(),
+            },
+            &device.signer()?,
+        )?;
+        alice.import(&intro, None)?;
+        alice.confirm_device("Bob", bob.card.head())?;
+        assert!(
+            alice
+                .confirm_checkpoint("Bob", bob.card.head(), Some(alice.card.fingerprint()), None)
+                .is_err()
+        );
+        assert!(
+            alice
+                .confirm_checkpoint(
+                    "Bob",
+                    bob.card.head(),
+                    Some(bob.card.fingerprint()),
+                    Some("other generation")
+                )
+                .is_err()
+        );
+        alice.confirm_checkpoint(
+            "Bob",
+            bob.card.head(),
+            Some(bob.card.fingerprint()),
+            Some(&bob.card.state().generation),
+        )?;
+        let mut book = alice.contacts()?;
+        let peer = book.0.get_mut(bob.card.fingerprint()).unwrap();
+        peer.confirmed_at = Some(issued - VALIDITY);
+        assert!(peer.device_confirmed(issued - 1));
+        assert!(!peer.device_confirmed(issued));
+        assert!(!peer.device_confirmed(issued - VALIDITY - 1));
+        alice.save_contact_state(&book)?;
+        alice.import(&bob.introduction(&device)?, None)?;
+        assert!(
+            alice
+                .contacts()?
+                .resolve("Bob")?
+                .1
+                .for_encryption()
+                .is_err()
+        );
+        assert!(alice.confirm_device("Bob", bob.card.fingerprint()).is_err());
+        alice.confirm_device("Bob", bob.card.head())?;
+        assert!(alice.contacts()?.resolve("Bob")?.1.for_encryption().is_ok());
+
+        let path = alice.contacts_path();
+        assert!(
+            CONTACT_BOOK_V1
+                .decode::<Contacts>(&std::fs::read(&path)?)
+                .is_err()
+        );
+        // Pre-hardening books carry a pin but no independent device-confirmation time.
+        let mut earlier = serde_json::to_value(alice.contacts()?)?;
+        earlier[bob.card.fingerprint()]
+            .as_object_mut()
+            .unwrap()
+            .remove("confirmed_at");
+        std::fs::write(&path, CONTACT_BOOK_V1.encode(&earlier)?)?;
+        assert!(
+            alice
+                .contacts()?
+                .resolve("Bob")?
+                .1
+                .for_encryption()
+                .is_err()
+        );
+        Ok(())
     }
 
     #[test]
@@ -404,7 +770,7 @@ mod tests {
         assert!(local.contacts()?.resolve(&grouped).is_err());
 
         local.import(&card, Some("Peer One"))?;
-        local.verify_contact(&grouped, &grouped, None)?;
+        local.confirm_device(&grouped, peer.card.head())?;
         let book = local.contacts()?;
         assert_eq!(
             book.resolve(&grouped)?.1.for_encryption()?.fingerprint(),
@@ -439,7 +805,7 @@ mod tests {
         let (bob, bob_device) = create(home.path(), "Bob", &bob_root)?;
         let id = bob.card.fingerprint();
         alice.import(&bob.introduction(&bob_device)?, None)?;
-        alice.verify_contact("Bob", id, None)?;
+        alice.confirm_device("Bob", bob.card.head())?;
         let book_size = std::fs::metadata(alice.contacts_path())?.len() as usize;
         let (replacement, fork) = Device::enroll(&bob_root, "Bob")?;
         let issued = now()?;
@@ -448,9 +814,9 @@ mod tests {
                 kind: CONTACT_KIND.into(),
                 issued,
                 expires: issued + VALIDITY,
-                evidence: hex::encode(fork.evidence()),
+                evidence: fork.evidence().to_vec(),
             },
-            &replacement.signer(),
+            &replacement.signer()?,
         )?;
 
         // Set the admission limit to the exact size of this real, pinned book.
@@ -459,6 +825,7 @@ mod tests {
             Some(ImportedCard {
                 bytes: &intro,
                 alias: None,
+                retired_head: None,
                 expires: issued + VALIDITY,
             }),
             None,
@@ -470,12 +837,8 @@ mod tests {
             assert!(contact.conflicted() && contact.for_encryption().is_err());
             assert_eq!(contact.selected_head(), Some(bob.card.head()));
             assert_eq!(contact.branches()?.len(), 1);
-            assert!(reopened.verify_contact("Bob", id, None).is_err());
-            reopened.verify_contact(
-                "Bob",
-                id,
-                Some((&bob.card.state().generation, bob.card.head())),
-            )?;
+            assert!(reopened.confirm_device("Bob", id).is_err());
+            reopened.confirm_device("Bob", bob.card.head())?;
             assert!(
                 reopened
                     .contacts()?
@@ -491,11 +854,7 @@ mod tests {
         assert!(!alice.record_branch(&own_fork, None, book_size)?);
         let reopened = Profile::load(home.path(), alice.card.fingerprint())?;
         assert!(reopened.introduction(&alice_device).is_err());
-        reopened.verify_contact(
-            alice.card.fingerprint(),
-            alice.card.fingerprint(),
-            Some((&alice.card.state().generation, alice.card.head())),
-        )?;
+        reopened.confirm_device(alice.card.fingerprint(), alice.card.head())?;
         assert!(reopened.introduction(&alice_device).is_ok());
         Ok(())
     }

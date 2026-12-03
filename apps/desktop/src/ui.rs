@@ -107,6 +107,12 @@ pub fn segment(id: &'static str, label: &'static str, selected: bool) -> Button 
 pub fn symbol(icon: IconName, color: u32) -> Icon {
     Icon::new(icon).text_color(rgb(color))
 }
+pub fn secret_field(label: impl Into<SharedString>, state: &Entity<InputState>) -> Div {
+    field(label, state)
+        .capture_action(|_: &gpui_component::input::Copy, _, cx| cx.stop_propagation())
+        .capture_action(|_: &gpui_component::input::Cut, _, cx| cx.stop_propagation())
+}
+
 pub fn field(label: impl Into<SharedString>, state: &Entity<InputState>) -> Div {
     h_flex()
         .w_full()

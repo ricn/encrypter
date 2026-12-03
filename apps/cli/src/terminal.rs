@@ -1,5 +1,7 @@
 use anyhow::{Context, Result, ensure};
-use mooseoft_app::{Device, Profile, Recovery, Report, SecretString, new_phrase, parse_phrase};
+use mooseoft_app::{
+    CURRENT_PAPER_VERSION, Device, Profile, Recovery, Report, SecretString, new_phrase,
+};
 use rand::seq::index;
 use std::{
     fs::OpenOptions,
@@ -23,14 +25,17 @@ pub fn grouped(id: &str) -> String {
 
 pub fn create_owner() -> Result<Recovery> {
     let words = new_phrase()?;
-    let owner = Recovery::derive(&words)?;
+    let owner = Recovery::derive_version(&words, CURRENT_PAPER_VERSION)?;
     let mut tty = OpenOptions::new()
         .write(true)
         .open(if cfg!(windows) { "CONOUT$" } else { "/dev/tty" })
         .context("open a private terminal to record the paper backup")?;
+    confirm(
+        "Recovery words will appear in terminal scrollback. Use a private, unrecorded terminal. Type yes to show them: ",
+    )?;
     writeln!(
         tty,
-        "Mooseoft Encrypter · English recovery v1\nFingerprint  {}\nAnyone with these words controls the identity and can open its recoverable archives. Record them in order.",
+        "Mooseoft Encrypter · English recovery v{CURRENT_PAPER_VERSION}\nFingerprint  {}\nAnyone with these words controls the identity and can open its recoverable archives. Record them in order.",
         grouped(&owner.fingerprint())
     )?;
     for (i, word) in words.words().enumerate() {
@@ -49,7 +54,7 @@ pub fn create_owner() -> Result<Recovery> {
 
 pub fn recover_owner() -> Result<Recovery> {
     let phrase = prompt("Enter the 24 English recovery words: ")?;
-    let owner = Recovery::derive(&parse_phrase(&phrase)?)?;
+    let owner = Recovery::from_paper(&phrase)?;
     eprintln!("Recovered fingerprint  {}", grouped(&owner.fingerprint()));
     Ok(owner)
 }
@@ -57,6 +62,17 @@ pub fn recover_owner() -> Result<Recovery> {
 pub fn confirm(message: &str) -> Result<()> {
     ensure!(prompt(message)?.trim() == "yes", "operation canceled");
     Ok(())
+}
+
+pub fn confirm_target(
+    mut report: impl Write + IsTerminal,
+    details: &str,
+    question: &str,
+) -> Result<()> {
+    if !report.is_terminal() {
+        writeln!(report, "{details}")?;
+    }
+    confirm(&format!("{details}\n{question}"))
 }
 
 pub fn new_vault(enabled: bool) -> Result<Option<SecretString>> {
@@ -72,20 +88,23 @@ pub fn new_vault(enabled: bool) -> Result<Option<SecretString>> {
     Ok(Some(SecretString::from(password.as_str().to_owned())))
 }
 
-pub fn unlock(profile: &Profile) -> Result<Device> {
-    let password = if profile.is_vault() {
+pub fn vault_passphrase(profile: &Profile) -> Result<Option<SecretString>> {
+    Ok(if profile.is_vault() {
         Some(SecretString::from(
             prompt("Vault passphrase: ")?.as_str().to_owned(),
         ))
     } else {
         None
-    };
-    profile.unlock(password)
+    })
 }
 
-pub fn fingerprint() -> Result<String> {
+pub fn unlock(profile: &Profile) -> Result<Device> {
+    profile.unlock(vault_passphrase(profile)?)
+}
+
+pub fn device_code() -> Result<String> {
     mooseoft_app::parse_fingerprint(&prompt(
-        "Enter the full fingerprint obtained independently from the owner: ",
+        "Enter the current device code from the owner over an independent channel: ",
     )?)
 }
 
@@ -102,7 +121,8 @@ pub fn review(report: &Report, interactive: bool) -> Result<()> {
         report.warnings.join("\n")
     };
     let mut details = format!(
-        "{status}\nSender fingerprint  {}\nSigning device  {}\nMembership head  {}",
+        "{status}\nFile encryption  {}\nSender fingerprint  {}\nSigning device  {}\nMembership head  {}",
+        report.envelope.label(),
         grouped(&report.fingerprint),
         report.signing_device,
         report.head
@@ -111,14 +131,14 @@ pub fn review(report: &Report, interactive: bool) -> Result<()> {
         details.push_str("\nYour retained copy");
     }
 
-    if interactive && !report.warnings.is_empty() {
+    if interactive && report.requires_review() {
         // The controlling terminal can differ from stderr. Keep redirected reports
         // available to callers and bind the decision to the details shown at the prompt.
         if !std::io::stderr().is_terminal() {
             eprintln!("{details}");
         }
         return confirm(&format!(
-            "{details}\nExport with the displayed warnings? Type yes to proceed: "
+            "{details}\nApprove this export? Type yes to proceed: "
         ));
     }
     eprintln!("{details}");

@@ -7,6 +7,7 @@ mod files;
 mod identicon;
 mod identity;
 mod output;
+mod policy;
 mod progress;
 mod ui;
 mod views;

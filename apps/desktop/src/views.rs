@@ -197,6 +197,12 @@ impl Desktop {
                     .p_0()
                     .gap_0()
                     .child(recovery)
+                    .child(div().px_4().py_2().child(self.nav_button(
+                        "company-policy",
+                        "Company recovery policy…",
+                        Screen::CompanyPolicy,
+                        cx,
+                    )))
                     .child(age)
                     .child(storage),
             )
@@ -233,7 +239,7 @@ impl Desktop {
             return;
         }
         if self.screen == Screen::Home {
-            let open = matches!(paths, [p] if p.is_file() && p.extension().is_some_and(|s| s.eq_ignore_ascii_case("age")));
+            let open = matches!(paths, [p] if p.is_file() && p.extension().is_some_and(|s| s.eq_ignore_ascii_case("moose") || s.eq_ignore_ascii_case("age")));
             self.navigate(
                 Screen::File(if open { Mode::Open } else { Mode::Protect }),
                 w,
@@ -266,12 +272,16 @@ impl Render for Desktop {
                 Screen::Home => self.home_view(cx),
                 Screen::File(_) => self.file_view(w, cx),
                 Screen::Review => self.review_view(cx),
+                Screen::ProtectCopy => self.protect_copy_view(w, cx),
                 Screen::Done => self.done_view(cx),
-                Screen::People | Screen::Verify | Screen::ImportCard | Screen::ExportCard => {
-                    self.people_view(w, cx)
-                }
-                Screen::Identity => self.identity_view(cx),
+                Screen::People
+                | Screen::RetireContact
+                | Screen::Verify
+                | Screen::ImportCard
+                | Screen::ExportCard => self.people_view(w, cx),
+                Screen::Identity | Screen::Exposed => self.identity_view(cx),
                 Screen::Advanced => self.advanced_view(w, cx),
+                Screen::CompanyPolicy | Screen::IssuePolicy => self.policy_view(w, cx),
                 _ => self.setup_view(w, cx),
             }
         };
@@ -434,12 +444,18 @@ impl Desktop {
             Screen::ExportCard => 23,
             Screen::Identity => 3,
             Screen::Advanced => 4,
+            Screen::CompanyPolicy => 28,
+            Screen::IssuePolicy => 29,
             Screen::Create => 5,
             Screen::Restore => 6,
+            Screen::Upgrade => 27,
             Screen::Backup => 7,
             Screen::Confirm => 8,
+            Screen::RetireContact => 24,
+            Screen::Exposed => 25,
             Screen::File(mode) => 10 + mode as usize,
             Screen::Review => 20,
+            Screen::ProtectCopy => 26,
             Screen::Done => 21,
         }
     }

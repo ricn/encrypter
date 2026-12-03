@@ -1,6 +1,6 @@
-use crate::{Collection, CollectionIndex, encrypt_hybrid_age};
+use crate::{Collection, CollectionIndex, encrypt_signed};
 use anyhow::{Context, Result, ensure};
-use mooseoft_identity::{Card, Device, check_hex, digest, hybrid, signed};
+use mooseoft_identity::{Card, Device, check_hex, digest, signed};
 use rand::{RngCore, rngs::OsRng};
 use serde_tuple::{Deserialize_tuple, Serialize_tuple};
 use sha2::{Digest, Sha256};
@@ -9,10 +9,31 @@ use std::{
     io::{self, Read, Write},
 };
 
-pub const MAGIC: &[u8; 8] = b"MOOSEPK\x01";
+const PACKAGE_MAGIC_V1: &[u8; 8] = b"MOOSEPK\x01";
+enum PackageFormat {
+    V1,
+}
+
+impl PackageFormat {
+    fn read(source: &mut impl Read) -> Result<Self> {
+        let mut header = [0; 8];
+        source.read_exact(&mut header)?;
+        ensure!(
+            header[..7] == PACKAGE_MAGIC_V1[..7],
+            "expected a signed Mooseoft package"
+        );
+        match &header {
+            PACKAGE_MAGIC_V1 => Ok(Self::V1),
+            _ => anyhow::bail!("Unsupported Mooseoft package version {}.", header[7]),
+        }
+    }
+}
+
 const FRAME: usize = 65536;
-const KIND: &str = "mooseoft.file.v1";
-const COLLECTION_KIND: &str = "mooseoft.collection.tar.v1";
+const KIND: &str = "mooseoft.file.mlkem1024.v1";
+const LEGACY_KIND: &str = "mooseoft.file.v1";
+const COLLECTION_KIND: &str = "mooseoft.collection.tar.mlkem1024.v1";
+const LEGACY_COLLECTION: &str = "mooseoft.collection.tar.v1";
 const MAX_AUDIENCE: usize = 32;
 
 #[derive(Clone, Serialize_tuple, Deserialize_tuple)]
@@ -25,14 +46,32 @@ pub struct Audience {
 }
 
 impl Audience {
-    fn new(card: &Card, retained: bool) -> Self {
-        Self {
+    /// A restored device can have a new daily key. The paper recipient must
+    /// still match the original signed audience across device generations.
+    pub fn matches_card(&self, card: &Card, legacy: bool) -> Result<bool> {
+        let (reading, recovery) = if legacy {
+            (
+                digest(card.state().reading.as_bytes()),
+                digest(card.state().recovery.as_bytes()),
+            )
+        } else {
+            let [reading, recovery] = card.signed_keys()?;
+            (digest(&reading.bytes()), digest(&recovery.bytes()))
+        };
+        Ok(self.root == card.fingerprint()
+            && self.recovery == recovery
+            && (self.head != card.head() || self.reading == reading))
+    }
+
+    fn new(card: &Card, retained: bool) -> Result<Self> {
+        let [reading, recovery] = card.signed_keys()?;
+        Ok(Self {
             root: card.fingerprint().into(),
             head: card.head().into(),
-            reading: digest(card.state().reading.as_bytes()),
-            recovery: digest(card.state().recovery.as_bytes()),
+            reading: digest(&reading.bytes()),
+            recovery: digest(&recovery.bytes()),
             retained,
-        }
+        })
     }
 }
 
@@ -82,14 +121,27 @@ pub struct VerifiedPackage {
 
 impl VerifiedPackage {
     pub fn is_collection(&self) -> bool {
-        self.manifest.kind == COLLECTION_KIND
+        matches!(
+            self.manifest.kind.as_str(),
+            COLLECTION_KIND | LEGACY_COLLECTION
+        )
+    }
+
+    pub fn legacy(&self) -> bool {
+        matches!(self.manifest.kind.as_str(), LEGACY_KIND | LEGACY_COLLECTION)
     }
 
     /// Inspect the payload from the intact, already verified inner framing during rewrap.
-    pub fn archive_collection(&self, inner: impl Read) -> Result<Option<CollectionIndex>> {
-        self.is_collection()
-            .then(|| CollectionIndex::read(ContentFrames::new(inner)?, self.manifest.length))
-            .transpose()
+    pub fn archive_collection(&self, mut inner: impl Read) -> Result<Option<CollectionIndex>> {
+        if !self.is_collection() {
+            return Ok(None);
+        }
+        match PackageFormat::read(&mut inner)? {
+            PackageFormat::V1 => Ok(Some(CollectionIndex::read(
+                ContentFrames::new(inner),
+                self.manifest.length,
+            )?)),
+        }
     }
 
     pub fn role(&self, root: &str) -> Option<&Audience> {
@@ -120,6 +172,8 @@ pub fn protect(
 pub enum PackageSource<'a> {
     File(&'a mut dyn Read),
     Collection(&'a Collection),
+    /// A signed tar payload already verified and indexed by the caller.
+    VerifiedCollection(&'a mut dyn Read),
 }
 
 pub fn protect_payload(
@@ -157,21 +211,19 @@ pub fn protect_payload(
     );
     let mut recipients = Vec::new();
     for (card, _) in audience.values() {
-        for addr in [&card.state().reading, &card.state().recovery] {
-            let key = addr
-                .parse::<hybrid::Recipient>()
-                .map_err(anyhow::Error::msg)?;
-            if !recipients.contains(&key) {
-                recipients.push(key);
+        for key in card.signed_keys()? {
+            if !recipients.contains(key) {
+                recipients.push(key.clone());
             }
         }
     }
+    sender.signed_keys()?;
     let audience = audience
         .into_values()
         .map(|(card, retained)| Audience::new(card, retained))
-        .collect();
-    encrypt_hybrid_age(&recipients, out, |stream| {
-        stream.write_all(MAGIC)?;
+        .collect::<Result<Vec<_>>>()?;
+    encrypt_signed(&recipients, out, |stream| {
+        stream.write_all(PACKAGE_MAGIC_V1)?;
         let mut frames = FrameWriter {
             out: stream,
             hash: Sha256::new(),
@@ -182,6 +234,10 @@ pub fn protect_payload(
             PackageSource::File(reader) => {
                 io::copy(reader, &mut buffered)?;
                 KIND
+            }
+            PackageSource::VerifiedCollection(reader) => {
+                io::copy(reader, &mut buffered)?;
+                COLLECTION_KIND
             }
             PackageSource::Collection(selection) => {
                 selection.write_to(&mut buffered)?;
@@ -198,14 +254,14 @@ pub fn protect_payload(
             kind: kind.into(),
             package_id: hex::encode(id),
             sender: sender.fingerprint().into(),
-            signing: sender.state().signing.clone(),
+            signing: sender.signing_device_id(),
             head: sender.head().into(),
             audience,
             name: name.into(),
             length,
             hash: hex::encode(hash.finalize()),
         };
-        write_block(stream, &signed::sign(&manifest, &device.signer())?)?;
+        write_block(stream, &signed::sign(&manifest, &device.signer()?)?)?;
         write_block(stream, sender.evidence())
     })
 }
@@ -259,15 +315,12 @@ struct ContentFrames<R> {
 }
 
 impl<R: Read> ContentFrames<R> {
-    fn new(mut source: R) -> Result<Self> {
-        let mut magic = [0; 8];
-        source.read_exact(&mut magic)?;
-        ensure!(&magic == MAGIC, "expected a signed Mooseoft v1 package");
-        Ok(Self {
+    fn new(source: R) -> Self {
+        Self {
             source,
             remaining: 0,
             done: false,
-        })
+        }
     }
 }
 
@@ -292,11 +345,17 @@ impl<R: Read> Read for ContentFrames<R> {
 
 /// The sink must be private staging. Its bytes are untrusted until this function
 /// succeeds and the caller authorizes the signed audience and sender.
-pub fn verify_into_staging(
+pub fn verify_into_staging(mut source: impl Read, staging: impl Write) -> Result<VerifiedPackage> {
+    match PackageFormat::read(&mut source)? {
+        PackageFormat::V1 => verify_v1_into_staging(source, staging),
+    }
+}
+
+fn verify_v1_into_staging(
     mut source: impl Read,
     mut staging: impl Write,
 ) -> Result<VerifiedPackage> {
-    let mut frames = ContentFrames::new(&mut source)?;
+    let mut frames = ContentFrames::new(&mut source);
     let mut hash = Sha256::new();
     let mut length = 0u64;
     let mut frame = vec![0; FRAME];
@@ -312,13 +371,18 @@ pub fn verify_into_staging(
     let signed_manifest = signed::Signed::parse(&record(&mut source)?)?;
     let sender = Card::verify(&record(&mut source)?)?;
     ensure!(source.read(&mut [0])? == 0, "trailing package data");
-    signed_manifest.verify(&sender.signer()?)?;
-    let manifest: Manifest = signed_manifest.payload()?;
+    signed_manifest.verify(sender.signing_public_key())?;
+    let legacy = sender.needs_encryption_upgrade();
+    let kinds = if legacy {
+        [LEGACY_KIND, LEGACY_COLLECTION]
+    } else {
+        [KIND, COLLECTION_KIND]
+    };
+    let manifest: Manifest = signed_manifest.payload_for(&kinds)?;
     ensure!(
-        matches!(manifest.kind.as_str(), KIND | COLLECTION_KIND)
-            && manifest.sender == sender.fingerprint()
+        manifest.sender == sender.fingerprint()
             && manifest.head == sender.head()
-            && manifest.signing == sender.state().signing,
+            && manifest.signing == sender.signing_device_id(),
         "invalid sender authorization"
     );
     ensure!(
@@ -349,9 +413,7 @@ pub fn verify_into_staging(
         );
         if a.root == manifest.sender {
             ensure!(
-                a.head == sender.head()
-                    && a.reading == digest(sender.state().reading.as_bytes())
-                    && a.recovery == digest(sender.state().recovery.as_bytes()),
+                a.head == sender.head() && a.matches_card(&sender, legacy)?,
                 "invalid sender recipient snapshot"
             );
         }
@@ -362,7 +424,7 @@ pub fn verify_into_staging(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::open_age;
+    use crate::open_signed;
     use mooseoft_identity::{Recovery, new_phrase};
     use std::io::Cursor;
 
@@ -387,9 +449,9 @@ mod tests {
             };
             let out = encrypt()?;
             assert_ne!(out, encrypt()?);
-            for key in [&device.reading(), &owner.reading] {
+            for key in [&device.signed_reading()?, &owner.signed_reading] {
                 let mut recovered = Vec::new();
-                let package = verify_into_staging(open_age(&out[..], key)?, &mut recovered)?;
+                let package = verify_into_staging(open_signed(&out[..], key)?, &mut recovered)?;
                 assert_eq!(recovered, data);
                 assert!(
                     package
@@ -398,8 +460,11 @@ mod tests {
                 );
             }
             assert!(
-                verify_into_staging(open_age(&out[..out.len() - 1], &owner.reading)?, io::sink())
-                    .is_err()
+                verify_into_staging(
+                    open_signed(&out[..out.len() - 1], &owner.signed_reading)?,
+                    io::sink()
+                )
+                .is_err()
             );
         }
         Ok(())
@@ -425,16 +490,9 @@ mod tests {
             &intended,
             true,
         )?;
-        let header_end = bytes.windows(5).position(|w| w == b"\n--- ").unwrap();
-        let header = std::str::from_utf8(&bytes[..header_end])?;
-        assert_eq!(
-            header
-                .lines()
-                .filter(|l| l.starts_with("-> mlkem768x25519 "))
-                .count(),
-            64
-        );
-        let package = verify_into_staging(open_age(&bytes[..], &last.reading)?, io::sink())?;
+        assert_eq!(&bytes[..10], b"MOOSECT\x01\x01\x40");
+        let package =
+            verify_into_staging(open_signed(&bytes[..], &last.signed_reading)?, io::sink())?;
         assert_eq!(package.manifest.audience.len(), MAX_AUDIENCE);
         Ok(())
     }
@@ -454,7 +512,7 @@ mod tests {
             true,
         )?;
         let mut inner = Vec::new();
-        open_age(&out[..], &owner.reading)?.read_to_end(&mut inner)?;
+        open_signed(&out[..], &owner.signed_reading)?.read_to_end(&mut inner)?;
         let reject = |bytes: &[u8]| assert!(verify_into_staging(bytes, io::sink()).is_err());
         for offset in [0, 8, 12, inner.len() - 1] {
             let mut damaged = inner.clone();
@@ -471,20 +529,34 @@ mod tests {
         let mut tail = Cursor::new(&inner[prefix.len()..]);
         let record = record(&mut tail)?;
         let other = Device::enroll(&owner, "Other")?.1;
+        for kind in [
+            "mooseoft.file.v99",
+            "mooseoft.collection.tar.v99",
+            "mooseoft.contact.v1",
+        ] {
+            let mut future = prefix.to_vec();
+            write_block(&mut future, &signed::sign(&(kind, 7), &device.signer()?)?)?;
+            write_block(&mut future, card.evidence())?;
+            let error = verify_into_staging(&future[..], io::sink())
+                .err()
+                .expect("unsupported manifest accepted");
+            assert!(error.to_string().contains(kind));
+        }
         for case in 0..7 {
-            let mut m: Manifest = signed::Signed::parse(&record)?.payload()?;
+            let mut m: Manifest =
+                signed::Signed::parse(&record)?.payload_for(&[KIND, COLLECTION_KIND])?;
             let mut evidence = card.evidence();
             match case {
                 0 => m.length += 1,
                 1 => m.hash = "00".repeat(32),
                 2 => m.name = "../outside".into(),
-                3 => m.signing = other.state().signing.clone(),
+                3 => m.signing = other.signing_device_id(),
                 4 => m.audience[0].reading = digest(other.state().reading.as_bytes()),
                 5 => evidence = other.evidence(),
                 _ => m.audience[0].retained = true,
             }
             let mut modified = prefix.to_vec();
-            write_block(&mut modified, &signed::sign(&m, &device.signer())?)?;
+            write_block(&mut modified, &signed::sign(&m, &device.signer()?)?)?;
             write_block(&mut modified, evidence)?;
             reject(&modified);
         }

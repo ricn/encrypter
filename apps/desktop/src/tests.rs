@@ -74,7 +74,9 @@ fn signed_fixture_requires_review_and_exports_the_checked_bytes(cx: &mut TestApp
     cx.update(|_, cx| {
         let v = view.read(cx);
         assert!(v.screen == Screen::Review, "{:?}", v.error);
-        assert!(!v.staged.as_ref().unwrap().report().warnings.is_empty());
+        let report = v.staged.as_ref().unwrap().report();
+        assert_eq!(report.envelope, core::EnvelopeSuite::LegacyAge);
+        assert!(report.requires_review());
     });
     click(cx, "read-report");
     assert_eq!(cx.pending_prompt().unwrap().0, "Sender report");
@@ -138,6 +140,12 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     });
     cx.run_until_parked();
     let restored = dir.path().join("restored.moose.age");
+    cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).staged.as_ref().unwrap().report().envelope,
+            core::EnvelopeSuite::LegacyAge
+        )
+    });
     click(cx, "review-save");
     save_to(cx, &restored);
     cx.update(|w, cx| {
@@ -151,6 +159,12 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     cx.run_until_parked();
     set_field(&view, cx, "pass", "temporary fixture vault");
     click(cx, "file-action");
+    cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).staged.as_ref().unwrap().report().envelope,
+            core::EnvelopeSuite::MlKem1024P384Aes256
+        )
+    });
     click(cx, "review-save");
     let plain = dir.path().join("plain.txt");
     save_to(cx, &plain);
@@ -181,7 +195,7 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
     fs::write(&bob_card, bob.introduction(&b).unwrap()).unwrap();
     bob.import(&alice.introduction(&a).unwrap(), None).unwrap();
     let alice_id = alice.card.fingerprint();
-    bob.verify_contact(alice_id, alice_id, None).unwrap();
+    bob.confirm_device(alice_id, alice.card.head()).unwrap();
     let input = dir.path().join("finance.txt");
     fs::write(&input, b"Quarterly forecast").unwrap();
     let launch = Launch {
@@ -198,11 +212,11 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
         })
     });
     cx.run_until_parked();
-    set_field(&view, cx, "fingerprint", &alice_id[..63]);
+    set_field(&view, cx, "device-code", &alice_id[..63]);
     cx.run_until_parked();
     assert!(cx.debug_bounds("fingerprints-match").is_none());
     assert!(cx.debug_bounds("fingerprints-differ").is_none());
-    set_field(&view, cx, "fingerprint", alice_id);
+    set_field(&view, cx, "device-code", alice_id);
     cx.run_until_parked();
     assert!(cx.debug_bounds("fingerprints-differ").is_some());
     cx.update(|w, cx| view.update(cx, |v, cx| v.verify(w, cx)));
@@ -219,15 +233,10 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
     click(cx, "verify-contact");
     cx.update(|_, cx| {
         let v = view.read(cx);
-        assert!(v.value("fingerprint", cx).is_empty());
+        assert!(v.value("device-code", cx).is_empty());
         assert!(v.screen == Screen::Verify && v.error.is_none());
     });
-    set_field(
-        &view,
-        cx,
-        "fingerprint",
-        &ui::grouped(bob.card.fingerprint()),
-    );
+    set_field(&view, cx, "device-code", &ui::grouped(bob.card.head()));
     cx.run_until_parked();
     assert!(cx.debug_bounds("fingerprints-match").is_some());
     cx.update(|_, cx| assert!(view.read(cx).people.iter().all(|p| !p.usable)));
@@ -388,10 +397,7 @@ fn restoring_during_protection_resumes_the_original_file(tcx: &mut TestAppContex
     cx.update(|w, cx| {
         view.update(cx, |v, cx| {
             assert!(v.profile().is_none() && v.error.is_none());
-            assert_eq!(
-                v.profiles.unavailable[0].legacy().unwrap().name,
-                "Classic fixture"
-            );
+            assert!(v.profiles.unavailable[0].is_prototype());
             v.navigate(Screen::File(Mode::Protect), w, cx);
             v.selected_file(source.clone(), cx);
         })
@@ -462,7 +468,7 @@ fn a_blocked_recipient_can_only_be_removed(cx: &mut TestAppContext) {
             .unwrap();
         alice.import(&card, None).unwrap();
         let id = person.card.fingerprint();
-        alice.verify_contact(id, id, None).unwrap();
+        alice.confirm_device(id, person.card.head()).unwrap();
     }
     let id = bob.card.fingerprint();
     let other = charlie.card.fingerprint();
@@ -496,7 +502,7 @@ fn a_blocked_recipient_can_only_be_removed(cx: &mut TestAppContext) {
         })
     });
     cx.run_until_parked();
-    let row = "recipient-2acd97b0e978ff4bf0d38a5503e97d26d1585c38dd4485bae4bb14601ca69f20";
+    let row = "recipient-449361834f7b6aaae3c946ef73ae598ea480cc5e6660f7e36a774899f1ba80f9";
     click(cx, row);
     cx.update(|_, cx| assert!(!view.read(cx).draft.recipients.contains(id)));
     click(cx, row);
@@ -674,4 +680,334 @@ fn desktop_protects_files_and_folders_dropped_on_the_desk(cx: &mut TestAppContex
         .unwrap();
     assert_eq!(fs::read(output.join("Letter")).unwrap(), b"hello");
     assert!(output.join("Photos").is_dir());
+}
+
+#[gpui::test]
+fn paper_entry_keeps_copy_and_cut_off_the_clipboard(cx: &mut TestAppContext) {
+    use gpui::ClipboardItem;
+    use gpui_component::input::{Copy, Cut, SelectAll};
+    let dir = tempfile::tempdir().unwrap();
+    let (desk, cx) = desk(
+        cx,
+        Launch {
+            file: None,
+            home: Some(dir.path().into()),
+            identity: None,
+            stdout: false,
+        },
+    );
+    cx.update(|w, cx| desk.update(cx, |v, cx| v.navigate(Screen::Restore, w, cx)));
+    cx.run_until_parked();
+    set_field(&desk, cx, "words", "paper test");
+    cx.update(|w, cx| {
+        desk.read(cx).fields["words"]
+            .clone()
+            .update(cx, |field, cx| field.focus(w, cx));
+        cx.write_to_clipboard(ClipboardItem::new_string("previous".into()));
+    });
+    cx.dispatch_action(SelectAll);
+    cx.dispatch_action(Copy);
+    cx.dispatch_action(Cut);
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("previous")
+        );
+        assert_eq!(desk.read(cx).value("words", cx), "paper test");
+    });
+}
+
+#[gpui::test]
+fn upgrade_existing_vault_with_the_original_paper(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let words = format!("{}art", "abandon ".repeat(23));
+    let id = Recovery::from_paper(&words).unwrap().fingerprint();
+    fs::write(
+        dir.path().join(format!("{id}.profile")),
+        include_bytes!("../../../testdata/identity/legacy-v1.profile"),
+    )
+    .unwrap();
+    let launch = Launch {
+        file: None,
+        home: Some(dir.path().into()),
+        identity: Some(id.clone()),
+        stdout: false,
+    };
+    let (view, cx) = desk(cx, launch);
+    cx.simulate_resize(size(px(1000.), px(1000.)));
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(Screen::Restore, w, cx);
+            v.vault = true;
+        })
+    });
+    cx.run_until_parked();
+    set_field(&view, cx, "name", "Replacement");
+    set_field(&view, cx, "words", &words);
+    set_field(&view, cx, "pass", "public fixture");
+    set_field(&view, cx, "repeat", "public fixture");
+    click(cx, "enrollment-next");
+    click(cx, "enroll");
+    cx.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .error
+                .as_deref()
+                .is_some_and(|s| s.contains("new profile folder"))
+        )
+    });
+    assert_eq!(
+        fs::read(dir.path().join(format!("{id}.profile"))).unwrap(),
+        include_bytes!("../../../testdata/identity/legacy-v1.profile")
+    );
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::Identity, w, cx)));
+    cx.run_until_parked();
+    click(cx, "upgrade-encryption");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::Upgrade && v.vault);
+        assert_eq!(v.value("name", cx), "Upgrade fixture");
+        assert!(!v.fields.contains_key("lost-device") && !v.fields.contains_key("repeat"));
+    });
+    set_field(&view, cx, "words", &words);
+    set_field(&view, cx, "pass", "public fixture");
+    click(cx, "enrollment-next");
+    click(cx, "enroll");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::Identity, "{:?}", v.error);
+        assert!(v.restored.is_none() && v.enrollment.is_none());
+        let card = &v.profile().unwrap().card;
+        assert_eq!(card.fingerprint(), id);
+        assert!(!card.needs_encryption_upgrade());
+    });
+}
+
+#[gpui::test]
+fn offline_company_policy_cross_client_recovery(tcx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("profiles");
+    let words = format!("{}art", "abandon ".repeat(23));
+    let company = Recovery::from_paper(&words).unwrap();
+    let vault = Profile::create(
+        &home,
+        "Company Recovery",
+        &company,
+        Some("test vault".into()),
+    )
+    .unwrap();
+    let alice = Profile::create(
+        &home,
+        "Alice",
+        &Recovery::derive(&core::new_phrase().unwrap()).unwrap(),
+        Some("test vault".into()),
+    )
+    .unwrap();
+    let card = vault
+        .introduction(&vault.unlock(Some("test vault".into())).unwrap())
+        .unwrap();
+    alice.import(&card, None).unwrap();
+    alice
+        .confirm_device("Company Recovery", vault.card.head())
+        .unwrap();
+    let launch = Launch {
+        home: Some(home.clone()),
+        identity: Some(company.fingerprint()),
+        file: None,
+        stdout: false,
+    };
+    let (view, cx) = desk(tcx, launch);
+    cx.simulate_resize(size(px(1000.), px(1000.)));
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::IssuePolicy, w, cx)));
+    cx.run_until_parked();
+    set_field(&view, cx, "authority-words", &words);
+    set_field(&view, cx, "revision", "1");
+    click(cx, "issue-policy");
+    let policy = dir.path().join("company.policy");
+    save_to(cx, &policy);
+    assert_eq!(
+        core::CompanyPolicy::verify(&fs::read(&policy).unwrap())
+            .unwrap()
+            .issuer,
+        company.fingerprint()
+    );
+
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.active = Some(alice.card.fingerprint().into());
+            v.navigate(Screen::CompanyPolicy, w, cx);
+            v.preview_policy(policy, company.fingerprint(), w, cx);
+        })
+    });
+    cx.run_until_parked();
+    click(cx, "install-policy");
+    let project = dir.path().join("Project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("design.txt"), b"design for the recovery drill").unwrap();
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            assert!(
+                v.profile().unwrap().company_policy().is_some(),
+                "{:?}",
+                v.error
+            );
+            v.navigate(Screen::Home, w, cx);
+            v.drop_paths(std::slice::from_ref(&project), w, cx);
+        })
+    });
+    cx.run_until_parked();
+    set_field(&view, cx, "pass", "test vault");
+    click(cx, "file-action");
+    let desktop_archive = dir.path().join("desktop.moose");
+    save_to(cx, &desktop_archive);
+    let incoming = desktop_archive;
+    #[cfg(unix)]
+    let incoming = if let Some(binary) = std::env::var_os("MOOSEOFT_TEST_CLI") {
+        // CI supplies its just-built CLI to exercise both actual entry points.
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/review_terminal.py");
+        let cli_archive = dir.path().join("cli.moose");
+        let result = std::process::Command::new("python3")
+            .arg("-B")
+            .arg(script)
+            .arg(binary)
+            .arg("--company-exchange")
+            .arg(&home)
+            .arg(alice.card.fingerprint())
+            .arg(&incoming)
+            .arg(&project)
+            .arg(&cli_archive)
+            .status()
+            .unwrap();
+        assert!(result.success());
+        cli_archive
+    } else {
+        incoming
+    };
+    let fresh = Launch {
+        home: Some(dir.path().join("clean-desktop")),
+        file: Some(incoming),
+        identity: None,
+        stdout: false,
+    };
+    let (view, cx) = desk(tcx, fresh);
+    cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.draft.key = KeySource::Paper;
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    set_field(&view, cx, "words", &words);
+    click(cx, "file-action");
+    let restored = dir.path().join("restored-desktop");
+    click(cx, "review-save");
+    save_to(cx, &restored);
+    assert_eq!(
+        fs::read(restored.join("design.txt")).unwrap(),
+        fs::read(project.join("design.txt")).unwrap()
+    );
+}
+
+#[gpui::test]
+fn protect_for_a_fresh_identity_after_retiring_the_policy_issuer(tcx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("profiles");
+    let words = format!("{}art", "abandon ".repeat(23));
+    let original = Recovery::from_paper(&words).unwrap();
+    let pass = || Some("test vault".into());
+    let mut old = Profile::create(&home, "Original issuer", &original, pass()).unwrap();
+    let previous = original.sign_company_policy(&old.card, 7).unwrap();
+    old.install_company_policy(&previous, &original.fingerprint())
+        .unwrap();
+    let issuer = Recovery::derive(&core::new_phrase().unwrap()).unwrap();
+    let employee = Recovery::derive(&core::new_phrase().unwrap()).unwrap();
+    let mut fresh = Profile::create(&home, "Fresh profile", &employee, pass()).unwrap();
+    let next = issuer.sign_company_policy(&fresh.card, 1).unwrap();
+    fresh
+        .install_company_policy(&next, &issuer.fingerprint())
+        .unwrap();
+
+    let launch = Launch {
+        home: Some(home.clone()),
+        identity: Some(original.fingerprint()),
+        file: None,
+        stdout: false,
+    };
+    let (view, cx) = desk(tcx, launch);
+    cx.simulate_resize(size(px(1100.), px(1300.)));
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::Exposed, w, cx)));
+    cx.run_until_parked();
+    click(cx, "confirm-exposure");
+    cx.update(|_, cx| {
+        let desktop = view.read(cx);
+        assert!(desktop.screen == Screen::Identity);
+        assert!(
+            desktop
+                .info
+                .as_ref()
+                .unwrap()
+                .contains("new company policy authority")
+        );
+    });
+
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata");
+    let archive = fixture.join("packages/signed-v1.moose");
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(Screen::File(Mode::Open), w, cx);
+            v.selected_file(archive, cx);
+            v.draft.key = KeySource::Paper;
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    set_field(&view, cx, "words", &words);
+    click(cx, "file-action");
+    click(cx, "protect-copy");
+    cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.copy_target = Some(employee.fingerprint());
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    set_field(&view, cx, "replacement-authority", &issuer.fingerprint());
+    set_field(&view, cx, "copy-pass", "test vault");
+    click(cx, "save-personal");
+    let output = dir.path().join("desktop.moose");
+    save_to(cx, &output);
+    let reader = ReaderIdentity::recovery(&employee, None).unwrap();
+    let expected = fs::read(fixture.join("age/message.txt")).unwrap();
+    let check = |path: &Path| {
+        let mut bytes = Vec::new();
+        reader
+            .decrypt(
+                fs::File::open(path).unwrap(),
+                core::Destination::Stream(&mut bytes),
+                |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(bytes, expected);
+    };
+    check(&output);
+    #[cfg(unix)]
+    if let Some(binary) = std::env::var_os("MOOSEOFT_TEST_CLI") {
+        let output = dir.path().join("cli.moose");
+        let result = std::process::Command::new("python3")
+            .arg("-B")
+            .arg(fixture.join("../tests/review_terminal.py"))
+            .arg(binary)
+            .arg("--authority-copy")
+            .arg(&home)
+            .arg(employee.fingerprint())
+            .arg(issuer.fingerprint())
+            .arg(&output)
+            .status()
+            .unwrap();
+        assert!(result.success());
+        check(&output);
+    }
 }

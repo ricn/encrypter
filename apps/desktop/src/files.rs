@@ -47,7 +47,7 @@ impl FileKey {
     ) -> Result<std::sync::Arc<Recovery>> {
         let owner = match owner {
             Some(owner) => owner,
-            None => std::sync::Arc::new(Recovery::derive(&core::parse_phrase(words)?)?),
+            None => std::sync::Arc::new(Recovery::from_paper(words)?),
         };
         ensure!(
             expected.is_none_or(|id| id == owner.fingerprint()),
@@ -148,7 +148,8 @@ impl Desktop {
         let mode = self.mode;
         if mode == Mode::Share {
             ensure!(
-                !self.draft.recipients.is_empty(),
+                !self.draft.recipients.is_empty()
+                    || self.profile().is_some_and(|p| p.company_policy().is_some()),
                 "Choose at least one verified contact."
             );
         }
@@ -186,7 +187,7 @@ impl Desktop {
         let name = match mode {
             Mode::RawDecrypt => "opened-file",
             Mode::RawEncrypt => "parcel.age",
-            _ => "parcel.moose.age",
+            _ => "parcel.moose",
         };
         if self.stdout.is_some() {
             self.write_file(None, w, cx);
@@ -216,7 +217,7 @@ impl Desktop {
         let pass = self.pass(cx);
         let limit = self.limit;
         let profile = if matches!(mode, Mode::Protect | Mode::Share) {
-            Some(self.active_profile()?)
+            Some(self.reviewed_profile(self.active.as_deref().context("Choose an identity.")?)?)
         } else {
             None
         };
@@ -244,7 +245,16 @@ impl Desktop {
             ensure!(!keys.is_empty(), "Enter at least one public age recipient.");
             keys
         } else if mode == Mode::Share {
-            self.draft.recipients.iter().cloned().collect()
+            let mut selected: Vec<_> = self.draft.recipients.iter().cloned().collect();
+            // The Share picker can contain just its locked company recipient.
+            if let Some(p) = &profile
+                && let Some(policy) = p.company_policy()
+                && selected.is_empty()
+                && policy.recipient != p.card.fingerprint()
+            {
+                selected.push(policy.recipient.clone());
+            }
+            selected
         } else {
             Vec::new()
         };
@@ -328,11 +338,39 @@ impl Desktop {
         });
         Ok(())
     }
+    pub fn write_personal(&mut self, path: PathBuf, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.copy_target.clone() else {
+            return;
+        };
+        let profile = self.reviewed_profile(&target);
+        let authority = self
+            .fields
+            .remove("replacement-authority")
+            .map(|s| s.read(cx).value().to_string());
+        let pass = self
+            .fields
+            .remove("copy-pass")
+            .map(|s| SecretString::from(s.read(cx).value().to_string()));
+        let Some(mut file) = self.staged.take() else {
+            return;
+        };
+        self.job("Protecting your personal copy…", w, cx, move || {
+            let result = (|| {
+                let profile = profile?;
+                file.protect_for(&profile, &profile.unlock(pass)?, &path, authority.as_deref(), |_| Ok(()))
+            })();
+            Ok((file,path,result))
+        }, |v,(file,path,result),_,cx| match result {
+            Ok(()) => v.completed("Personal copy protected", "Your fresh identity signed this archive and holds its reading and recovery keys.".into(), Some(path)),
+            Err(e) => { v.staged = Some(file); v.screen = Screen::Review; v.set_error(e,cx); }
+        });
+    }
+
     pub fn export_review(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(file) = &self.staged else { return };
         let archive = self.mode == Mode::Archive;
         let suggested = if archive {
-            "restored.moose.age"
+            "restored.moose"
         } else {
             file.report().name.as_str()
         }
