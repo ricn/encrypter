@@ -10,18 +10,12 @@ fn protected_parent(dir: &Dir) -> Result<bool> {
     let stat = fstat(dir)?;
     let trusted_owner = stat.st_uid == geteuid().as_raw() || stat.st_uid == 0;
     let protected_entries = stat.st_mode & 0o022 == 0 || stat.st_mode & 0o1000 != 0;
-    if !trusted_owner || !protected_entries {
-        return Ok(false);
-    }
+    let protected = trusted_owner && protected_entries;
     #[cfg(target_vendor = "apple")]
-    {
-        if rustix::fs::fstatfs(dir)?.f_flags & libc::MNT_IGNORE_OWNERSHIP as u32 != 0 {
-            return Ok(false);
-        }
-        no_extended_acl(dir)
-    }
-    #[cfg(not(target_vendor = "apple"))]
-    Ok(true)
+    let protected = protected
+        && rustix::fs::fstatfs(dir)?.f_flags & libc::MNT_IGNORE_OWNERSHIP as u32 == 0
+        && no_extended_acl(dir)?;
+    Ok(protected)
 }
 
 // Darwin ACLs can grant delete-child rights or inheritable access beyond the mode bits.
