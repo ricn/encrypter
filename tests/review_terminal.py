@@ -231,6 +231,77 @@ def cli_device_code(cli):
     return re.search(rb"(?m)^Device code  ([0-9a-f]{64})$", details)[1]
 
 
+def check_recovery_confirmation(binary, directory, fixture):
+    vector = json.loads((fixture / "identity/recovery-v1.json").read_text())
+    fingerprint = vector["fingerprint"]
+    paper = (b"24 English recovery words: ", vector["mnemonic"].encode())
+    home = Path(directory) / "upgrade"
+    home.mkdir()
+    cli = [binary, "--home", home]
+    profile = home / f"{fingerprint}.profile"
+    legacy = (fixture / "identity/legacy-v1.profile").read_bytes()
+    profile.write_bytes(legacy)
+    old_name = subprocess.check_output(cli + ["identity", "show"]).splitlines()[0]
+    old_device = cli_device_code(cli)
+
+    def check_target(prompt):
+        compact = prompt.replace(b" ", b"")
+        assert fingerprint.encode() in compact and old_device in compact and old_name in prompt, prompt
+        return b"no"
+
+    recover = cli + ["identity", "recover", "--name", "Upgraded device", "--vault"]
+    question = b"Type yes to upgrade this installation: "
+    run_prompted(recover, [paper, (question, check_target)], expected_status=1, redirect_stderr=True)
+    assert profile.read_bytes() == legacy
+    run_prompted(recover, [paper, (question, b"yes"), (b"Vault passphrase: ", b"public fixture")],
+                 redirect_stderr=True)
+    assert cli_device_code(cli) != old_device
+
+    def check_paper(prompt):
+        assert fingerprint.encode() in prompt.replace(b" ", b""), prompt
+        return b"no"
+
+    empty = Path(directory) / "fresh-enrollment"
+    run_prompted([binary, "--home", empty, "identity", "recover", "--name", "Fresh", "--vault"],
+                 [paper, (b"Type yes to enroll a replacement: ", check_paper)],
+                 expected_status=1, redirect_stderr=True)
+    assert not list(empty.glob("*.profile"))
+
+
+def check_company_retirement_exit_status(binary, directory, fixture):
+    vector = json.loads((fixture / "identity/recovery-v1.json").read_text())
+    issuer = [binary, "--home", Path(directory) / "issuer"]
+    custodian = [binary, "--home", Path(directory) / "custodian"]
+    passphrase = b"disposable test vault"
+    # Distinct public BIP39 fixtures keep the issuer and recovery-recipient branches independent.
+    for cli, name, words in [(issuer, "Issuer", vector["mnemonic"].encode()),
+                             (custodian, "Custodian", b"zoo " * 23 + b"vote")]:
+        run_prompted(cli + ["identity", "recover", "--name", name, "--vault"], [
+            (b"24 English recovery words: ", words), (b"Type yes to enroll a replacement: ", b"yes"),
+            (b"Choose a vault passphrase: ", passphrase), (b"Repeat the vault passphrase: ", passphrase),
+        ])
+    card = Path(directory) / "custodian.contact"
+    run_prompted(custodian + ["contact", "export", "--out", card], [(b"Vault passphrase: ", passphrase)])
+    subprocess.run(issuer + ["contact", "import", card], check=True, capture_output=True)
+    subprocess.run(issuer + ["contact", "verify", "Custodian", "--device-code", cli_device_code(custodian)],
+                   check=True, capture_output=True)
+    policy = Path(directory) / "company.policy"
+    run_prompted(issuer + ["policy", "issue", "--recipient", "Custodian", "--revision", "1", "--out", policy],
+                 [(b"24 English recovery words: ", vector["mnemonic"].encode())])
+    for cli, guidance in [(issuer, b"new company policy authority"), (custodian, b"new recovery recipient")]:
+        subprocess.run(cli + ["policy", "install", policy, "--authority", vector["fingerprint"]],
+                       check=True, capture_output=True)
+        command = cli + ["identity", "exposed"]
+        question = b"before setting up a replacement company policy? Type yes: "
+        run_prompted(command, [(question, b"no")], expected_status=1)
+        assert b"Archive-only" not in subprocess.check_output(cli + ["identity", "show"])
+        identities = subprocess.check_output(cli + ["identity", "list"])
+        output = run_prompted(command, [(question, b"yes")])
+        assert guidance in output, output
+        assert b"Archive-only" in subprocess.check_output(cli + ["identity", "show"])
+        assert subprocess.check_output(cli + ["identity", "list"]) == identities
+
+
 def authority_copy(binary, fixture, home, target, issuer, out):
     vector = json.loads((fixture / "identity/recovery-v1.json").read_text())
     run_prompted([binary, "--home", home, "--identity", vector["fingerprint"], "decrypt",
@@ -280,5 +351,7 @@ if __name__ == "__main__":
             check_export(binary, home, fixture, answer)
         check_fixed_signed_recovery(binary, home, fixture)
         check_trusted_legacy_archive(binary, home, fixture)
+        check_recovery_confirmation(binary, home, fixture)
+        check_company_retirement_exit_status(binary, home, fixture)
         check_collection(binary, home, fixture)
         check_exposed_words(binary, home, fixture)

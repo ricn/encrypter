@@ -140,7 +140,8 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
                 "Old identity retired locally. Ask contacts to retire its fingerprint. Old copies can still be opened with the exposed words."
             );
             if let Some(steps) = steps {
-                anyhow::bail!("{steps}");
+                eprintln!("{steps}");
+                return Ok(());
             }
             let owner = terminal::create_owner()?;
             let fresh = old.create_after_exposure(
@@ -170,14 +171,16 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
                 out.as_deref() != Some(Path::new("-")),
                 "choose a new archive file path"
             );
-            let owner = terminal::recover_owner()?;
+            let owner = terminal::read_paper()?;
+            let fingerprint = owner.fingerprint();
             if let Some(id) = active_id {
                 ensure!(
-                    owner.fingerprint() == id,
+                    fingerprint == id,
                     "recovered fingerprint differs from --identity"
                 );
             }
-            let existing = Profile::find(home, &owner.fingerprint())?;
+            let existing = Profile::find(home, &fingerprint)?;
+            let recovered = format!("Recovered fingerprint  {}", terminal::grouped(&fingerprint));
             let pass = if let Some(old) = &existing {
                 ensure!(
                     old.card.needs_encryption_upgrade(),
@@ -187,7 +190,13 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
                     replaces.is_none(),
                     "For a lost device, recover in a new profile folder."
                 );
-                terminal::confirm(
+                terminal::confirm_target(
+                    io::stderr(),
+                    &format!(
+                        "{recovered}\nInstalled profile  {}\nCurrent device code  {}",
+                        old.card.state().name,
+                        terminal::grouped(old.card.head())
+                    ),
                     "This in-place upgrade keeps this device’s plain age address. To replace a lost device, recover in a new folder with --home. Compare with your paper fingerprint. Type yes to upgrade this installation: ",
                 )?;
                 if old.is_vault() {
@@ -196,7 +205,9 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
                     terminal::new_vault(enroll.vault)?
                 }
             } else {
-                terminal::confirm(
+                terminal::confirm_target(
+                    io::stderr(),
+                    &recovered,
                     "Compare with your paper fingerprint. Type yes to enroll a replacement: ",
                 )?;
                 terminal::new_vault(enroll.vault)?

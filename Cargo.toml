@@ -3,6 +3,11 @@ members = ["crates/*", "apps/cli", "apps/desktop"]
 default-members = ["apps/cli"]
 resolver = "3"
 
+[patch.crates-io]
+# GPUI's zed-async-tar requires xattr 0.2, which uses the removed libc::ENOATTR on Linux.
+# Drop this compatibility package once zed-async-tar accepts xattr 1.x.
+xattr = { path = "compat/xattr-0.2" }
+
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
