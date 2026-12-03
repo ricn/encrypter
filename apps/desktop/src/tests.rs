@@ -414,6 +414,75 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn signed_share_reads_the_file_opened_at_selection(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let pass = || Some("temporary fixture vault".into());
+    let profile = |name| {
+        Profile::create(
+            dir.path(),
+            name,
+            &Recovery::derive(&core::new_phrase().unwrap()).unwrap(),
+            pass(),
+        )
+        .unwrap()
+    };
+    let alice = profile("Alice");
+    let bob = profile("Bob");
+    let device = bob.unlock(pass()).unwrap();
+    alice
+        .import(&bob.introduction(&device).unwrap(), None)
+        .unwrap();
+    alice
+        .confirm_device(bob.card.fingerprint(), bob.card.head())
+        .unwrap();
+    bob.import(
+        &alice.introduction(&alice.unlock(pass()).unwrap()).unwrap(),
+        None,
+    )
+    .unwrap();
+    bob.confirm_device(alice.card.fingerprint(), alice.card.head())
+        .unwrap();
+    let input = dir.path().join("forecast.txt");
+    fs::write(&input, b"Selected forecast").unwrap();
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(dir.path().into()),
+            identity: Some(alice.card.fingerprint().into()),
+            file: None,
+            stdout: false,
+        },
+    );
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(Screen::File(Mode::Share), w, cx);
+            v.draft.recipients.insert(bob.card.fingerprint().into());
+            v.set_inputs(vec![input.clone()], w, cx);
+        })
+    });
+    cx.run_until_parked();
+    set_field(&view, cx, "pass", "temporary fixture vault");
+    fs::rename(&input, dir.path().join("moved.txt")).unwrap();
+    fs::write(&input, b"Replacement forecast").unwrap();
+    click(cx, "file-action");
+    let archive = dir.path().join("shared.moose.age");
+    save_to(cx, &archive);
+    let mut received = Vec::new();
+    ReaderIdentity::daily(&bob, &device)
+        .unwrap()
+        .decrypt(
+            fs::File::open(archive).unwrap(),
+            core::Destination::Stream(&mut received),
+            |report| {
+                assert_eq!(report.name, "forecast.txt");
+                report.require_verified()
+            },
+        )
+        .unwrap();
+    assert_eq!(received, b"Selected forecast");
+}
+
+#[gpui::test]
 fn raw_age_round_trip_with_no_profile(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let words = format!("{}art", "abandon ".repeat(23));
@@ -800,6 +869,55 @@ fn paper_entry_keeps_copy_and_cut_off_the_clipboard(cx: &mut TestAppContext) {
         );
         assert_eq!(desk.read(cx).value("words", cx), "paper test");
     });
+}
+
+#[gpui::test]
+fn vault_fields_block_copy_and_cut_and_accept_paste(cx: &mut TestAppContext) {
+    use gpui::ClipboardItem;
+    use gpui_component::input::{Copy, Cut, Paste, SelectAll};
+    let temp = tempfile::tempdir().unwrap();
+    let (desk, cx) = desk(
+        cx,
+        Launch {
+            home: Some(temp.path().into()),
+            file: None,
+            identity: None,
+            stdout: false,
+        },
+    );
+    cx.update(|w, cx| {
+        desk.update(cx, |v, cx| {
+            v.navigate(Screen::Create, w, cx);
+            v.vault = true;
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    for key in ["pass", "repeat"] {
+        set_field(&desk, cx, key, "disposable secret");
+        cx.update(|w, cx| {
+            desk.read(cx).fields[key]
+                .clone()
+                .update(cx, |input, cx| input.focus(w, cx));
+            cx.write_to_clipboard(ClipboardItem::new_string("manager value".into()));
+        });
+        cx.dispatch_action(SelectAll);
+        cx.dispatch_action(Copy);
+        cx.dispatch_action(Cut);
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("manager value")
+            );
+            assert_eq!(desk.read(cx).value(key, cx), "disposable secret");
+        });
+        cx.dispatch_action(Paste);
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(desk.read(cx).value(key, cx), "manager value"));
+    }
 }
 
 #[gpui::test]

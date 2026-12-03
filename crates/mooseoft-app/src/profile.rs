@@ -4,11 +4,10 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use mooseoft_identity::{Credentials, check_hex};
-use mooseoft_platform::{Protected, lock_home};
+use mooseoft_platform::{Protected, lock_home, open_home, open_state};
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, File},
-    io::Write,
+    fs::File,
     path::{Path, PathBuf},
 };
 use zeroize::Zeroizing;
@@ -35,6 +34,8 @@ struct Stored {
     replacement: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     company_policy: Option<EnrollmentPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    self_retirement: Option<Retirement>,
     credentials: Protected,
     sealed_reading_key: Vec<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -124,14 +125,50 @@ impl UnavailableProfile {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod enrollment;
+
+fn lock_profile_home(home: &Path) -> Result<File> {
+    let guard = lock_home(home)?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    enrollment::reconcile(home).context("could not finish the pending native enrollment")?;
+    Ok(guard)
+}
+
 impl Profile {
     pub fn company_policy(&self) -> Option<&CompanyPolicy> {
         self.company_policy.as_ref()
     }
 
-    pub(crate) fn check_current_policy(&self) -> Result<()> {
+    pub(crate) fn self_retirement(&self) -> Result<Option<Retirement>> {
+        Ok(read_stored(&self.path())?.self_retirement)
+    }
+
+    /// Caller holds the home lock. Persist the restrictive result before the contact book.
+    pub(crate) fn record_self_retirement(&self, retirement: Retirement) -> Result<()> {
+        let path = self.path();
+        let mut stored = read_stored(&path)?;
         ensure!(
-            read_stored(&self.path())?.policy()? == self.company_policy,
+            stored.evidence == hex::encode(self.card.evidence()),
+            "device changed; reopen the profile"
+        );
+        if stored.self_retirement != Some(retirement)
+            && stored.self_retirement != Some(Retirement::ExposedIdentity)
+        {
+            stored.self_retirement = Some(retirement);
+            mooseoft_platform::replace_state(&path, &stored.encode()?)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_current_policy(&self) -> Result<()> {
+        let current = read_stored(&self.path())?;
+        ensure!(
+            current.evidence == hex::encode(self.card.evidence()),
+            "device changed; reopen the profile"
+        );
+        ensure!(
+            current.policy()? == self.company_policy,
             "company recovery policy changed; reopen the profile and review the current recipient"
         );
         Ok(())
@@ -147,7 +184,7 @@ impl Profile {
             authority.fingerprint() == self.card.fingerprint(),
             "the policy authority words must match the selected identity"
         );
-        let _lock = lock_home(&self.home)?;
+        let _lock = lock_profile_home(&self.home)?;
         let book = self.signing_contacts()?;
         let card = match recipient {
             Some(who) => {
@@ -167,7 +204,7 @@ impl Profile {
             policy.issuer == parse_fingerprint(trusted_issuer)?,
             "policy signer differs from the independently supplied authority fingerprint"
         );
-        let _lock = lock_home(&self.home)?;
+        let _lock = lock_profile_home(&self.home)?;
         let path = self.path();
         let mut stored = read_stored(&path)?;
         ensure!(
@@ -232,7 +269,7 @@ impl Profile {
         vault: Option<SecretString>,
         lost_device: Option<&str>,
     ) -> Result<Self> {
-        let _lock = lock_home(home)?;
+        let _lock = lock_profile_home(home)?;
         ensure!(
             !profile_path(home, &owner.fingerprint()).try_exists()?,
             "This identity already exists in this folder. For a lost device, recover in a new profile folder using --home."
@@ -267,7 +304,7 @@ impl Profile {
         owner: &Recovery,
         vault: Option<SecretString>,
     ) -> Result<Self> {
-        let _lock = lock_home(&self.home)?;
+        let _lock = lock_profile_home(&self.home)?;
         ensure!(
             self.contacts()?
                 .by_root(self.card.fingerprint())
@@ -304,8 +341,8 @@ impl Profile {
         owner: &Recovery,
         vault: Option<SecretString>,
     ) -> Result<Self> {
-        let _lock = lock_home(&self.home)?;
-        let old = Self::load(&self.home, &owner.fingerprint())?;
+        let _lock = lock_profile_home(&self.home)?;
+        let old = Self::load_locked(&self.home, &owner.fingerprint())?;
         ensure!(
             old.card.head() == self.card.head(),
             "The device changed. Reopen its profile to upgrade."
@@ -344,28 +381,51 @@ impl Profile {
         let bytes = Zeroizing::new(serde_json::to_vec(device.credentials())?);
         // Each enrollment has a fresh random generation, including words-only restores.
         let sealed_reading_key = device.seal_reading_key()?;
-        let protected = Protected::seal(&store_id(&card), &bytes, vault)?;
-        let mut stored = Stored {
-            evidence: hex::encode(card.evidence()),
-            replacement: replacement.as_ref().map(hex::encode),
-            company_policy,
-            credentials: protected,
-            sealed_reading_key,
-            system_retirement: replacement.as_ref().map(|_| match previous {
-                Some(old) if old.protected.is_system_entry() => {
-                    SystemRetirement::Pending(hex::encode(old.card.evidence()))
-                }
-                _ => SystemRetirement::Complete,
-            }),
-        };
-        let bytes = stored.encode()?;
-        if previous.is_some() {
-            mooseoft_platform::replace_state(&path, &bytes)?;
-            stored.finish_cleanup(&path, &card, replacement.as_deref(), Protected::remove_system_entry)
-                .context("The upgrade is saved. Unlock the system secret store and reopen the device to finish retiring its previous credentials.")?;
-        } else {
-            publish(&path, |f| Ok(f.write_all(&bytes)?))?;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let external = vault.is_none();
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if external {
+            enrollment::begin(home, &card)?;
         }
+        let publish_profile = || -> Result<Stored> {
+            let protected = Protected::seal(&store_id(&card), &bytes, vault)?;
+            #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+            native_tests::interrupt_at("after native seal");
+            let mut stored = Stored {
+                evidence: hex::encode(card.evidence()),
+                replacement: replacement.as_ref().map(hex::encode),
+                company_policy,
+                self_retirement: None,
+                credentials: protected,
+                sealed_reading_key,
+                system_retirement: replacement.as_ref().map(|_| match previous {
+                    Some(old) if old.protected.is_system_entry() => {
+                        SystemRetirement::Pending(hex::encode(old.card.evidence()))
+                    }
+                    _ => SystemRetirement::Complete,
+                }),
+            };
+            let bytes = stored.encode()?;
+            if previous.is_some() {
+                mooseoft_platform::replace_state(&path, &bytes)?;
+                stored.finish_cleanup(&path, &card, replacement.as_deref(), Protected::remove_system_entry)
+                .context("The upgrade is saved. Unlock the system secret store and reopen the device to finish retiring its previous credentials.")?;
+            } else {
+                mooseoft_platform::create_state(&path, &bytes)?;
+            }
+            Ok(stored)
+        };
+        let result = publish_profile();
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if external {
+            enrollment::reconcile(home).with_context(|| match &result {
+                Ok(_) => "profile saved; reopen the profile to finish native enrollment".to_owned(),
+                Err(error) => format!(
+                    "enrollment failed ({error:#}); reopen this home to finish credential cleanup"
+                ),
+            })?;
+        }
+        let stored = result?;
         Ok(Self {
             card,
             replacement,
@@ -391,18 +451,23 @@ impl Profile {
 
     pub fn discover(home: &Path) -> Result<ProfileInventory> {
         let mut inventory = ProfileInventory::default();
-        let entries = match fs::read_dir(home) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(inventory),
-            entries => entries?,
+        let dir = match open_home(home, false) {
+            Err(e) if is_missing(&e) => return Ok(inventory),
+            result => result?,
         };
-        for entry in entries {
-            let path = entry?.path();
+        // Looking at an empty default home must leave it eligible for legacy migration.
+        if dir.entries()?.next().transpose()?.is_none() {
+            return Ok(inventory);
+        }
+        let _lock = lock_profile_home(home)?;
+        for entry in dir.entries()? {
+            let path = home.join(entry?.file_name());
             if path.extension().is_some_and(|e| e == "profile") {
                 let result = path
                     .file_stem()
                     .and_then(|s| s.to_str())
                     .context("invalid profile filename")
-                    .and_then(|id| Self::load(home, id));
+                    .and_then(|id| Self::load_locked(home, id));
                 match result {
                     Ok(profile) => inventory.available.push(profile),
                     Err(error) => inventory
@@ -420,6 +485,20 @@ impl Profile {
 
     pub fn load(home: &Path, id: &str) -> Result<Self> {
         check_hex::<32>(id)?;
+        if open_home(home, false)?
+            .entries()?
+            .next()
+            .transpose()?
+            .is_none()
+        {
+            return Err(std::io::Error::from(std::io::ErrorKind::NotFound).into());
+        }
+        let _lock = lock_profile_home(home)?;
+        Self::load_locked(home, id)
+    }
+
+    pub(crate) fn load_locked(home: &Path, id: &str) -> Result<Self> {
+        check_hex::<32>(id)?;
         let stored = read_stored(&profile_path(home, id))?;
         let evidence = hex::decode(&stored.evidence)?;
         let card = Card::verify(&evidence)?;
@@ -428,7 +507,7 @@ impl Profile {
             card.replaced_device(proof)?;
         }
         ensure!(card.fingerprint() == id, "profile fingerprint mismatch");
-        Ok(Self {
+        let profile = Self {
             card,
             replacement,
             company_policy: stored.policy()?,
@@ -436,7 +515,19 @@ impl Profile {
             sealed_reading_key: stored.sealed_reading_key,
             system_retirement: stored.system_retirement,
             home: home.into(),
-        })
+        };
+        // Carry forward retirements recorded by clients that stored them only in the book.
+        if stored.self_retirement.is_none() {
+            profile.migrate_self_retirement()?;
+        }
+        Ok(profile)
+    }
+
+    pub(crate) fn find_locked(home: &Path, id: &str) -> Result<Option<Self>> {
+        match Self::load_locked(home, id) {
+            Err(e) if is_missing(&e) => Ok(None),
+            result => result.map(Some),
+        }
     }
 
     pub fn find(home: &Path, id: &str) -> Result<Option<Self>> {
@@ -473,7 +564,7 @@ impl Profile {
         if matches!(self.system_retirement, Some(SystemRetirement::Pending(_)))
             || self.may_have_old_system_entry()
         {
-            let _lock = lock_home(&self.home)?;
+            let _lock = lock_profile_home(&self.home)?;
             let path = self.path();
             let mut stored = read_stored(&path)?;
             ensure!(
@@ -526,8 +617,14 @@ impl Profile {
     }
 }
 
+pub(crate) fn is_missing(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
 fn read_stored(path: &Path) -> Result<Stored> {
-    let bytes = bounded_read(File::open(path)?, 192 * 1024)?;
+    let bytes = bounded_read(open_state(path)?, 192 * 1024)?;
     let version = PROFILE_V1.read_version(&bytes)?;
     let format = if version == 2 {
         MANAGED_PROFILE_V2
@@ -565,7 +662,7 @@ mod tests {
         ))?;
         let owner = Recovery::from_paper(vector["mnemonic"].as_str().unwrap())?;
         let path = profile_path(home.path(), &owner.fingerprint());
-        fs::write(
+        std::fs::write(
             &path,
             include_bytes!("../../../testdata/identity/legacy-v1.profile"),
         )?;

@@ -28,7 +28,7 @@ impl Desktop {
                 w,
                 cx,
             );
-            Some(field("Vault passphrase", &input))
+            Some(secret_field("Vault passphrase", &input))
         } else {
             None
         }
@@ -264,7 +264,7 @@ impl Desktop {
             }
             if upgrading {
                 if self.vault {
-                    form = form.child(field(
+                    form = form.child(secret_field(
                         "Existing vault passphrase",
                         &self.input("pass", "Passphrase", true, w, cx),
                     ));
@@ -285,11 +285,11 @@ impl Desktop {
                     }));
                 if self.vault {
                     form = form
-                        .child(field(
+                        .child(secret_field(
                             "New vault passphrase",
                             &self.input("pass", "Passphrase", true, w, cx),
                         ))
-                        .child(field(
+                        .child(secret_field(
                             "Confirm passphrase",
                             &self.input("repeat", "Enter it again", true, w, cx),
                         ));

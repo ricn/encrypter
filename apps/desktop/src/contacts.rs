@@ -135,9 +135,19 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let alias = self.value("alias", cx);
-        let inputs = self
-            .active_profile()
-            .and_then(|profile| Ok((profile, self.read_source(path, false, w, cx)?)));
+        let inputs = self.active_profile().and_then(|profile| {
+            Ok((
+                profile,
+                self.read_source(
+                    path.as_deref()
+                        .map(crate::files::open_regular)
+                        .transpose()?,
+                    false,
+                    w,
+                    cx,
+                )?,
+            ))
+        });
         let (profile, source) = match inputs {
             Ok(inputs) => inputs,
             Err(error) => {
@@ -301,7 +311,7 @@ impl Desktop {
                 .gap_4()
                 .child(self.identity_card(profile, cx))
                 .when(profile.is_vault(), |f| {
-                    f.child(field(
+                    f.child(secret_field(
                         "Vault passphrase",
                         &self.input("card-pass", "Unlock this identity", true, w, cx),
                     ))
