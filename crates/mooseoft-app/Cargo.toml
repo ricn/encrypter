@@ -21,3 +21,6 @@ serde_tuple.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dev-dependencies]
+aws-lc-rs.workspace = true

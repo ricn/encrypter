@@ -159,4 +159,10 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --release
 ```
 
+To exercise native credential cleanup, run the following with an unlocked macOS Keychain or an unlocked Linux Secret Service in your D-Bus session. Linux also needs `gdbus`. The test uses disposable account IDs, kills an upgrade worker on either side of credential removal, then reopens the device and verifies a signed file. It removes its test entries on completion.
+
+```sh
+cargo test --locked --release -p mooseoft-app --lib profile::native_tests::native_store_upgrade -- --ignored --exact --nocapture
+```
+
 The test suite includes the published identity vector, an archive from Go age, v1 signed file and collection fixtures, rejection of prototype signatures and unknown versions, and clean-home recovery. An independent interop test derives the ML-DSA root, opens current signed archives independently, opens earlier archives with Go age, and verifies contact and archive signatures using OpenSSL. CI runs the workspace tests on macOS, Windows and Linux and exchanges hybrid files with the reference age CLI, reads its classic files and rejects classic-only writes. [Identity profile](docs/formats/identity-v1.md) · [Signed package](docs/formats/package-v1.md) · [Threat model](docs/threat-model.md)

@@ -49,7 +49,11 @@ impl Stored {
             "Invalid system credential retirement"
         );
         mooseoft_platform::sync_parent(path)?;
+        #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+        native_tests::interrupt_at("before removal");
         remove(&store_id(&old))?;
+        #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+        native_tests::interrupt_at("after removal");
         self.system_retirement = Some(SystemRetirement::Complete);
         mooseoft_platform::replace_state(path, &PROFILE_V1.encode(self)?)
     }
@@ -351,6 +355,9 @@ fn profile_path(home: &Path, id: &str) -> PathBuf {
 fn store_id(card: &Card) -> String {
     format!("{}/{}", card.fingerprint(), card.state().generation)
 }
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod native_tests;
 
 #[cfg(test)]
 mod tests {

@@ -4583,6 +4583,7 @@ version = "0.1.0"
 dependencies = [
  "age",
  "anyhow",
+ "aws-lc-rs",
  "hex",
  "mooseoft-file",
  "mooseoft-identity",
