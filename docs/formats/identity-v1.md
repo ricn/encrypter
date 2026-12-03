@@ -35,6 +35,19 @@ The generation is a fresh random 16-byte identifier in hex. Each signing public 
 
 A replacement restored from paper starts a fresh generation and reading key. Root possession authenticates a branch. The owner shares the full head digest as the device code through an independently trusted channel. This digest commits to the root, generation and all device keys. Management transitions, scoped removals and linked-device history require a future membership profile.
 
+## Offline company recovery policy
+
+A company authority uses its paper-derived ML-DSA-87 root to sign the following canonical record with the v1 signed encoding. The authority can designate itself or a separately verified recovery contact.
+
+```text
+["mooseoft.company-recovery.v1", authority_root_public_bstr, revision,
+ recovery_root_fingerprint, recovery_recipient_sha256, recovery_display_name]
+```
+
+The revision is a positive unsigned 64-bit integer. The fingerprint and digest are canonical lowercase hex. The digest covers the canonical 1,665-byte signed-envelope paper recipient key. The display name follows the contact name rules. The installer verifies the signature, compares the derived authority fingerprint against an independently supplied pin, and checks the recovery identity and paper key against a verified contact. For the profile’s own identity it checks its enrolled membership directly. Later revisions must come from the pinned root. Reinstalling the same authenticated instructions is idempotent.
+
+Enrolled profiles use version 2 of the local profile envelope. Its required `company_policy` field stores the pinned authority fingerprint, accepted revision, and hex-encoded signed record. They must agree on every load. Personal profiles retain their v1 encoding. Earlier readers reject managed profile version 2. Managed writes resolve the recovery contact under the ordinary freshness, conflict and retirement rules. The signed archive uses the ordinary intended-recipient role and both current recipient wraps. An unchanged historical inner signature can only be rewrapped for company recovery if it already authorizes that recovery identity and key. Contact updates and policy installation share the publication lock.
+
 ## Offline contact exchange
 
 The authorized device signing key signs this array.

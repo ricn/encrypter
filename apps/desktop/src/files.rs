@@ -148,7 +148,8 @@ impl Desktop {
         let mode = self.mode;
         if mode == Mode::Share {
             ensure!(
-                !self.draft.recipients.is_empty(),
+                !self.draft.recipients.is_empty()
+                    || self.profile().is_some_and(|p| p.company_policy().is_some()),
                 "Choose at least one verified contact."
             );
         }
@@ -216,7 +217,7 @@ impl Desktop {
         let pass = self.pass(cx);
         let limit = self.limit;
         let profile = if matches!(mode, Mode::Protect | Mode::Share) {
-            Some(self.active_profile()?)
+            Some(self.reviewed_profile(self.active.as_deref().context("Choose an identity.")?)?)
         } else {
             None
         };
@@ -244,7 +245,16 @@ impl Desktop {
             ensure!(!keys.is_empty(), "Enter at least one public age recipient.");
             keys
         } else if mode == Mode::Share {
-            self.draft.recipients.iter().cloned().collect()
+            let mut selected: Vec<_> = self.draft.recipients.iter().cloned().collect();
+            // The Share picker can contain just its locked company recipient.
+            if let Some(p) = &profile
+                && let Some(policy) = p.company_policy()
+                && selected.is_empty()
+                && policy.recipient != p.card.fingerprint()
+            {
+                selected.push(policy.recipient.clone());
+            }
+            selected
         } else {
             Vec::new()
         };
@@ -332,9 +342,11 @@ impl Desktop {
         let Some(target) = self.copy_target.clone() else {
             return;
         };
-        let Ok(home) = self.home_path() else {
-            return;
-        };
+        let profile = self.reviewed_profile(&target);
+        let authority = self
+            .fields
+            .remove("replacement-authority")
+            .map(|s| s.read(cx).value().to_string());
         let pass = self
             .fields
             .remove("copy-pass")
@@ -344,8 +356,8 @@ impl Desktop {
         };
         self.job("Protecting your personal copy…", w, cx, move || {
             let result = (|| {
-                let profile = Profile::load(&home, &target)?;
-                file.protect_personal_copy(&profile, &profile.unlock(pass)?, &path, |_| Ok(()))
+                let profile = profile?;
+                file.protect_for(&profile, &profile.unlock(pass)?, &path, authority.as_deref(), |_| Ok(()))
             })();
             Ok((file,path,result))
         }, |v,(file,path,result),_,cx| match result {

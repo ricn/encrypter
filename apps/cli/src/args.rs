@@ -26,6 +26,9 @@ pub enum Command {
     /// Exchange public cards and independently verify a contact.
     #[command(subcommand)]
     Contact(Contact),
+    /// Issue, install and inspect offline company recovery policies.
+    #[command(subcommand)]
+    Policy(Policy),
     /// Sign and encrypt for yourself or verified contacts.
     Encrypt {
         /// One or more files or folders, or - alone for stdin.
@@ -68,6 +71,9 @@ pub enum Command {
         /// Sign a new personal copy with this fresh identity. Use after recovery words were exposed.
         #[arg(long, value_name="NEW_FINGERPRINT", requires="out", conflicts_with_all=["archive","out_dir"])]
         protect_for: Option<String>,
+        /// Independently confirmed new policy issuer, when replacing a retired policy-signing identity.
+        #[arg(long, requires = "protect_for", value_name = "FINGERPRINT", value_parser = mooseoft_app::parse_fingerprint)]
+        replacement_authority: Option<String>,
     },
     /// Unsigned age file encryption and decryption.
     #[command(subcommand)]
@@ -192,4 +198,25 @@ pub enum Raw {
         #[arg(long)]
         recovery: bool,
     },
+}
+
+#[derive(Subcommand)]
+pub enum Policy {
+    /// Sign a policy with this authority's paper words. Defaults to its own recovery identity.
+    Issue {
+        #[arg(long)]
+        recipient: Option<String>,
+        #[arg(long)]
+        revision: u64,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Enroll the active profile using an independently obtained authority fingerprint.
+    Install {
+        file: PathBuf,
+        #[arg(long)]
+        authority: String,
+    },
+    /// Show the recovery recipient and policy authority for the active profile.
+    Show,
 }

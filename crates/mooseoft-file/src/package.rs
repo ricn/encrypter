@@ -46,6 +46,23 @@ pub struct Audience {
 }
 
 impl Audience {
+    /// A restored device can have a new daily key. The paper recipient must
+    /// still match the original signed audience across device generations.
+    pub fn matches_card(&self, card: &Card, legacy: bool) -> Result<bool> {
+        let (reading, recovery) = if legacy {
+            (
+                digest(card.state().reading.as_bytes()),
+                digest(card.state().recovery.as_bytes()),
+            )
+        } else {
+            let [reading, recovery] = card.signed_keys()?;
+            (digest(&reading.bytes()), digest(&recovery.bytes()))
+        };
+        Ok(self.root == card.fingerprint()
+            && self.recovery == recovery
+            && (self.head != card.head() || self.reading == reading))
+    }
+
     fn new(card: &Card, retained: bool) -> Result<Self> {
         let [reading, recovery] = card.signed_keys()?;
         Ok(Self {
@@ -395,17 +412,8 @@ fn verify_v1_into_staging(
             "invalid signed recipient role"
         );
         if a.root == manifest.sender {
-            let (reading, recovery) = if legacy {
-                (
-                    digest(sender.state().reading.as_bytes()),
-                    digest(sender.state().recovery.as_bytes()),
-                )
-            } else {
-                let [reading, recovery] = sender.signed_keys()?;
-                (digest(&reading.bytes()), digest(&recovery.bytes()))
-            };
             ensure!(
-                a.head == sender.head() && a.reading == reading && a.recovery == recovery,
+                a.head == sender.head() && a.matches_card(&sender, legacy)?,
                 "invalid sender recipient snapshot"
             );
         }

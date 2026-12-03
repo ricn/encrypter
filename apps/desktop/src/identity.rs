@@ -128,10 +128,19 @@ impl Desktop {
             }
         };
         let enrollment = self.enrollment.take().unwrap();
+        let predecessor = self.exposed_predecessor.clone();
         let save = move || {
             let profile = if enrollment.upgrading {
                 Profile::load(&home, &enrollment.owner.fingerprint()).and_then(|current| {
                     current.upgrade_encryption(
+                        &enrollment.name,
+                        &enrollment.owner,
+                        enrollment.pass.clone(),
+                    )
+                })
+            } else if let Some(id) = predecessor {
+                Profile::load(&home, &id).and_then(|old| {
+                    old.create_after_exposure(
                         &enrollment.name,
                         &enrollment.owner,
                         enrollment.pass.clone(),
@@ -453,13 +462,23 @@ impl Desktop {
                 return body;
             };
             let old = p.card.fingerprint().to_owned();
+            let action = if p.replacement_setup_guidance().is_some() {
+                "Retire identity for company policy replacement"
+            } else {
+                "Retire identity and set up fresh words"
+            };
             return body.child(section().child(ink("Replace exposed recovery words"))
                 .child(note(format!("{} · {}", p.card.state().name, grouped(&old))))
                 .child(note("Retire this identity on this computer, then record fresh words. Keep the old profile for opening archives. Tell contacts to retire the old fingerprint and verify your new device code. Anyone who kept the old words and ciphertext can still open that copy."))
-                .child(button("confirm-exposure", "Retire identity and set up fresh words").primary().on_click(cx.listener(move |v, _, w, cx| {
-                    let result = v.active_profile().and_then(|p| { ensure!(p.card.fingerprint() == old, "Active identity changed"); p.retire_exposed_identity() });
+                .child(button("confirm-exposure", action).debug_selector(|| "confirm-exposure".into()).primary().on_click(cx.listener(move |v, _, w, cx| {
+                    let result = v.active_profile().and_then(|p| {
+                        ensure!(p.card.fingerprint() == old, "Active identity changed");
+                        p.retire_exposed_identity()?;
+                        Ok(p.replacement_setup_guidance())
+                    });
                     match result {
-                        Ok(()) => { v.navigate(Screen::Create, w, cx); v.info = Some("Old fingerprint retired. Record a new independent paper backup.".into()); }
+                        Ok(Some(steps)) => { v.navigate(Screen::Identity, w, cx); v.info = Some(format!("Old fingerprint retired. {steps}")); }
+                        Ok(None) => { v.navigate(Screen::Create, w, cx); v.exposed_predecessor = Some(old.clone()); v.info = Some("Old fingerprint retired. Record a new independent paper backup.".into()); }
                         Err(e) => v.set_error(e, cx),
                     }
                 }))).child(self.nav_button("cancel-exposure", "Cancel", Screen::Identity, cx)));

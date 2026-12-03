@@ -19,6 +19,7 @@ fn sender_warning(reason: &str) -> &str {
 impl Desktop {
     pub fn file_view(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let mode = self.mode;
+        let company = self.profile().and_then(|p| p.company_policy()).cloned();
         let mut body = v_flex().gap_4().child(heading(
             mode.title(),
             match mode {
@@ -26,7 +27,7 @@ impl Desktop {
                 Mode::Share => "Choose who can open the copy you’ll deliver.",
                 Mode::Open => "Check the file and its sender before saving an unencrypted copy.",
                 Mode::Archive => "Prepare an existing signed archive to open with this device’s daily credentials.",
-                Mode::RawEncrypt | Mode::RawDecrypt => "Plain age files carry no Mooseoft sender signature.",
+                Mode::RawEncrypt | Mode::RawDecrypt => "Plain age files use the specified age keys. Company recovery policy applies to signed Mooseoft archives.",
             },
         ));
         let collecting = matches!(mode, Mode::Protect | Mode::Share);
@@ -158,7 +159,15 @@ impl Desktop {
         if matches!(mode, Mode::Protect | Mode::Share) {
             let mut audience = segmented_control();
             for (to, id, label) in [
-                (Mode::Protect, "personal-copy", "Only me"),
+                (
+                    Mode::Protect,
+                    "personal-copy",
+                    if company.is_some() {
+                        "For me and company"
+                    } else {
+                        "Only me"
+                    },
+                ),
                 (Mode::Share, "shared-copy", "Colleagues"),
             ] {
                 audience = audience.child(div().debug_selector(move || id.into()).child(
@@ -253,7 +262,10 @@ impl Desktop {
             let mut list = v_flex().gap_px();
             for p in self.people.iter().filter(|p| p.matches(&search)) {
                 let id = p.id.clone();
-                let selected = self.draft.recipients.contains(&id);
+                let required = company
+                    .as_ref()
+                    .is_some_and(|policy| policy.recipient == id);
+                let selected = required || self.draft.recipients.contains(&id);
                 let row = div().debug_selector(|| format!("recipient-{}", p.id));
                 list = list.child(
                     row.child(
@@ -273,7 +285,7 @@ impl Desktop {
                                     .child(note(p.status).text_xs()),
                             )
                             .checked(selected)
-                            .disabled(!p.usable && !selected)
+                            .disabled(required || (!p.usable && !selected))
                             .on_click(cx.listener(move |v, checked, _, cx| {
                                 if *checked {
                                     v.draft.recipients.insert(id.clone());
@@ -314,6 +326,15 @@ impl Desktop {
                             .child(ink(p.card.state().name.clone()))
                             .child(note("Your identity")),
                     ),
+            );
+        }
+        if matches!(mode, Mode::Protect | Mode::Share | Mode::Archive)
+            && let Some(p) = &company
+        {
+            body = body.child(
+                section()
+                    .child(ink(format!("Required company recovery · {}", p.name)))
+                    .child(self.fingerprint_value("Recovery identity", &p.recipient, cx)),
             );
         }
         if self.draft.key == KeySource::Paper && self.restored.is_none() {
@@ -545,6 +566,13 @@ impl Desktop {
         for warning in &file.report().warnings {
             form = form.child(note(sender_warning(warning).to_owned()));
         }
+        let reader = file.reader_fingerprint();
+        let reader_is_authority = self.profiles.available.iter().any(|p| {
+            p.card.fingerprint() == reader
+                && p.company_policy()
+                    .is_some_and(|policy| policy.issuer == reader)
+        });
+        let mut confirm_new_authority = false;
         let mut vault = false;
         for p in &self.profiles.available {
             let id = p.card.fingerprint().to_owned();
@@ -554,6 +582,12 @@ impl Desktop {
             let selected = self.copy_target.as_deref() == Some(&id);
             if selected {
                 vault = p.is_vault();
+                if let Some(policy) = p.company_policy() {
+                    confirm_new_authority = reader_is_authority && policy.issuer != reader;
+                    form = form
+                        .child(ink(format!("Required company recovery · {}", policy.name)))
+                        .child(self.fingerprint_value("Recovery identity", &policy.recipient, cx));
+                }
             }
             form = form.child(
                 button(
@@ -564,9 +598,21 @@ impl Desktop {
                 .on_click(cx.listener(move |v, _, _, cx| {
                     v.copy_target = Some(id.clone());
                     v.fields.remove("copy-pass");
+                    v.fields.remove("replacement-authority");
                     cx.notify();
                 })),
             );
+        }
+        if confirm_new_authority {
+            let input = self.input(
+                "replacement-authority",
+                "Full fingerprint from your company administrator",
+                false,
+                w,
+                cx,
+            );
+            form = form.child(field("Confirm replacement policy authority", &input))
+                .child(note("After retiring the exposed signing identity, confirm the new authority through an independent channel."));
         }
         if vault {
             form = form.child(secret_field(
@@ -581,12 +627,14 @@ impl Desktop {
                         |v, _, _, cx| {
                             v.screen = Screen::Review;
                             v.fields.remove("copy-pass");
+                            v.fields.remove("replacement-authority");
                             cx.notify();
                         },
                     )),
                 )
                 .child(
                     button("save-personal", "Sign and save personal copy…")
+                        .debug_selector(|| "save-personal".into())
                         .primary()
                         .disabled(self.copy_target.is_none())
                         .on_click(cx.listener(|v, _, w, cx| {
@@ -610,6 +658,13 @@ impl Desktop {
         let Some(file) = &self.staged else {
             return body;
         };
+        if let Some(policy) = file.archive_policy() {
+            body = body.child(
+                section()
+                    .child(ink(format!("Required company recovery · {}", policy.name)))
+                    .child(self.fingerprint_value("Recovery identity", &policy.recipient, cx)),
+            );
+        }
         let r = file.report();
         let warnings = !r.warnings.is_empty();
         let collection = file.collection();
@@ -768,12 +823,12 @@ impl Desktop {
                 .any(|p| p.card.fingerprint() != file.reader_fingerprint())
         {
             body = body.child(
-                button("protect-copy", "Protect for a fresh identity…").on_click(cx.listener(
-                    |v, _, _, cx| {
+                button("protect-copy", "Protect for a fresh identity…")
+                    .debug_selector(|| "protect-copy".into())
+                    .on_click(cx.listener(|v, _, _, cx| {
                         v.screen = Screen::ProtectCopy;
                         cx.notify();
-                    },
-                )),
+                    })),
             );
         }
         let archive = self.mode == Mode::Archive;

@@ -64,6 +64,17 @@ pub fn confirm(message: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn confirm_target(
+    mut report: impl Write + IsTerminal,
+    details: &str,
+    question: &str,
+) -> Result<()> {
+    if !report.is_terminal() {
+        writeln!(report, "{details}")?;
+    }
+    confirm(&format!("{details}\n{question}"))
+}
+
 pub fn new_vault(enabled: bool) -> Result<Option<SecretString>> {
     if !enabled {
         return Ok(None);

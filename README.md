@@ -71,6 +71,37 @@ Bob imports and verifies Alice's card the same way. After receiving the cipherte
 
 Sharing requires a card issued within 30 days and a device code independently confirmed within 30 days. A refreshed card alone cannot renew that confirmation. A changed device pauses sending until you import its card and confirm its code. The code identifies the entire signed device record, including the owner’s root and the device keys. After upgrading an earlier development installation, confirm existing contacts once before sending again.
 
+## Company-controlled offline recovery
+
+Enroll each work profile with a policy signed by the company. Both clients automatically include the required recipient in every new signed file or folder from that profile, including when you select no colleagues or omit the sender’s copy. An enrolled profile can open previously received files as usual. Personal profiles and explicit plain age encryption have their own recipient settings.
+
+**Prepare the recovery kit.** On an offline custodian computer, create a dedicated identity. Keep its credentials and paper words under company control. Keep an independent backup of the encrypted project files. The following commands assume one active identity on each computer.
+
+```sh
+mooseoft identity create --name "Company Recovery"
+mooseoft contact export --out company.contact
+mooseoft policy issue --revision 1 --out company.policy
+mooseoft identity show
+```
+
+By default the same identity signs the policy and receives recovery access. For separate custodians, select a dedicated policy authority profile, import and independently verify the recovery contact on it, and add `--recipient "Company Recovery"` when issuing the policy. Only the designated recovery identity receives archive access. Issuance prompts privately for the signing authority’s words. Desktop offers the same workflow under **Advanced → Company recovery policy → Issue a policy**.
+
+**Enroll a work profile.** Carry the public card and signed policy to the employee, for example on USB. Obtain the recovery device code and authority root fingerprint independently from the custodian. Use Contacts to import and verify the card, then choose **Advanced → Company recovery policy**, enter the authority fingerprint, choose the policy, review the recipient and install it. On the CLI, substitute the independently obtained fingerprint below.
+
+```sh
+mooseoft contact import company.contact
+mooseoft contact verify "Company Recovery"
+mooseoft policy install company.policy --authority AUTHORITY_FINGERPRINT
+mooseoft policy show
+mooseoft encrypt Project/ --out Project.moose
+```
+
+**Test recovery.** On a clean offline computer, choose **Open a protected file → Recovery words**, enter the company’s words, review the sender, and save the folder. The CLI equivalent is `mooseoft decrypt Project.moose --recovery --review --out-dir "Restored project"`. Files use `--out` instead. Neither the employee’s words nor a copy of their profile is needed.
+
+**Renew and rotate.** The policy screen and `policy show` display the recovery contact’s renewal deadline. Import a fresh card and independently reconfirm the device within 30 days. A stale, retired, missing or conflicting recovery contact stops new company writes. A replacement device with the same root and paper key uses the normal contact replacement workflow. To designate a different recovery identity, issue a higher revision with the same authority, distribute it, and verify the new contact before installation. Each enrolled profile rejects a different issuer, an older revision and conflicting instructions at the same revision. Keep old recovery kits for archives created under earlier policies.
+
+**Deployment scope.** The policy lives inside the local work profile. Removing the distributed policy file leaves enrollment intact. Enroll each workstation, including clean installations restored from paper, before using it for company work. A disconnected workstation learns about a policy change when it receives it. This feature assumes trusted local profile storage and a trustworthy clock. People controlling a workstation can use another profile, restore a previous state or use other software. Use the supported clients and your organization’s deployment controls where mandatory coverage matters.
+
 ## Lost device or exposed paper backup
 
 **Lost device, paper still private.** On a clean installation choose **Identity → Replace a lost device**. Enter the words and compare the recovered fingerprint with your paper. If available, enter the lost device code from a saved checkpoint or a contact. The replacement contact card then carries a root-signed retirement notice. Give the card to your contacts and confirm the new code with each over an independent channel. Contacts need this build to enforce device retirement. Until delivery, an updated peer can still use its previous confirmation for up to 30 days. A contact who learns of the loss can immediately choose **Report a lost device or exposed words** or run `mooseoft contact retire Bob`.
@@ -88,7 +119,16 @@ mooseoft contact export --out replacement.contact
 mooseoft --identity OLD_FINGERPRINT decrypt old.moose --recovery --review --protect-for NEW_FINGERPRINT --out fresh.moose
 ```
 
-The fresh identity signs a new personal archive containing the verified file or folder. Only its new daily and recovery keys receive access. Open the new archive to check it. Keep the original wherever you need its original signature. People who already hold old ciphertext and the exposed words can still open that copy.
+The fresh identity signs a new personal archive containing the verified file or folder. An enrolled fresh profile also includes its company recovery recipient. A replacement created through the exposed-words workflow carries forward its company policy and needs a freshly verified recovery contact. If setup is restarted independently, enroll the replacement before creating company archives. Open the new archive to check it. Keep the original wherever you need its original signature. People who already hold old ciphertext and the exposed words can still open that copy.
+
+**If the exposed identity signed its own company policy**, retire it locally and set up a new policy authority. Have that authority issue a policy for a recovery recipient whose keys are still private. Enroll a fresh profile in the same profile folder and verify its recovery contact. Obtain the new signing authority’s full fingerprint from the administrator through an independent channel. In Desktop, open the old archive with its paper words, choose **Protect for a fresh identity**, select the enrolled profile, and enter the fingerprint under **Confirm replacement policy authority**. On the CLI, supply the same fingerprint when reviewing the copy.
+
+```sh
+mooseoft --identity OLD_FINGERPRINT decrypt old.moose --recovery --review \
+  --protect-for NEW_PROFILE_FINGERPRINT --replacement-authority NEW_AUTHORITY_FINGERPRINT --out fresh.moose
+```
+
+This offline operation writes a newly signed encrypted archive directly. The new policy can start at revision 1. Its designated recovery recipient can open the archive even when the signing authority and recovery recipient are separate identities.
 
 ## Protect files and folders together
 
@@ -115,7 +155,7 @@ mooseoft identity recover --name Bob --file parcel.moose --out restored.moose --
 mooseoft decrypt restored.moose --out report.pdf --review
 ```
 
-Enter the 24 words, optionally prefixed with the printed version (for example `v1:`). Compare the recovered fingerprint with the paper backup. The first command enrolls fresh operational keys and verifies the archive before wrapping its original signed package for the replacement device. The second opens the new copy with daily credentials. Re-import and verify Alice's card to restore her trusted name.
+Enter the 24 words, optionally prefixed with the printed version (for example `v1:`). Compare the recovered fingerprint with the paper backup. The first command enrolls fresh operational keys and verifies the archive before wrapping its original signed package for the replacement device. For enrolled profiles, a signature-preserving restore also wraps the file key for company recovery when the original signed audience authorizes it. For older archives that omitted the company, export the reviewed contents and protect them as a new company archive. The second command opens the new copy with daily credentials. Re-import and verify Alice's card to restore her trusted name.
 
 For identity-only recovery, omit the file options. For a file found later, `decrypt INPUT --recovery --archive --out NEW` creates another personal archive. For a one-time plaintext export, `decrypt INPUT --recovery --out NEW --review` works with just the paper and ciphertext.
 

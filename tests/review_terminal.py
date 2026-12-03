@@ -73,11 +73,12 @@ def check_export(binary, home, fixture, answer):
             assert status != 0 and out.read() == b""
 
 
-def run_prompted(command, replies, expected_status=0):
+def run_prompted(command, replies, expected_status=0, *, redirect_stderr=False):
     master, slave = pty.openpty()
     with os.fdopen(master, "r+b", buffering=0) as terminal, os.fdopen(slave, "rb") as tty:
         with subprocess.Popen(command, stdin=tty, stdout=subprocess.DEVNULL,
-                              stderr=tty, preexec_fn=claim_terminal) as child:
+                              stderr=subprocess.DEVNULL if redirect_stderr else tty,
+                              preexec_fn=claim_terminal) as child:
             tty.close()
             try:
                 for prompt, answer in replies:
@@ -170,6 +171,14 @@ def check_exposed_words(binary, directory, fixture):
         paper, (b"Type yes to enroll a replacement: ", b"yes"), *set_pass,
     ])
 
+    old_cli = cli + ["--identity", old]
+    old_device = cli_device_code(old_cli)
+    old_card = home / "original.contact"
+    run_prompted(old_cli + ["contact", "export", "--out", old_card], [(b"Vault passphrase: ", passphrase)])
+    def confirm_exposure(prompt):
+        assert b"Owner" in prompt and old.encode() in prompt and old_device in prompt, prompt
+        return b"yes"
+
     # Capture only the throwaway backup generated in this test's private PTY.
     generated = {}
     def confirm_word(output):
@@ -178,9 +187,9 @@ def check_exposed_words(binary, directory, fixture):
         return generated[position[1]]
 
     run_prompted(cli + ["--identity", old, "identity", "exposed", "--vault"], [
-        (b"create fresh recovery words? Type yes: ", b"yes"), (b"Type yes to show them: ", b"yes"),
+        (b"create fresh recovery words? Type yes: ", confirm_exposure), (b"Type yes to show them: ", b"yes"),
         (b"Enter backup word ", confirm_word), (b"Enter backup word ", confirm_word), *set_pass,
-    ])
+    ], redirect_stderr=True)
     identities = [row.split()[0] for row in subprocess.check_output(cli + ["identity", "list"], text=True).splitlines()]
     fresh, = [fp for fp in identities if fp != old]
     archive = fixture / "packages/signed-v1.moose.age"
@@ -193,12 +202,79 @@ def check_exposed_words(binary, directory, fixture):
     run_prompted(cli + ["--identity", fresh, "decrypt", protected, "--out", reopened], [(b"Vault passphrase: ", passphrase)])
     assert reopened.read_bytes() == (fixture / "age/message.txt").read_bytes()
 
+    # Observe two identities using the same alias. The old retired alias now resolves to the replacement.
+    observer = [binary, "--home", home / "observer"]
+    run_prompted(observer + ["identity", "create", "--name", "Observer", "--vault"], [
+        (b"Type yes to show them: ", b"yes"), (b"Enter backup word ", confirm_word),
+        (b"Enter backup word ", confirm_word), *set_pass,
+    ])
+    subprocess.run(observer + ["contact", "import", old_card, "--as", "Client"], check=True, capture_output=True)
+    retire = observer + ["contact", "retire", "Client"]
+    root_prompt = b"Permanently retire this entire fingerprint? Type yes: "
+    run_prompted(retire + ["--exposed-words"], [(root_prompt, b"yes")])
+    fresh_cli = cli + ["--identity", fresh]
+    new_card = home / "replacement.contact"
+    run_prompted(fresh_cli + ["contact", "export", "--out", new_card], [(b"Vault passphrase: ", passphrase)])
+    subprocess.run(observer + ["contact", "import", new_card, "--as", "Client"], check=True, capture_output=True)
+    new_device = cli_device_code(fresh_cli)
+    def decline_retirement(prompt):
+        assert b"Client" in prompt and fresh.encode() in prompt and new_device in prompt, prompt
+        assert old.encode() not in prompt and old_device not in prompt
+        return b"no"
+    for cmd, question in [(retire, b"Permanently retire this lost device? Type yes: "),
+                          (retire + ["--exposed-words"], root_prompt)]:
+        run_prompted(cmd, [(question, decline_retirement)], expected_status=1, redirect_stderr=True)
+
+
+def cli_device_code(cli):
+    details = subprocess.check_output(cli + ["identity", "show"])
+    return re.search(rb"(?m)^Device code  ([0-9a-f]{64})$", details)[1]
+
+
+def authority_copy(binary, fixture, home, target, issuer, out):
+    vector = json.loads((fixture / "identity/recovery-v1.json").read_text())
+    run_prompted([binary, "--home", home, "--identity", vector["fingerprint"], "decrypt",
+                  fixture / "packages/signed-v1.moose", "--recovery", "--review", "--protect-for", target,
+                  "--replacement-authority", issuer, "--out", out], [
+        (b"24 English recovery words: ", vector["mnemonic"].encode()),
+        (b"Vault passphrase: ", b"test vault"), (b"Type yes to proceed: ", b"yes"),
+    ])
+
+
+def company_exchange(binary, fixture, home, employee, desktop_archive, project, cli_archive):
+    vector = json.loads((fixture / "identity/recovery-v1.json").read_text())
+    paper = (b"24 English recovery words: ", vector["mnemonic"].encode())
+    work = Path(cli_archive).parent
+    restored = work / "restored-cli"
+    run_prompted([binary, "--home", work / "clean-cli", "decrypt", desktop_archive,
+                  "--recovery", "--review", "--out-dir", restored],
+                 [paper, (b"Type yes to proceed: ", b"yes")])
+    assert (restored / "design.txt").read_bytes() == (Path(project) / "design.txt").read_bytes()
+
+    company = [binary, "--home", home, "--identity", vector["fingerprint"]]
+    sender = [binary, "--home", home, "--identity", employee]
+    policy = work / "revision-two.policy"
+    run_prompted(company + ["policy", "issue", "--revision", "2", "--out", policy], [paper])
+    subprocess.run(sender + ["policy", "install", policy, "--authority", vector["fingerprint"]], check=True)
+    status = subprocess.check_output(sender + ["policy", "show"])
+    assert b"Revision  2" in status and vector["fingerprint"].encode() in status
+    run_prompted(sender + ["encrypt", project, "--out", cli_archive], [(b"Vault passphrase: ", b"test vault")])
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mooseoft")
     fixture = Path(__file__).resolve().parents[1] / "testdata"
-    binary = parser.parse_args().mooseoft
+    parser.add_argument("--company-exchange", nargs=5, metavar=("HOME", "EMPLOYEE", "DESKTOP_ARCHIVE", "PROJECT", "CLI_ARCHIVE"))
+    parser.add_argument("--authority-copy", nargs=4, metavar=("HOME", "TARGET", "ISSUER", "OUTPUT"))
+    args = parser.parse_args()
+    binary = args.mooseoft
+    if args.company_exchange:
+        company_exchange(binary, fixture, *args.company_exchange)
+        raise SystemExit(0)
+    if args.authority_copy:
+        authority_copy(binary, fixture, *args.authority_copy)
+        raise SystemExit(0)
     with tempfile.TemporaryDirectory() as home:
         for answer in (b"no", b"yes"):
             check_export(binary, home, fixture, answer)

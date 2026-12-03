@@ -11,6 +11,10 @@ pub(crate) const PROFILE_V1: LocalFormat = LocalFormat {
     name: "mooseoft.profile",
     version: 1,
 };
+pub(crate) const MANAGED_PROFILE_V2: LocalFormat = LocalFormat {
+    name: "mooseoft.profile",
+    version: 2,
+};
 pub(crate) const CONTACT_BOOK_V1: LocalFormat = LocalFormat {
     name: "mooseoft.contact-book",
     version: 1,
@@ -62,7 +66,7 @@ impl LocalFormat {
         })?)
     }
 
-    pub fn decode<T: DeserializeOwned>(&self, bytes: &[u8]) -> Result<T> {
+    pub fn read_version(&self, bytes: &[u8]) -> Result<u64> {
         let header: Header = serde_json::from_slice(bytes)?;
         if self.name == PROFILE_V1.name
             && header.format.is_none()
@@ -75,7 +79,14 @@ impl LocalFormat {
             header.format == Some(self.name),
             UnsupportedLocalFormat::Unrecognized(self.name)
         );
-        let version = header.version.context("missing Mooseoft format version")?;
+        header.version.context("missing Mooseoft format version")
+    }
+
+    pub fn decode<T: DeserializeOwned>(&self, bytes: &[u8]) -> Result<T> {
+        self.decode_version(bytes, self.read_version(bytes)?)
+    }
+
+    pub fn decode_version<T: DeserializeOwned>(&self, bytes: &[u8], version: u64) -> Result<T> {
         ensure!(
             version == self.version,
             UnsupportedLocalFormat::Version {

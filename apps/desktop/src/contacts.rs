@@ -27,6 +27,7 @@ pub struct Person {
     pub conflict: bool,
     pub selected_head: Option<String>,
     pub confirmed_at: Option<u64>,
+    pub recovery_renewal: Option<String>,
     pub retired: bool,
     pub branches: Vec<(String, String, bool)>,
 }
@@ -60,6 +61,11 @@ impl Person {
                 conflict: c.conflicted(),
                 selected_head: c.selected_head().map(str::to_owned),
                 confirmed_at: c.last_confirmation(),
+                recovery_renewal: profile
+                    .company_policy()
+                    .filter(|p| p.recipient == *id && status == "Verified")
+                    .map(|_| c.renew_before())
+                    .transpose()?,
                 retired: c.retired(),
                 branches: c
                     .branches()?

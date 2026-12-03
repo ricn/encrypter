@@ -197,6 +197,12 @@ impl Desktop {
                     .p_0()
                     .gap_0()
                     .child(recovery)
+                    .child(div().px_4().py_2().child(self.nav_button(
+                        "company-policy",
+                        "Company recovery policy…",
+                        Screen::CompanyPolicy,
+                        cx,
+                    )))
                     .child(age)
                     .child(storage),
             )
@@ -275,6 +281,7 @@ impl Render for Desktop {
                 | Screen::ExportCard => self.people_view(w, cx),
                 Screen::Identity | Screen::Exposed => self.identity_view(cx),
                 Screen::Advanced => self.advanced_view(w, cx),
+                Screen::CompanyPolicy | Screen::IssuePolicy => self.policy_view(w, cx),
                 _ => self.setup_view(w, cx),
             }
         };
@@ -437,6 +444,8 @@ impl Desktop {
             Screen::ExportCard => 23,
             Screen::Identity => 3,
             Screen::Advanced => 4,
+            Screen::CompanyPolicy => 28,
+            Screen::IssuePolicy => 29,
             Screen::Create => 5,
             Screen::Restore => 6,
             Screen::Upgrade => 27,

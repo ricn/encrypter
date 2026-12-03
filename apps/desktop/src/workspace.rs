@@ -65,7 +65,10 @@ impl Desktop {
                 "Advanced",
                 IconName::Settings2,
                 Screen::Advanced,
-                self.screen == Screen::Advanced,
+                matches!(
+                    self.screen,
+                    Screen::Advanced | Screen::CompanyPolicy | Screen::IssuePolicy
+                ),
             ),
         ] {
             let item = Button::new(id)

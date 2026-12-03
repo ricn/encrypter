@@ -391,7 +391,7 @@ Mooseoft v1 is the first supported format. Experimental archives and identities 
 | Format | How a reader selects v1 |
 |---|---|
 | Paper recovery | The version on the paper selects the derivation. Unlabelled words use the original v1 derivation. The permanent recovery vector fixes the root fingerprint and hybrid recipient. |
-| Local profile and contact book | A bounded JSON envelope carries `format`, integer `version` and `data`. The two families are `mooseoft.profile` and `mooseoft.contact-book`. Read the family and version before decoding or updating the data. |
+| Local profile and contact book | A bounded JSON envelope carries `format`, integer `version` and `data`. The two families are `mooseoft.profile` and `mooseoft.contact-book`. Read the family and version before decoding or updating the data. Personal profiles use version 1. Company-enrolled profiles use version 2, which requires the signed policy and its local authority and revision pins. |
 | Membership, contact card, file and collection manifests | The first item of the signed CBOR array identifies the record family and its version. V1 requires the protected ML-DSA-87 COSE header. An identifier selects a decoder. Trust requires signature verification and the caller’s membership, audience or pin checks. |
 | Archive framing | Inside the encrypted envelope, the seven bytes `MOOSEPK` identify the family. The next byte selects the frame reader. Unknown versions stop before any content frame is staged. |
 | Signed envelope | `MOOSECT`, a version byte and a suite byte select the signed reader. Unknown values stop before staging. |

@@ -8,7 +8,7 @@ pub use contacts::*;
 pub use files::*;
 pub use local_format::UnsupportedLocalFormat;
 pub use mooseoft_identity::{
-    CURRENT_PAPER_VERSION, Card, Device, Recovery, check_name, hybrid, new_phrase,
+    CURRENT_PAPER_VERSION, Card, CompanyPolicy, Device, Recovery, check_name, hybrid, new_phrase,
     parse_fingerprint, parse_phrase, x25519,
 };
 pub use mooseoft_platform::{bounded_read, default_home, publish};

@@ -155,6 +155,16 @@ impl Contact {
     pub fn device_retired(&self, head: &str) -> bool {
         self.retired_heads.contains(head)
     }
+    pub fn renew_before(&self) -> Result<String> {
+        let (_, expires) = self.snapshot()?;
+        let confirmed = self
+            .confirmed_at
+            .context("confirm the recovery device first")?;
+        let deadline = expires.min(confirmed.saturating_add(VALIDITY));
+        let utc = chrono::DateTime::from_timestamp(deadline.try_into()?, 0)
+            .context("invalid contact expiry")?;
+        Ok(utc.format("%Y-%m-%d %H:%M UTC").to_string())
+    }
     pub fn snapshot(&self) -> Result<(Card, u64)> {
         let head = self
             .selected

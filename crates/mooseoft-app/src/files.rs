@@ -109,17 +109,23 @@ impl Profile {
 
     fn encryption_audience(&self, to: &[String]) -> Result<Vec<Card>> {
         let book = self.signing_contacts()?;
+        let mut audience = Vec::new();
         if to.is_empty() {
-            return Ok(vec![self.card.clone()]);
+            audience.push(self.card.clone());
         }
-        to.iter()
-            .map(|name| {
-                let (root, contact) = book.resolve(name)?;
-                let card = contact.for_encryption()?;
-                ensure!(root == card.fingerprint(), "contact fingerprint mismatch");
-                Ok(card)
-            })
-            .collect()
+        for name in to {
+            let (root, contact) = book.resolve(name)?;
+            let card = contact.for_encryption()?;
+            ensure!(root == card.fingerprint(), "contact fingerprint mismatch");
+            audience.push(card);
+        }
+        if let Some(policy) = self.company_policy() {
+            let recovery = self.resolve_company_recipient(policy, &book)?;
+            if !audience.iter().any(|c| c.head() == recovery.head()) {
+                audience.push(recovery);
+            }
+        }
+        Ok(audience)
     }
 
     pub fn encrypt(
@@ -173,6 +179,7 @@ impl Profile {
             !matches!(out, Destination::Directory(_)),
             "choose an encrypted output file"
         );
+        self.check_current_policy()?;
         let audience = self.encryption_audience(to)?;
         if let Destination::File(path) = &out {
             ensure!(!path.try_exists()?, "destination already exists");
@@ -185,6 +192,7 @@ impl Profile {
         )?;
         stage.rewind()?;
         let guard = lock_home(&self.home)?;
+        self.check_current_policy()?;
         let current = self.encryption_audience(to)?;
         // The head hashes the complete root-signed record, including all keys.
         ensure!(
@@ -388,7 +396,11 @@ impl<'a> ReaderIdentity<'a> {
             reviewer: self.reviewer.clone(),
             package,
             stage,
-            archive: Some((keys, device.signed_reading()?)),
+            archive: Some(ArchiveTarget {
+                keys,
+                reading: device.signed_reading()?,
+                policy: profile.company_policy().cloned(),
+            }),
         })
     }
 }
@@ -433,14 +445,11 @@ impl ReviewIdentity {
             "incorrect signed recovery recipient"
         );
         if let (Some(profile), Some(guard)) = (profile, guard.as_ref()) {
+            // The recovery digest above identifies the reader across generations.
+            // Only a matching membership can attest the archived daily key.
             if role.head == profile.card.head() {
                 ensure!(
-                    role.reading
-                        == if package.legacy() {
-                            mooseoft_identity::digest(profile.card.state().reading.as_bytes())
-                        } else {
-                            mooseoft_identity::digest(&profile.card.signed_keys()?[0].bytes())
-                        },
+                    role.matches_card(&profile.card, package.legacy())?,
                     "incorrect signed account reading recipient"
                 );
             }
@@ -513,6 +522,48 @@ impl ReviewIdentity {
     }
 }
 
+/// Called while the profile home is locked, after the sender review.
+fn check_reprotection_policy(
+    source: Option<&Profile>,
+    target: &Profile,
+    replacement_authority: Option<&str>,
+) -> Result<()> {
+    if let Some(source) = source
+        && let Some(previous) = source.company_policy()
+    {
+        let next = target.company_policy().context(
+            "enroll the fresh identity with the company policy before protecting this copy",
+        )?;
+        if previous.issuer == source.card.fingerprint()
+            && source
+                .contacts()?
+                .by_root(&previous.issuer)
+                .is_some_and(Contact::retired)
+        {
+            ensure!(
+                next.issuer != previous.issuer,
+                "the exposed authority still signs the target policy; enroll a fresh profile under the replacement authority"
+            );
+            let pin = replacement_authority.context("confirm the replacement authority fingerprint obtained from your administrator; on the CLI use --replacement-authority FINGERPRINT")?;
+            ensure!(
+                parse_fingerprint(pin)? == next.issuer,
+                "replacement authority fingerprint differs from the authority pinned in the fresh profile"
+            );
+            return Ok(());
+        }
+        ensure!(
+            next == previous
+                || (next.issuer == previous.issuer && next.revision > previous.revision),
+            "install the current company policy on the fresh identity before protecting this copy"
+        );
+    }
+    ensure!(
+        replacement_authority.is_none(),
+        "a replacement authority requires a locally retired policy-signing identity"
+    );
+    Ok(())
+}
+
 /// A staged export owns the exact bytes covered by the displayed report. Dropping it cancels.
 pub struct CheckedExport {
     reviewer: ReviewIdentity,
@@ -520,10 +571,20 @@ pub struct CheckedExport {
     collection: Option<CollectionIndex>,
     report: Report,
     stage: File,
-    archive: Option<([recipient::Recipient; 2], recipient::Identity)>,
+    archive: Option<ArchiveTarget>,
+}
+
+struct ArchiveTarget {
+    keys: [recipient::Recipient; 2],
+    reading: recipient::Identity,
+    policy: Option<CompanyPolicy>,
 }
 
 impl CheckedExport {
+    pub fn archive_policy(&self) -> Option<&CompanyPolicy> {
+        self.archive.as_ref()?.policy.as_ref()
+    }
+
     pub fn collection(&self) -> Option<&CollectionIndex> {
         self.collection.as_ref()
     }
@@ -543,6 +604,19 @@ impl CheckedExport {
         fresh: &Profile,
         device: &Device,
         path: &Path,
+        review: impl FnOnce(&Report) -> Result<()>,
+    ) -> Result<()> {
+        self.protect_for(fresh, device, path, None, review)
+    }
+
+    /// The optional independently confirmed authority is used only when replacing
+    /// a locally retired policy issuer. It authorizes this copy, not a policy install.
+    pub fn protect_for(
+        &mut self,
+        fresh: &Profile,
+        device: &Device,
+        path: &Path,
+        replacement_authority: Option<&str>,
         review: impl FnOnce(&Report) -> Result<()>,
     ) -> Result<()> {
         ensure!(
@@ -578,7 +652,16 @@ impl CheckedExport {
             }
         };
         let target = Profile::load(&fresh.home, fresh.card.fingerprint())?;
-        target.signing_contacts()?;
+        fresh.check_current_policy()?;
+        let source = Profile::find(&fresh.home, self.reader_fingerprint())?;
+        check_reprotection_policy(source.as_ref(), &target, replacement_authority)?;
+        let audience = target.encryption_audience(&[])?;
+        ensure!(
+            !audience
+                .iter()
+                .any(|card| card.fingerprint() == self.reader_fingerprint()),
+            "company recovery would grant access to the identity being replaced"
+        );
         device.validate(&target.card)?;
         ensure!(
             mooseoft_identity::digest(target.card.state().recovery.as_bytes())
@@ -598,11 +681,14 @@ impl CheckedExport {
                 &self.report.name,
                 &target.card,
                 device,
-                std::slice::from_ref(&target.card),
+                &audience,
                 false,
             )?;
             out.rewind()?;
             verify_into_staging(open_signed(out, &device.signed_reading()?)?, io::sink())?;
+            if let Some(policy) = target.company_policy() {
+                target.resolve_company_recipient(policy, &target.signing_contacts()?)?;
+            }
             Ok(())
         })
     }
@@ -629,7 +715,7 @@ impl CheckedExport {
             return Err(FileError::ReviewChanged.into());
         }
         self.stage.rewind()?;
-        if let Some((keys, reading)) = &self.archive {
+        if let Some(archive) = &self.archive {
             let home = self
                 .reviewer
                 .home
@@ -638,16 +724,42 @@ impl CheckedExport {
             let current = Profile::load(home, &self.reviewer.fingerprint)?;
             current.allow_archive_copy()?;
             ensure!(
-                current.card.signed_keys()? == keys,
+                current.card.signed_keys()? == &archive.keys,
                 "device changed during recovery; reopen the archive"
             );
+            ensure!(
+                current.company_policy() == archive.policy.as_ref(),
+                "company policy changed; reopen the archive for review"
+            );
+            let mut keys = archive.keys.to_vec();
+            if let Some(policy) = current.company_policy() {
+                let company =
+                    current.resolve_company_recipient(policy, &current.signing_contacts()?)?;
+                let authorized = self
+                    .package
+                    .role(company.fingerprint())
+                    .map(|r| r.matches_card(&company, self.package.legacy()))
+                    .transpose()?;
+                ensure!(
+                    authorized == Some(true),
+                    "the original signature does not authorize company recovery; export the reviewed contents and protect them as a new company archive"
+                );
+                for key in company.signed_keys()? {
+                    if !keys.contains(key) {
+                        keys.push(key.clone());
+                    }
+                }
+            }
             let Destination::File(path) = destination else {
                 anyhow::bail!("choose a new archive file path");
             };
             publish(path, |out| {
-                encrypt_signed(keys, &mut *out, |w| Ok(io::copy(&mut self.stage, w)?))?;
+                encrypt_signed(&keys, &mut *out, |w| Ok(io::copy(&mut self.stage, w)?))?;
                 out.rewind()?;
-                verify_into_staging(open_signed(&mut *out, reading)?, io::sink())?;
+                verify_into_staging(open_signed(&mut *out, &archive.reading)?, io::sink())?;
+                if let Some(policy) = current.company_policy() {
+                    current.resolve_company_recipient(policy, &current.signing_contacts()?)?;
+                }
                 Ok(())
             })
         } else {

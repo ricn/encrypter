@@ -1049,6 +1049,32 @@ fn plans_a_deep_tree_with_a_small_file_descriptor_limit() -> Result<()> {
 }
 
 #[test]
+fn paper_opens_current_archive_with_an_older_device_profile_installed() -> Result<()> {
+    let home = tempdir()?;
+    let vector: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../testdata/identity/recovery-v1.json"
+    ))?;
+    let paper = Recovery::from_paper(vector["mnemonic"].as_str().unwrap())?;
+    fs::write(
+        home.path().join(format!("{}.profile", paper.fingerprint())),
+        include_bytes!("../../../testdata/identity/legacy-v1.profile"),
+    )?;
+    let old = Profile::load(home.path(), &paper.fingerprint())?;
+    assert!(old.card.needs_encryption_upgrade());
+    let archive = include_bytes!("../../../testdata/packages/signed-v1.moose");
+    for profile in [None, Some(&old)] {
+        let mut out = Vec::new();
+        ReaderIdentity::recovery(&paper, profile)?.decrypt(
+            &archive[..],
+            Destination::Stream(&mut out),
+            |_| Ok(()),
+        )?;
+        assert_eq!(out, include_bytes!("../../../testdata/age/message.txt"));
+    }
+    Ok(())
+}
+
+#[test]
 fn existing_profile_and_contact_upgrade_without_changing_paper_or_raw_age() -> Result<()> {
     let home = tempdir()?;
     let fixture = include_bytes!("../../../testdata/identity/legacy-v1.profile");

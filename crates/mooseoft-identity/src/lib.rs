@@ -1,6 +1,8 @@
 //! Recovery profile and root-authorized, single-device membership records.
 pub mod hybrid;
 mod membership;
+mod policy;
+pub use policy::CompanyPolicy;
 pub mod recipient;
 mod recovery;
 pub mod signed;
