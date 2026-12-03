@@ -102,13 +102,17 @@ impl Desktop {
                 h_flex()
                     .justify_between()
                     .child(ink(label).text_sm())
-                    .child(button(label, "Copy").ghost().icon(IconName::Copy).on_click(
-                        cx.listener(move |v, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(raw.clone()));
-                            v.info = Some(format!("{label} copied."));
-                            cx.notify();
-                        }),
-                    )),
+                    .child(
+                        button(label, "Copy")
+                            .debug_selector(|| format!("copy-{label}"))
+                            .ghost()
+                            .icon(IconName::Copy)
+                            .on_click(cx.listener(move |v, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(raw.clone()));
+                                v.info = Some(format!("{label} copied."));
+                                cx.notify();
+                            })),
+                    ),
             )
             .child(
                 note(if value.len() <= 128 {

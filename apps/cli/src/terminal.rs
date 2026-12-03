@@ -52,9 +52,13 @@ pub fn create_owner() -> Result<Recovery> {
     Ok(owner)
 }
 
-pub fn recover_owner() -> Result<Recovery> {
+pub fn read_paper() -> Result<Recovery> {
     let phrase = prompt("Enter the 24 English recovery words: ")?;
-    let owner = Recovery::from_paper(&phrase)?;
+    Recovery::from_paper(&phrase)
+}
+
+pub fn recover_owner() -> Result<Recovery> {
+    let owner = read_paper()?;
     eprintln!("Recovered fingerprint  {}", grouped(&owner.fingerprint()));
     Ok(owner)
 }

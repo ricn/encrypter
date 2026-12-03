@@ -175,6 +175,88 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
 }
 
 #[gpui::test]
+fn contact_retirement_shows_the_root_and_device_for_the_reused_alias(tcx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let pass = || Some("disposable test vault".into());
+    let create = |name| {
+        Profile::create(
+            home.path(),
+            name,
+            &Recovery::derive(&core::new_phrase().unwrap()).unwrap(),
+            pass(),
+        )
+        .unwrap()
+    };
+    let observer = create("Observer");
+    let previous = create("Previous contact");
+    let current = create("Replacement contact");
+    let import = |contact: &Profile| {
+        let card = contact
+            .introduction(&contact.unlock(pass()).unwrap())
+            .unwrap();
+        observer.import(&card, Some("Client")).unwrap();
+    };
+    import(&previous);
+    observer
+        .retire_checked(
+            "Client",
+            previous.card.head(),
+            core::Retirement::ExposedIdentity,
+        )
+        .unwrap();
+    import(&current);
+    let active_contact = observer
+        .contacts()
+        .unwrap()
+        .resolve("Client")
+        .unwrap()
+        .0
+        .clone();
+    let (view, cx) = desk(
+        tcx,
+        Launch {
+            home: Some(home.path().into()),
+            identity: Some(observer.card.fingerprint().into()),
+            file: None,
+            stdout: false,
+        },
+    );
+    cx.simulate_resize(size(px(900.), px(900.)));
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(Screen::Verify, w, cx);
+            v.selected_person = Some(active_contact);
+            assert!(!v.public_details);
+        })
+    });
+    cx.run_until_parked();
+    click(cx, "retire-contact");
+    for (field, expected) in [
+        ("copy-Contact fingerprint", current.card.fingerprint()),
+        ("copy-Selected device code", current.card.head()),
+    ] {
+        click(cx, field);
+        cx.update(|_, cx| {
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some(expected)
+            );
+            assert!(view.read(cx).screen == Screen::RetireContact);
+        });
+    }
+    assert!(
+        !observer
+            .contacts()
+            .unwrap()
+            .by_root(current.card.fingerprint())
+            .unwrap()
+            .retired()
+    );
+}
+
+#[gpui::test]
 fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let pass = || Some("temporary fixture vault".into());

@@ -328,7 +328,10 @@ impl Desktop {
                     return body;
                 };
                 let id = person.id.clone();
-                let mut options = section().child(ink(person.name.clone())).child(note(format!("Selected device {}", grouped(&head))))
+                let mut options = section()
+                    .child(ink(person.name.clone()))
+                    .child(self.fingerprint_value("Contact fingerprint", &id, cx))
+                    .child(self.public_value("Selected device code", &head, cx))
                     .child(note("A lost device can be replaced under the same paper identity. If the words were exposed, retire the entire fingerprint and ask for a new identity. Retirement on this computer is permanent."));
                 for (key, label, scope) in [
                     ("lost", "Retire lost device", core::Retirement::LostDevice),
@@ -442,12 +445,12 @@ impl Desktop {
                 );
             }
             panel = panel.child(
-                button("retire-contact", "Report a lost device or exposed words…").on_click(
-                    cx.listener(|v, _, _, cx| {
+                button("retire-contact", "Report a lost device or exposed words…")
+                    .debug_selector(|| "retire-contact".into())
+                    .on_click(cx.listener(|v, _, _, cx| {
                         v.screen = Screen::RetireContact;
                         cx.notify();
-                    }),
-                ),
+                    })),
             );
             return body.child(panel).child(
                 actions()
