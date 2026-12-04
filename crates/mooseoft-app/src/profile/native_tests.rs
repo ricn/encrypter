@@ -154,6 +154,7 @@ fn worker(home: &Path, phase: &str) -> Result<()> {
         return Ok(());
     }
     INTERRUPT.set(match phase {
+        "after native seal" => Some("after native seal"),
         "before removal" => Some("before removal"),
         "after removal" => Some("after removal"),
         "uninterrupted" => None,
@@ -238,5 +239,36 @@ fn native_store_upgrade() -> Result<()> {
             "{phase}: old credential absent, new device signed and decrypted, test entries removed"
         );
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "uses the real macOS Keychain or an unlocked Linux Secret Service"]
+fn unpublished_native_enrollments_are_reconciled() -> Result<()> {
+    let installation = Installation::new()?;
+    let home = installation.home.path();
+    // An ordinary no-clobber publication failure must remove only the new entry.
+    let owner = Recovery::from_paper(&fixture_words()?)?;
+    let (device, card) = Device::enroll(&owner, "Duplicate")?;
+    let _lock = lock_profile_home(home)?;
+    assert!(Profile::install(home, device, card.clone(), None, None, None, None).is_err());
+    assert!(!native_entry(&card)?);
+    assert!(native_entry(&installation.old)?);
+    drop(_lock);
+
+    // Abrupt termination leaves a durable intent. Reopening the home reconciles it.
+    assert_eq!(run_worker(home, "after native seal")?.signal(), Some(9));
+    let bytes = bounded_read(open_state(&home.join(".native-enrollment"))?, 160 * 1024)?;
+    let intent: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let pending = Card::verify(&hex::decode(intent["evidence"].as_str().unwrap())?)?;
+    assert!(native_entry(&pending)?);
+    let restored_copy = tempfile::tempdir()?;
+    std::fs::write(restored_copy.path().join(".native-enrollment"), bytes)?;
+    Profile::discover(restored_copy.path())?;
+    assert!(native_entry(&pending)?);
+    Profile::discover(home)?;
+    assert!(!native_entry(&pending)?);
+    assert!(native_entry(&installation.old)?);
+    assert!(!home.join(".native-enrollment").try_exists()?);
     Ok(())
 }

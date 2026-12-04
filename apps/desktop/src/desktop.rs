@@ -60,6 +60,7 @@ pub enum KeySource {
 }
 pub struct Draft {
     pub paths: Vec<PathBuf>,
+    pub file: Option<std::fs::File>,
     pub collection: Option<std::sync::Arc<core::Collection>>,
     pub page: usize,
     pub show_contents: bool,
@@ -73,6 +74,7 @@ impl Default for Draft {
     fn default() -> Self {
         Self {
             paths: Vec::new(),
+            file: None,
             collection: None,
             page: 0,
             show_contents: false,
@@ -145,10 +147,7 @@ impl Desktop {
             profiles: Default::default(),
             people: vec![],
             selected_person: None,
-            draft: Draft {
-                paths: args.file.filter(|_| !stdin).into_iter().collect(),
-                ..Default::default()
-            },
+            draft: Draft::default(),
             fields: BTreeMap::new(),
             focus: cx.focus_handle(),
             error,
@@ -171,6 +170,9 @@ impl Desktop {
             piped_consumed: Default::default(),
             public_details: false,
         };
+        if let Some(path) = args.file.filter(|_| !stdin) {
+            app.selected_file(path, cx);
+        }
         app.refresh();
         w.focus(&app.focus);
         app
@@ -446,13 +448,15 @@ impl Desktop {
         .detach();
     }
     pub fn selected_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if path.is_file() {
-            self.draft.paths = vec![path];
-            self.draft.collection = None;
-            self.fields.remove("display");
-            self.error = None;
-        } else {
-            self.error = Some("Choose one regular file.".into());
+        match crate::files::open_regular(&path) {
+            Ok(file) => {
+                self.draft.paths = vec![path];
+                self.draft.file = Some(file);
+                self.draft.collection = None;
+                self.fields.remove("display");
+                self.error = None;
+            }
+            Err(error) => self.error = Some(format!("{error:#}")),
         }
         cx.notify();
     }
@@ -481,6 +485,7 @@ impl Desktop {
     pub fn set_inputs(&mut self, paths: Vec<PathBuf>, w: &mut Window, cx: &mut Context<Self>) {
         if paths.is_empty() {
             self.draft.paths.clear();
+            self.draft.file = None;
             self.draft.collection = None;
             self.fields.remove("display");
             self.error = None;
@@ -501,6 +506,7 @@ impl Desktop {
                 |v, (paths, plan), _, _| {
                     v.draft.page = 0;
                     v.draft.paths = paths;
+                    v.draft.file = None;
                     v.draft.collection = Some(std::sync::Arc::new(plan));
                     v.fields.remove("display");
                 },
@@ -516,6 +522,7 @@ impl Desktop {
         self.pending_policy = None;
         self.exposed_predecessor = None;
         self.return_to = None;
+        self.draft.file = None;
         self.screen = Screen::Done;
         self.receipt = Some(Receipt {
             title: title.into(),
@@ -532,16 +539,16 @@ impl Desktop {
 
     pub fn read_source(
         &mut self,
-        path: Option<PathBuf>,
+        file: Option<std::fs::File>,
         can_cancel: bool,
         w: &Window,
         cx: &mut Context<Self>,
     ) -> Result<crate::files::Source> {
-        let total = path
+        let total = file
             .as_ref()
-            .and_then(|p| p.metadata().ok())
+            .and_then(|f| f.metadata().ok())
             .map(|m| m.len());
-        let pipe = if path.is_none() {
+        let pipe = if file.is_none() {
             ensure!(self.has_piped_input(), "Choose a file first.");
             Some(self.piped_consumed.clone())
         } else {
@@ -549,7 +556,7 @@ impl Desktop {
         };
         let progress = std::sync::Arc::new(crate::progress::FileProgress::new(
             total,
-            can_cancel && path.is_some(),
+            can_cancel && file.is_some(),
         ));
         self.progress = Some(progress.clone());
         let watching = progress.clone();
@@ -575,7 +582,7 @@ impl Desktop {
         })
         .detach();
         Ok(crate::files::Source {
-            path,
+            file,
             pipe,
             progress,
         })

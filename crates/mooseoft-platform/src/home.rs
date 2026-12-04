@@ -21,7 +21,7 @@ pub use unix::default_home;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix {
     use super::*;
-    use crate::{create_private_dir, lock_home, sync_parent};
+    use crate::{lock_home, open_home, open_state, sync_parent};
     use anyhow::ensure;
     use std::{
         fs::{self, File, OpenOptions},
@@ -87,7 +87,7 @@ mod unix {
 
     fn copy_state(legacy: &Path, home: &Path) -> Result<()> {
         let parent = home.parent().context("missing profile directory parent")?;
-        create_private_dir(parent)?;
+        open_home(parent, true)?;
         let staging = tempfile::Builder::new()
             .prefix(".encrypter-migration-")
             .permissions(fs::Permissions::from_mode(0o700))
@@ -102,7 +102,7 @@ mod unix {
                 "expected a regular profile or contacts file at {}",
                 entry.path().display()
             );
-            let mut input = File::open(entry.path())?;
+            let mut input = open_state(&entry.path())?;
             let mut output = OpenOptions::new()
                 .write(true)
                 .create_new(true)

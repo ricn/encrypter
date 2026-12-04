@@ -77,7 +77,121 @@ fn effective_user(user: &mut SE_TOKEN_USER) -> io::Result<()> {
     }
 }
 
-fn create_private(parent: &Dir, name: &str, kind: u32) -> Result<Stage> {
+/// Validate the security descriptor of the open object, including non-owner grants.
+/// Ancestors may permit creating children when existing entries cannot be replaced.
+pub(crate) fn check_state_access(file: &File, ancestor: bool) -> Result<()> {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::{
+        Foundation::{GENERIC_ALL, GENERIC_WRITE, LocalFree},
+        Security::{
+            ACE_HEADER,
+            Authorization::{GetSecurityInfo, SE_FILE_OBJECT},
+            DACL_SECURITY_INFORMATION, EqualSid, GetAce, INHERIT_ONLY_ACE, IsWellKnownSid,
+            OWNER_SECURITY_INFORMATION, WinBuiltinAdministratorsSid, WinLocalSystemSid,
+        },
+        Storage::FileSystem::{
+            DELETE, FILE_APPEND_DATA, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DELETE_CHILD,
+            FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA, WRITE_DAC, WRITE_OWNER,
+        },
+        System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE},
+    };
+    ensure!(
+        file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+        "reparse point in profile path"
+    );
+    let mut flags = 0;
+    unsafe {
+        win32(GetVolumeInformationByHandleW(
+            file.as_raw_handle(),
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut flags,
+            ptr::null_mut(),
+            0,
+        ))?;
+    }
+    ensure!(
+        flags & FILE_PERSISTENT_ACLS != 0,
+        "profile filesystem must enforce Windows ACLs"
+    );
+    let mut user = SE_TOKEN_USER::default();
+    effective_user(&mut user)?;
+    // Binary SID of NT SERVICE\TrustedInstaller, the owner of standard system directories.
+    let installer: [u32; 8] = [
+        0x0601, 0x05000000, 80, 956008885, 3418522649, 1831038044, 1853292631, 2271478464,
+    ];
+    let trusted = |sid| unsafe {
+        EqualSid(sid, user.Anonymous1.User.Sid) != 0
+            || IsWellKnownSid(sid, WinBuiltinAdministratorsSid) != 0
+            || IsWellKnownSid(sid, WinLocalSystemSid) != 0
+            || EqualSid(sid, installer.as_ptr().cast_mut().cast()) != 0
+    };
+    let mut owner = ptr::null_mut();
+    let mut acl = ptr::null_mut();
+    let mut descriptor = ptr::null_mut();
+    let code = unsafe {
+        GetSecurityInfo(
+            file.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            ptr::null_mut(),
+            &mut acl,
+            ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    if code != 0 {
+        return Err(io::Error::from_raw_os_error(code as i32).into());
+    }
+    let result = (|| -> Result<()> {
+        ensure!(
+            !owner.is_null() && trusted(owner) && !acl.is_null(),
+            "untrusted profile owner or DACL"
+        );
+        let mut writes = GENERIC_WRITE
+            | GENERIC_ALL
+            | DELETE
+            | WRITE_OWNER
+            | WRITE_DAC
+            | FILE_DELETE_CHILD
+            | FILE_WRITE_ATTRIBUTES
+            | FILE_WRITE_EA;
+        if !ancestor {
+            writes |= FILE_WRITE_DATA | FILE_APPEND_DATA;
+        }
+        for i in 0..unsafe { (*acl).AceCount } {
+            let mut raw = ptr::null_mut();
+            unsafe {
+                win32(GetAce(acl, i.into(), &mut raw))?;
+            }
+            let header = unsafe { &*raw.cast::<ACE_HEADER>() };
+            if u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0
+                || u32::from(header.AceType) == ACCESS_DENIED_ACE_TYPE
+            {
+                continue;
+            }
+            ensure!(
+                u32::from(header.AceType) == ACCESS_ALLOWED_ACE_TYPE,
+                "unsupported profile ACL entry"
+            );
+            let ace = unsafe { &*raw.cast::<ACCESS_ALLOWED_ACE>() };
+            ensure!(
+                ace.Mask & writes == 0 || trusted(ptr::addr_of!(ace.SidStart).cast_mut().cast()),
+                "profile ACL grants write access to another account"
+            );
+        }
+        Ok(())
+    })();
+    unsafe {
+        LocalFree(descriptor);
+    }
+    result
+}
+
+fn create_private(parent: &Dir, name: &OsStr, kind: u32) -> Result<Stage> {
     let mut flags = 0;
     unsafe {
         win32(GetVolumeInformationByHandleW(
@@ -133,7 +247,7 @@ fn create_private(parent: &Dir, name: &str, kind: u32) -> Result<Stage> {
         ))?;
     }
 
-    let mut wide: Vec<u16> = name.encode_utf16().collect();
+    let mut wide: Vec<u16> = name.encode_wide().collect();
     let length = u16::try_from(size_of_val(wide.as_slice()))?;
     let filename = UNICODE_STRING {
         Buffer: wide.as_mut_ptr(),
@@ -173,13 +287,41 @@ fn create_private(parent: &Dir, name: &str, kind: u32) -> Result<Stage> {
     }
 }
 
+pub(crate) fn create_state_dir(parent: &Dir, name: &OsStr) -> io::Result<()> {
+    match create_private(parent, name, FILE_DIRECTORY_FILE) {
+        Ok(mut stage) => {
+            stage.published = true;
+            Ok(())
+        }
+        Err(error) => Err(error
+            .downcast::<io::Error>()
+            .unwrap_or_else(io::Error::other)),
+    }
+}
+
+pub(crate) fn write_state(
+    dir: &Dir,
+    name: &OsStr,
+    temp: &str,
+    bytes: &[u8],
+    replace: bool,
+) -> Result<()> {
+    use std::io::Write;
+    let mut stage = create_private(dir, temp.as_ref(), FILE_NON_DIRECTORY_FILE)?;
+    stage.file.write_all(bytes)?;
+    stage.file.sync_all()?;
+    rename_handle(stage.file.as_raw_handle(), dir, name, replace)?;
+    stage.published = true;
+    Ok(())
+}
+
 struct Stage {
     file: File,
     directory: bool,
     published: bool,
 }
 
-fn rename_handle(handle: HANDLE, parent: &Dir, name: &OsStr) -> Result<()> {
+fn rename_handle(handle: HANDLE, parent: &Dir, name: &OsStr, replace: bool) -> Result<()> {
     let wide: Vec<u16> = name.encode_wide().collect();
     ensure!(
         !wide.contains(&0) && !wide.contains(&u16::from(b':')),
@@ -188,11 +330,12 @@ fn rename_handle(handle: HANDLE, parent: &Dir, name: &OsStr) -> Result<()> {
     let bytes = size_of_val(wide.as_slice());
     let length = u32::try_from(size_of::<FILE_RENAME_INFORMATION>() + bytes)?;
     // FILE_RENAME_INFORMATION ends in a variable-length array. The word buffer
-    // provides pointer alignment, and zero initialization leaves ReplaceIfExists false.
+    // provides pointer alignment for the structure.
     let mut buffer = vec![0usize; (length as usize).div_ceil(size_of::<usize>())];
     let raw = buffer.as_mut_ptr().cast::<u8>();
     unsafe {
         let info = raw.cast::<FILE_RENAME_INFORMATION>();
+        (*info).Anonymous.ReplaceIfExists = replace;
         (*info).RootDirectory = parent.as_raw_handle();
         (*info).FileNameLength = bytes as u32;
         ptr::copy_nonoverlapping(
@@ -249,10 +392,10 @@ pub(super) fn publish_file<T>(
     write: impl FnOnce(&mut File) -> Result<T>,
 ) -> Result<T> {
     let destination = Dir::open_ambient_dir(path, ambient_authority())?;
-    let mut stage = create_private(&destination, temp_name, FILE_NON_DIRECTORY_FILE)?;
+    let mut stage = create_private(&destination, temp_name.as_ref(), FILE_NON_DIRECTORY_FILE)?;
     let value = write(&mut stage.file)?;
     stage.file.sync_all()?;
-    rename_handle(stage.file.as_raw_handle(), &destination, name)?;
+    rename_handle(stage.file.as_raw_handle(), &destination, name, false)?;
     stage.published = true;
     Ok(value)
 }
@@ -264,10 +407,10 @@ pub(super) fn publish(
     write: impl FnOnce(&Dir) -> Result<()>,
 ) -> Result<()> {
     let destination = Dir::open_ambient_dir(path, ambient_authority())?;
-    let mut stage = create_private(&destination, temp_name, FILE_DIRECTORY_FILE)
+    let mut stage = create_private(&destination, temp_name.as_ref(), FILE_DIRECTORY_FILE)
         .context("create private staging folder")?;
     write(&Dir::from_std_file(stage.file.try_clone()?))?;
-    rename_handle(stage.file.as_raw_handle(), &destination, name)
+    rename_handle(stage.file.as_raw_handle(), &destination, name, false)
         .context("publish completed folder")?;
     stage.published = true;
     Ok(())

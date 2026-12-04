@@ -4,20 +4,36 @@ use gpui::{Context, Window};
 use mooseoft_app::{self as core, CheckedExport, Profile, ReaderIdentity, Recovery, SecretString};
 use std::{
     fs::File,
-    io::{self, Read},
+    io::{self, Read, Seek},
     path::PathBuf,
 };
 use zeroize::Zeroizing;
 
+pub fn open_regular(path: &std::path::Path) -> Result<File> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options
+        .open(path)
+        .with_context(|| format!("Open {}", path.display()))?;
+    ensure!(file.metadata()?.is_file(), "Choose one regular file.");
+    Ok(file)
+}
+
 pub struct Source {
-    pub path: Option<PathBuf>,
+    pub file: Option<File>,
     pub pipe: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub progress: std::sync::Arc<crate::progress::FileProgress>,
 }
 impl Source {
     pub fn open(self) -> Result<impl Read> {
-        let reader: Box<dyn Read> = if let Some(path) = self.path {
-            Box::new(File::open(&path).with_context(|| format!("Open {}", path.display()))?)
+        let reader: Box<dyn Read> = if let Some(mut file) = self.file {
+            file.rewind()?;
+            Box::new(file)
         } else {
             let pipe = self.pipe.context("No input selected.")?;
             ensure!(
@@ -157,7 +173,12 @@ impl Desktop {
             let limit = self.limit;
             let key = self.file_key(cx)?;
             let pass = self.pass(cx);
-            let source = self.read_source(self.draft.paths.first().cloned(), true, w, cx)?;
+            let source = self.read_source(
+                self.draft.file.as_ref().map(File::try_clone).transpose()?,
+                true,
+                w,
+                cx,
+            )?;
             let stdout = self.stdout.is_some();
             self.job(
                 "Checking the complete signed file…",
@@ -260,7 +281,12 @@ impl Desktop {
         };
         let retained = mode == Mode::Protect || self.draft.retained;
         let source = if collection.is_none() {
-            Some(self.read_source(self.draft.paths.first().cloned(), false, w, cx)?)
+            Some(self.read_source(
+                self.draft.file.as_ref().map(File::try_clone).transpose()?,
+                false,
+                w,
+                cx,
+            )?)
         } else {
             None
         };

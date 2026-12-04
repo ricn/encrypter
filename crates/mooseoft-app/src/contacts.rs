@@ -7,7 +7,6 @@ use serde_tuple::{Deserialize_tuple, Serialize_tuple};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
-    io::ErrorKind,
     path::PathBuf,
 };
 
@@ -20,7 +19,7 @@ const BOOK_LIMIT: usize = 4 * 1024 * 1024;
 const BOOK_STATE_LIMIT: usize = BOOK_LIMIT + 256 * 1024;
 const BRANCH_LIMIT: usize = 32;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Retirement {
     LostDevice,
     ExposedIdentity,
@@ -296,7 +295,49 @@ impl Profile {
     }
 
     pub fn contacts(&self) -> Result<Contacts> {
-        let mut book = match File::open(self.contacts_path()) {
+        let mut book = self.read_contact_book()?;
+        if let Some(retirement) = self.self_retirement()? {
+            let id = self.card.fingerprint().to_string();
+            let own = match book.0.entry(id) {
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    slot.insert(self.new_own_contact()?)
+                }
+                std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),
+            };
+            match retirement {
+                Retirement::ExposedIdentity => own.retired = true,
+                Retirement::LostDevice => {
+                    own.retired_heads.insert(self.card.head().into());
+                }
+            }
+            own.confirmed_at = None;
+        }
+        Ok(book)
+    }
+
+    pub(crate) fn migrate_self_retirement(&self) -> Result<()> {
+        match self.read_contact_book() {
+            Ok(book) => self.persist_own_retirement(&book),
+            // Unknown versions remain selectable for inventory. Every signing path
+            // still requires a readable contact book.
+            Err(e) if e.is::<UnsupportedLocalFormat>() => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn persist_own_retirement(&self, book: &Contacts) -> Result<()> {
+        if let Some(own) = book.by_root(self.card.fingerprint()) {
+            if own.retired() {
+                self.record_self_retirement(Retirement::ExposedIdentity)?;
+            } else if own.device_retired(self.card.head()) {
+                self.record_self_retirement(Retirement::LostDevice)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn read_contact_book(&self) -> Result<Contacts> {
+        let mut book = match mooseoft_platform::open_state(&self.contacts_path()) {
             Ok(file) => match CONTACT_BOOK_V1.decode(&bounded_read(file, BOOK_STATE_LIMIT)?)? {
                 StoredBook::Current(book) => book.entries,
                 StoredBook::Earlier(mut book) => {
@@ -308,8 +349,8 @@ impl Profile {
                     book
                 }
             },
-            Err(e) if e.kind() == ErrorKind::NotFound => Contacts::default(),
-            Err(e) => return Err(e.into()),
+            Err(e) if super::profile::is_missing(&e) => Contacts::default(),
+            Err(e) => return Err(e),
         };
         if let Some(own) = book.0.get_mut(self.card.fingerprint()) {
             self.apply_own_retirement(own)?;
@@ -357,6 +398,7 @@ impl Profile {
             bytes.len() <= BOOK_STATE_LIMIT,
             "contact state size limit reached"
         );
+        self.persist_own_retirement(book)?;
         replace_state(&self.contacts_path(), &bytes)
     }
 
@@ -519,8 +561,10 @@ impl Profile {
         let bytes = CONTACT_BOOK_V1.encode(&ConfirmedBook { entries: &book })?;
         // A same-size refresh still works after a trust-only edit used the reserve.
         if bytes.len() <= evidence_limit
-            || (refreshing && bytes.len() as u64 <= std::fs::metadata(&path)?.len())
+            || (refreshing
+                && bytes.len() as u64 <= mooseoft_platform::open_state(&path)?.metadata()?.len())
         {
+            self.persist_own_retirement(&book)?;
             replace_state(&path, &bytes)?;
             return Ok(true);
         }

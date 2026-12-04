@@ -1,4 +1,4 @@
-"""Verify signed v1 with OpenSSL and Tink, and earlier archives with Go age."""
+"""Check signed archives and company recovery with OpenSSL and Tink, and age-wrapped fixtures with Go age."""
 import argparse
 from hashlib import pbkdf2_hmac, sha256, sha3_256, shake_256
 import hmac
@@ -108,6 +108,60 @@ def open_signed(data, keys):
     primitive, header, ciphertext = signed_stream(data, keys)
     with primitive.new_decrypting_stream(BytesIO(ciphertext), sha256(header).digest()) as reader:
         return BytesIO(reader.read())
+
+
+def check_company_recovery(binary, directory, card, vector, recovery_keys, source):
+    # Separate policy signer, custodian (the public paper vector), and employee.
+    authority = MLDSA87PrivateKey.generate()
+    issuer = authority.public_key().public_bytes_raw()
+    payload = cbor2.dumps([
+        "mooseoft.company-recovery.v1", issuer, 1, vector["fingerprint"],
+        vector["signed_recovery_recipient_sha256"], "Interop",
+    ], canonical=True)
+    headers = cbor2.dumps({1: -50}, canonical=True)
+    signature = authority.sign(cbor2.dumps(["Signature1", headers, b"", payload], canonical=True))
+    policy = directory / "independent.policy"
+    policy.write_bytes(cbor2.dumps([headers, {}, payload, signature], canonical=True))
+
+    employee = [binary, "--home", directory / "employee"]
+    run_prompted(employee + ["identity", "recover", "--name", "Employee", "--vault"], [
+        (b"24 English recovery words: ", b"zoo " * 23 + b"vote"),
+        (b"Type yes to enroll a replacement: ", b"yes"),
+        (b"Choose a vault passphrase: ", b"test vault"), (b"Repeat the vault passphrase: ", b"test vault"),
+    ])
+    employee_id = subprocess.check_output(employee + ["identity", "list"], text=True).split()[0]
+    evidence = record(card.read_bytes())[0][3]
+    company_head = sha256(evidence).hexdigest()
+    daily_key, paper_key = record(evidence)[0][2:]
+    assert len({fingerprint(issuer), employee_id, vector["fingerprint"]}) == 3
+    subprocess.run(employee + ["contact", "import", card], check=True, capture_output=True)
+    subprocess.run(employee + ["contact", "verify", "Interop", "--device-code", company_head],
+                   check=True, capture_output=True)
+    subprocess.run(employee + ["policy", "install", policy, "--authority", fingerprint(issuer)],
+                   check=True, capture_output=True)
+    archive = directory / "company.moose"
+    run_prompted(employee + ["encrypt", source, "--out", archive, "--no-sender-copy"],
+                 [(b"Vault passphrase: ", b"test vault")])
+
+    # Read using only the custodian's paper-derived key and independent format code.
+    stream = open_signed(archive.read_bytes(), recovery_keys)
+    assert stream.read(8) == b"MOOSEPK\x01"
+    content = b"".join(iter(lambda: block(stream), b""))
+    assert content == source.read_bytes()
+    manifest, message, signature = record(block(stream))
+    sender_evidence = block(stream)
+    sender = membership(sender_evidence)
+    MLDSA87PublicKey.from_public_bytes(sender[6]).verify(signature, message)
+    assert manifest[0] == "mooseoft.file.mlkem1024.v1"
+    assert manifest[2] == fingerprint(sender[2]) == employee_id
+    assert manifest[3:5] == [sha256(sender[6]).hexdigest(), sha256(sender_evidence).hexdigest()]
+    roles = manifest[5]
+    assert len(roles) == 2 and {role[0] for role in roles} == {employee_id, vector["fingerprint"]}
+    company_role = [vector["fingerprint"], company_head, sha256(daily_key).hexdigest(),
+                    sha256(paper_key).hexdigest(), False]
+    assert company_role in roles
+    assert manifest[6:] == [source.name, len(content), sha256(content).hexdigest()]
+    assert not stream.read()
 
 
 def main():
@@ -228,6 +282,8 @@ def main():
             assert not inner.read()
             if filename in ("signed", "fresh", "current-file"):
                 assert content == (fixtures / "age/message.txt").read_bytes()
+
+        check_company_recovery(binary, directory, card, vector, keys, message_file)
 
 
 if __name__ == "__main__":

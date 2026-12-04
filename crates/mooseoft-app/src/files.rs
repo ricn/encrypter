@@ -427,7 +427,10 @@ impl ReviewIdentity {
                 if self.profile_required || Profile::find(home, &self.fingerprint)?.is_some() =>
             {
                 let guard = lock_home(home)?;
-                (Some(Profile::load(home, &self.fingerprint)?), Some(guard))
+                (
+                    Some(Profile::load_locked(home, &self.fingerprint)?),
+                    Some(guard),
+                )
             }
             _ => (None, None),
         };
@@ -645,15 +648,15 @@ impl CheckedExport {
             None => {
                 let guard = lock_home(&fresh.home)?;
                 ensure!(
-                    Profile::find(&fresh.home, self.reader_fingerprint())?.is_none(),
+                    Profile::find_locked(&fresh.home, self.reader_fingerprint())?.is_none(),
                     "source identity changed; reopen the archive for review"
                 );
                 guard
             }
         };
-        let target = Profile::load(&fresh.home, fresh.card.fingerprint())?;
+        let target = Profile::load_locked(&fresh.home, fresh.card.fingerprint())?;
         fresh.check_current_policy()?;
-        let source = Profile::find(&fresh.home, self.reader_fingerprint())?;
+        let source = Profile::find_locked(&fresh.home, self.reader_fingerprint())?;
         check_reprotection_policy(source.as_ref(), &target, replacement_authority)?;
         let audience = target.encryption_audience(&[])?;
         ensure!(
@@ -721,7 +724,7 @@ impl CheckedExport {
                 .home
                 .as_deref()
                 .context("missing archive profile")?;
-            let current = Profile::load(home, &self.reviewer.fingerprint)?;
+            let current = Profile::load_locked(home, &self.reviewer.fingerprint)?;
             current.allow_archive_copy()?;
             ensure!(
                 current.card.signed_keys()? == &archive.keys,

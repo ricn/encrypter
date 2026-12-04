@@ -1160,3 +1160,64 @@ fn existing_profile_and_contact_upgrade_without_changing_paper_or_raw_age() -> R
     }
     Ok(())
 }
+
+#[test]
+fn restored_profile_remembers_retirement_without_its_contacts() -> Result<()> {
+    for retirement in [Retirement::ExposedIdentity, Retirement::LostDevice] {
+        let home = tempdir()?;
+        let backup = tempdir()?;
+        let alice = Profile::create(home.path(), "Alice", &owner()?, pass())?;
+        let device = alice.unlock(pass())?;
+        let mut archive = Vec::new();
+        alice.encrypt(
+            &device,
+            &b"work"[..],
+            Destination::Stream(&mut archive),
+            "work",
+            &[],
+            false,
+        )?;
+        alice.retire_checked(alice.card.fingerprint(), alice.card.head(), retirement)?;
+        let name = alice.path();
+        let mut legacy: serde_json::Value = serde_json::from_slice(&fs::read(&name)?)?;
+        let recorded = legacy["data"]
+            .as_object_mut()
+            .unwrap()
+            .remove("self_retirement")
+            .unwrap();
+        // An installation whose older client recorded retirement only in its contact book
+        // must persist the same restriction before it can be backed up as a standalone profile.
+        fs::write(&name, serde_json::to_vec(&legacy)?)?;
+        Profile::load(home.path(), alice.card.fingerprint())?;
+        let migrated: serde_json::Value = serde_json::from_slice(&fs::read(&name)?)?;
+        assert_eq!(migrated["data"]["self_retirement"], recorded);
+        fs::copy(&name, backup.path().join(name.file_name().unwrap()))?;
+        let restored = Profile::load(backup.path(), alice.card.fingerprint())?;
+        let restored_device = restored.unlock(pass())?;
+        assert!(restored.introduction(&restored_device).is_err());
+        let mut output = Vec::new();
+        assert!(
+            restored
+                .encrypt(
+                    &restored_device,
+                    &b"new"[..],
+                    Destination::Stream(&mut output),
+                    "new",
+                    &[],
+                    false
+                )
+                .is_err()
+        );
+        assert!(output.is_empty());
+        ReaderIdentity::daily(&restored, &restored_device)?.decrypt(
+            &archive[..],
+            Destination::Stream(&mut output),
+            |report| {
+                assert!(report.requires_review());
+                Ok(())
+            },
+        )?;
+        assert_eq!(output, b"work");
+    }
+    Ok(())
+}
