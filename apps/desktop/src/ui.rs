@@ -1,13 +1,14 @@
-pub(crate) use crate::identicon::identicon;
+pub(crate) use crate::{
+    art,
+    controls::{ActionButton, button, segment, segmented_control},
+    identicon::identicon,
+};
 use gpui::{prelude::*, *};
 use gpui_component::{
-    Icon, IconName, Selectable, Theme, ThemeMode,
-    button::*,
-    h_flex,
+    Icon, Theme, ThemeMode, h_flex,
     input::{Input, InputState},
     v_flex,
 };
-use gpui_component_assets::Assets;
 use std::borrow::Cow;
 
 pub const PAPER: u32 = 0xfffefd;
@@ -24,23 +25,6 @@ pub const SAGE: u32 = 0xe4ede5;
 pub const RED: u32 = 0x962d20;
 pub const MARK_ON_PINE: u32 = 0xffab73;
 pub const MARK_ON_PAPER: u32 = 0xbd471b;
-const MOOSE_MARK: &str = "moose-mark.svg";
-
-pub struct Art;
-impl AssetSource for Art {
-    fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
-        match path {
-            MOOSE_MARK => Ok(Some(Cow::Borrowed(include_bytes!(
-                "../assets/moose-mark.svg"
-            )))),
-            _ => Assets.load(path),
-        }
-    }
-    fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
-        Assets.list(path)
-    }
-}
-
 pub fn theme(cx: &mut App) {
     gpui_component::init(cx);
     let _ = cx
@@ -87,28 +71,7 @@ pub fn section() -> Div {
 pub fn actions() -> Div {
     h_flex().gap_2().flex_wrap().justify_end()
 }
-pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
-    Button::new(id).label(label).h(px(32.)).px_3()
-}
-pub fn segmented_control() -> Div {
-    h_flex()
-        .flex_wrap()
-        .gap_1()
-        .p_1()
-        .rounded_md()
-        .bg(rgb(CREAM))
-}
-
-pub fn segment(id: &'static str, label: &'static str, selected: bool) -> Button {
-    button(id, label)
-        .ghost()
-        .selected(selected)
-        .when(selected, |b| {
-            b.bg(rgb(PAPER)).border_1().border_color(rgb(LINE))
-        })
-}
-
-pub fn symbol(icon: IconName, color: u32) -> Icon {
+pub fn symbol(icon: impl Into<Icon>, color: u32) -> Icon {
     Icon::new(icon).text_color(rgb(color))
 }
 pub fn secret_field(label: impl Into<SharedString>, state: &Entity<InputState>) -> Div {
@@ -133,7 +96,7 @@ pub fn heading(title: impl Into<SharedString>, subtitle: impl Into<SharedString>
         .child(note(subtitle))
 }
 
-pub fn tile(icon: IconName, foreground: u32, background: u32) -> Div {
+pub fn tile(icon: impl Into<Icon>, foreground: u32, background: u32) -> Div {
     div()
         .flex_none()
         .size(px(38.))
@@ -147,7 +110,7 @@ pub fn tile(icon: IconName, foreground: u32, background: u32) -> Div {
 
 pub fn mooseoft_mark(size: f32, color: u32) -> Svg {
     svg()
-        .path(MOOSE_MARK)
+        .path(art::MARK.path)
         .flex_none()
         .size(px(size))
         .text_color(rgb(color))

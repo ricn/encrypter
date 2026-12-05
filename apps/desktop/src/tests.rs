@@ -441,7 +441,19 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
     });
     cx.run_until_parked();
     set_field(&view, cx, "pass", "temporary fixture vault");
+    let audience_bounds = |cx: &mut VisualTestContext| {
+        ["personal-copy", "shared-copy"].map(|id| {
+            let bounds = cx.debug_bounds(id).unwrap();
+            (bounds.left(), bounds.size.width)
+        })
+    };
+    let before = audience_bounds(cx);
     click(cx, "personal-copy");
+    assert_eq!(
+        audience_bounds(cx),
+        before,
+        "switching audience moved the buttons"
+    );
     click(cx, "file-action");
     let private = dir.path().join("personal.age");
     save_to(cx, &private);

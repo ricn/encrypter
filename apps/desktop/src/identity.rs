@@ -4,11 +4,7 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
-use gpui_component::{
-    IconName,
-    button::{Button, ButtonCustomVariant, ButtonVariants},
-    h_flex, v_flex,
-};
+use gpui_component::{IconName, h_flex, v_flex};
 use mooseoft_app::{self as core, Profile, Recovery, SecretString};
 use rand::{rngs::OsRng, seq::index};
 use zeroize::Zeroizing;
@@ -211,7 +207,7 @@ impl Desktop {
             }
         });
     }
-    fn cancel_setup(&self, cx: &Context<Self>) -> Button {
+    fn cancel_setup(&self, cx: &Context<Self>) -> ActionButton {
         button("cancel-setup", "Cancel")
             .ghost()
             .on_click(cx.listener(|v, _, w, cx| {
@@ -338,7 +334,9 @@ impl Desktop {
             return body.child(form).child(
                 actions().child(self.cancel_setup(cx)).child(
                     div().debug_selector(|| "enrollment-next".into()).child(
-                        primary_action(button("setup-next", "Continue"), IconName::ArrowRight, cx)
+                        button("setup-next", "Continue")
+                            .primary()
+                            .icon(IconName::ArrowRight)
                             .on_click(cx.listener(|v, _, w, cx| v.start_enrollment(w, cx))),
                     ),
                 ),
@@ -378,16 +376,14 @@ impl Desktop {
                 "Write down your recovery words",
                 "Write the fingerprint with the 24 numbered words. Anyone with these words controls the identity and can open its files. Keep the paper private.",
             );
-            let next = primary_action(
-                button("recorded", "I’ve written them down"),
-                IconName::Check,
-                cx,
-            )
-            .debug_selector(|| "confirm-backup".into())
-            .on_click(cx.listener(|v, _, _, cx| {
-                v.screen = Screen::Confirm;
-                cx.notify();
-            }));
+            let next = button("recorded", "I’ve written them down")
+                .primary()
+                .icon(IconName::Check)
+                .debug_selector(|| "confirm-backup".into())
+                .on_click(cx.listener(|v, _, _, cx| {
+                    v.screen = Screen::Confirm;
+                    cx.notify();
+                }));
             return body
                 .child(backup)
                 .child(
@@ -435,7 +431,9 @@ impl Desktop {
             )
         };
         let confirm = div().debug_selector(|| "enroll".into()).child(
-            primary_action(button("enroll", action), IconName::Check, cx)
+            button("enroll", action)
+                .primary()
+                .icon(IconName::Check)
                 .on_click(cx.listener(|v, _, w, cx| v.enroll(w, cx))),
         );
         body.child(heading(title, help)).child(form).child(
@@ -454,18 +452,6 @@ impl Desktop {
                 .child(confirm),
         )
     }
-}
-
-fn primary_action(control: Button, icon: IconName, cx: &App) -> Button {
-    control.icon(icon).h(px(38.)).px_4().rounded(px(9.)).custom(
-        ButtonCustomVariant::new(cx)
-            .color(rgb(ORANGE).into())
-            .foreground(rgb(PAPER).into())
-            .border(rgb(0x913a15).into())
-            .hover(rgb(0x953911).into())
-            .active(rgb(0x80310f).into())
-            .shadow(true),
-    )
 }
 
 fn card_header() -> Div {
@@ -525,12 +511,12 @@ impl Desktop {
             .gap_2()
             .flex_wrap()
             .child(
-                primary_action(
-                    self.nav_button("new-id", "Create identity", Screen::Create, cx),
-                    IconName::Plus,
-                    cx,
-                )
-                .debug_selector(|| "create-identity".into()),
+                self.nav_button("new-id", "Create identity", Screen::Create, cx)
+                    .primary()
+                    .icon(IconName::Plus)
+                    .h(px(38.))
+                    .px_4()
+                    .debug_selector(|| "create-identity".into()),
             )
             .child(
                 self.nav_button("restore", "Recover from paper", Screen::Restore, cx)
@@ -712,7 +698,6 @@ impl Desktop {
             )
             .child(
                 button("folder", "Change folder…")
-                    .rounded(px(8.))
                     .icon(IconName::FolderOpen)
                     .on_click(cx.listener(|v, _, w, cx| {
                         v.pick(true, "Use profile folder", w, cx, |v, p, w, cx| {
@@ -743,7 +728,7 @@ impl Desktop {
             return body.child(section().child(ink("Replace exposed recovery words"))
                 .child(note(format!("{} · {}", p.card.state().name, grouped(&old))))
                 .child(note("Retire this identity on this computer, then record fresh words. Keep the old profile for opening archives. Tell contacts to retire the old fingerprint and verify your new device code. Anyone who kept the old words and ciphertext can still open that copy."))
-                .child(button("confirm-exposure", action).debug_selector(|| "confirm-exposure".into()).primary().on_click(cx.listener(move |v, _, w, cx| {
+                .child(button("confirm-exposure", action).debug_selector(|| "confirm-exposure".into()).destructive().icon(IconName::TriangleAlert).on_click(cx.listener(move |v, _, w, cx| {
                     let result = v.active_profile().and_then(|p| {
                         ensure!(p.card.fingerprint() == old, "Active identity changed");
                         p.retire_exposed_identity()?;
@@ -767,6 +752,7 @@ impl Desktop {
                 let name = profile.card.state().name.clone();
                 let vault = profile.is_vault();
                 let upgrade = button("upgrade-encryption", "Upgrade signed encryption…")
+                    .icon(art::LOCK)
                     .primary()
                     .on_click(cx.listener(move |v, _, w, cx| {
                         v.navigate(Screen::Upgrade, w, cx);

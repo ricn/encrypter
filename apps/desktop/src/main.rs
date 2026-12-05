@@ -2,7 +2,9 @@
 
 mod about;
 mod advanced;
+mod art;
 mod contacts;
+mod controls;
 mod desktop;
 mod file_view;
 mod files;
@@ -54,7 +56,7 @@ fn main() -> ExitCode {
     let args = Launch::parse();
     let pipeline = args.stdout.then(|| Arc::new(StdoutExport::default()));
     let primary_output = pipeline.clone();
-    let app = Application::new().with_assets(ui::Art);
+    let app = Application::new().with_assets(art::Art);
     let (sender, open_files) = async_channel::unbounded();
     app.on_open_urls(move |urls| {
         for url in urls {

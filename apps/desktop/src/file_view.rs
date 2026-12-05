@@ -1,6 +1,6 @@
 use crate::{desktop::*, ui::*};
 use gpui::{prelude::*, *};
-use gpui_component::{Disableable, IconName, button::*, checkbox::Checkbox, h_flex, v_flex};
+use gpui_component::{Disableable, IconName, checkbox::Checkbox, h_flex, v_flex};
 
 fn sender_warning(reason: &str) -> &str {
     match reason {
@@ -82,7 +82,7 @@ impl Desktop {
                             .child(ink(filename))
                             .when_some(length, |r, n| r.child(note(n).text_xs())),
                     )
-                    .child(note(detail).truncate()),
+                    .child(note(detail).when(path.is_some(), |text| text.truncate())),
             )
             .child(
                 button(
@@ -97,6 +97,11 @@ impl Desktop {
                         "Choose file…"
                     },
                 )
+                .icon(if collecting {
+                    IconName::Plus
+                } else {
+                    IconName::FolderOpen
+                })
                 .on_click(cx.listener(|v, _, w, cx| v.pick_source(w, cx))),
             );
         let mut source = section()
@@ -227,14 +232,17 @@ impl Desktop {
                 h_flex()
                     .justify_between()
                     .child(ink("Who can open this copy?"))
-                    .child(button("add-contact", "Manage contacts…").ghost().on_click(
-                        cx.listener(|v, _, _, cx| {
-                            v.return_to = Some(Mode::Share);
-                            v.screen = Screen::People;
-                            v.refresh();
-                            cx.notify();
-                        }),
-                    )),
+                    .child(
+                        button("add-contact", "Manage contacts…")
+                            .ghost()
+                            .icon(art::CONTACTS)
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                v.return_to = Some(Mode::Share);
+                                v.screen = Screen::People;
+                                v.refresh();
+                                cx.notify();
+                            })),
+                    ),
             );
             if self.people.is_empty() {
                 people = people.child(note("Add a colleague’s public contact card and confirm their device code to share with them."));
@@ -362,14 +370,14 @@ impl Desktop {
                             }),
                     ))
                     .child(
-                        button("choose-key", "Choose identity file…").on_click(cx.listener(
-                            |v, _, w, cx| {
+                        button("choose-key", "Choose identity file…")
+                            .icon(IconName::FolderOpen)
+                            .on_click(cx.listener(|v, _, w, cx| {
                                 v.pick(false, "Choose age identity", w, cx, |v, p, _, cx| {
                                     v.draft.key_file = Some(p);
                                     cx.notify();
                                 })
-                            },
-                        )),
+                            })),
                     ),
             );
         }
@@ -460,10 +468,10 @@ impl Desktop {
     }
 
     pub(crate) fn file_actions(&self, cx: &Context<Self>) -> Div {
-        let label = match self.mode {
-            Mode::Open | Mode::Archive => "Check file and sender",
-            Mode::RawDecrypt => "Save unencrypted copy…",
-            _ => "Save protected copy…",
+        let (label, icon) = match self.mode {
+            Mode::Open | Mode::Archive => ("Check file and sender", art::OPEN_LETTER),
+            Mode::RawDecrypt => ("Save unencrypted copy…", art::EXPORT),
+            _ => ("Save protected copy…", art::LOCK),
         };
         actions()
             .child(self.nav_button(
@@ -479,6 +487,7 @@ impl Desktop {
             .child(
                 div().debug_selector(|| "file-action".into()).child(
                     button("run-file", label)
+                        .icon(icon)
                         .primary()
                         .on_click(cx.listener(|v, _, w, cx| v.file_action(w, cx))),
                 ),
@@ -631,6 +640,7 @@ impl Desktop {
                 )
                 .child(
                     button("save-personal", "Sign and save personal copy…")
+                        .icon(art::LOCK)
                         .debug_selector(|| "save-personal".into())
                         .primary()
                         .disabled(self.copy_target.is_none())
@@ -798,6 +808,11 @@ impl Desktop {
             .child(
                 button("report-details", "Signature details")
                     .ghost()
+                    .icon(if self.public_details {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
                     .on_click(cx.listener(|v, _, _, cx| {
                         v.public_details = !v.public_details;
                         cx.notify();
@@ -821,6 +836,7 @@ impl Desktop {
         {
             body = body.child(
                 button("protect-copy", "Protect for a fresh identity…")
+                    .icon(art::LOCK)
                     .debug_selector(|| "protect-copy".into())
                     .on_click(cx.listener(|v, _, _, cx| {
                         v.screen = Screen::ProtectCopy;
@@ -853,6 +869,7 @@ impl Desktop {
                             },
                         )
                         .primary()
+                        .icon(if archive { art::LOCK } else { art::EXPORT })
                         .on_click(cx.listener(|v, _, w, cx| v.export_review(w, cx))),
                     ),
                 ),

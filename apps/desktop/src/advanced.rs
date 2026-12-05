@@ -1,6 +1,6 @@
 use crate::{desktop::*, ui::*};
 use gpui::{prelude::*, *};
-use gpui_component::{IconName, button::*, h_flex, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 
 impl Desktop {
     pub(crate) fn advanced_view(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
@@ -38,13 +38,13 @@ impl Desktop {
                         cx,
                     )
                     .primary()
-                    .h(px(36.))
-                    .rounded(px(8.)),
+                    .icon(art::LOCK)
+                    .h(px(36.)),
                 )
                 .child(
                     button("paper-export", if narrow { "Unencrypted copy…" } else { "Recover unencrypted copy…" })
+                        .icon(art::EXPORT)
                         .h(px(36.))
-                        .rounded(px(8.))
                         .on_click(cx.listener(|v, _, w, cx| {
                             v.navigate(Screen::File(Mode::Open), w, cx);
                             v.draft.key = KeySource::Paper;
@@ -68,8 +68,7 @@ impl Desktop {
                         cx,
                     )
                     .icon(IconName::FolderOpen)
-                    .h(px(36.))
-                    .rounded(px(8.)),
+                    .h(px(36.)),
                 )
                 .child(
                     self.nav_button(
@@ -78,9 +77,8 @@ impl Desktop {
                         Screen::File(Mode::RawEncrypt),
                         cx,
                     )
-                    .icon(IconName::File)
-                    .h(px(36.))
-                    .rounded(px(8.)),
+                    .icon(art::LOCK)
+                    .h(px(36.)),
                 ),
         );
         let policy_detail = match self.profile() {
@@ -113,8 +111,7 @@ impl Desktop {
                         Screen::CompanyPolicy,
                         cx,
                     )
-                    .h(px(36.))
-                    .rounded(px(8.)),
+                    .h(px(36.)),
                 ),
         );
         v_flex()

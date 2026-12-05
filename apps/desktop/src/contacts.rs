@@ -3,9 +3,7 @@ use crate::{desktop::Mode, ui::*};
 use anyhow::Result;
 use gpui::{prelude::*, *};
 use gpui_component::{
-    Disableable, IconName,
-    button::ButtonVariants,
-    h_flex,
+    Disableable, IconName, h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
 };
@@ -304,7 +302,7 @@ impl Desktop {
         let Some(profile) = self.profile() else {
             if self.empty_profile_folder() {
                 return body.child(section().p_5().rounded_xl().gap_3()
-                    .child(tile(IconName::BookOpen, GREEN, SAGE))
+                    .child(tile(art::CONTACTS, GREEN, SAGE))
                     .child(ink("Start your address book").text_xl())
                     .child(note("Create your identity to get a public card of your own and keep track of the people you’ve verified. If you already have recovery words, use them to restore your identity.").max_w(px(480.)))
                     .child(self.enrollment_actions(cx)));
@@ -329,7 +327,7 @@ impl Desktop {
         if matches!(self.screen, Screen::ImportCard | Screen::ExportCard) {
             if self.screen == Screen::ImportCard {
                 let form = section().p_5().rounded_xl().gap_3()
-                    .child(tile(IconName::BookOpen, GREEN, SAGE))
+                    .child(tile(art::CONTACTS, GREEN, SAGE))
                     .child(ink("Add a colleague’s card").text_lg())
                     .child(note("Choose the public card they sent you. After import, ask them for their device code over a separate, trusted channel."))
                     .child(field(
@@ -368,6 +366,7 @@ impl Desktop {
                 .child(
                     actions().child(
                         button("export", "Export my card…")
+                            .icon(art::EXPORT)
                             .primary()
                             .on_click(cx.listener(|v, _, w, cx| v.export_card(w, cx))),
                     ),
@@ -403,8 +402,8 @@ impl Desktop {
                 ] {
                     let id = id.clone();
                     let head = head.clone();
-                    options = options.child(button(key, label).on_click(cx.listener(
-                        move |v, _, w, cx| {
+                    options = options.child(button(key, label).destructive().on_click(
+                        cx.listener(move |v, _, w, cx| {
                             let result = v
                                 .active_profile()
                                 .and_then(|p| p.retire_checked(&id, &head, scope));
@@ -422,8 +421,8 @@ impl Desktop {
                                 }
                                 Err(e) => v.set_error(e, cx),
                             }
-                        },
-                    )));
+                        }),
+                    ));
                 }
                 return body.child(options.child(button("cancel-retire", "Cancel").on_click(
                     cx.listener(|v, _, _, cx| {
@@ -610,7 +609,6 @@ impl Desktop {
         let card_action = |id, label, icon, to| {
             button(id, label)
                 .h(px(36.))
-                .rounded(px(8.))
                 .icon(icon)
                 .when(to == Screen::ImportCard, |b| b.primary())
                 .on_click(cx.listener(move |v, _, _, cx| {
@@ -623,19 +621,19 @@ impl Desktop {
         let add = card_action(
             "add-card",
             "Add from card…",
-            IconName::Plus,
+            art::IMPORT,
             Screen::ImportCard,
         );
         let export = card_action(
             "my-card",
             "Export my card…",
-            IconName::ArrowUp,
+            art::EXPORT,
             Screen::ExportCard,
         );
         if self.people.is_empty() {
             return section().rounded_xl().overflow_hidden().p_0().gap_0().child(
                 v_flex().p_5().gap_3().bg(rgb(0xeff4ee))
-                    .child(tile(IconName::BookOpen, GREEN, 0xdce9dc))
+                    .child(tile(art::CONTACTS, GREEN, 0xdce9dc))
                     .child(ink("Add your first contact").text_size(px(24.)).line_height(px(30.)))
                     .child(note("Ask a colleague for their public contact card. Once you import it and verify their device code, you can share protected files with them.").max_w(px(465.)))
                     .child(h_flex().child(add))

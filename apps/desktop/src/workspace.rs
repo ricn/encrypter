@@ -1,6 +1,6 @@
-use crate::{desktop::*, ui::*};
+use crate::{controls::focus_outline, desktop::*, ui::*};
 use gpui::{prelude::*, *};
-use gpui_component::{Disableable, IconName, button::*, h_flex, v_flex};
+use gpui_component::{Disableable, Icon, IconName, button::*, h_flex, v_flex};
 
 pub(crate) fn sidebar_width(compact: bool) -> Pixels {
     px(if compact { 76. } else { 196. })
@@ -12,8 +12,40 @@ impl Desktop {
             ButtonCustomVariant::new(cx)
                 .color(rgb(if selected { 0x3b584b } else { PINE }).into())
                 .foreground(rgb(if selected { 0xfff9ec } else { 0xd4e1d7 }).into())
-                .hover(rgb(0x355044).into())
+                .border(if selected {
+                    rgb(0x637b69).into()
+                } else {
+                    transparent_black()
+                })
+                .hover(rgb(if selected { 0x426151 } else { 0x304b3e }).into())
                 .active(rgb(0x496453).into())
+        };
+        let nav_item = |id, label: &'static str, icon: Icon, selected| {
+            let foreground = if selected { 0xfff9ec } else { 0xd4e1d7 };
+            let content = h_flex()
+                .gap(px(11.))
+                .text_size(px(14.))
+                .font_weight(if selected {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
+                .text_color(rgb(foreground))
+                .child(icon.size(px(18.)).text_color(rgb(if selected {
+                    MARK_ON_PINE
+                } else {
+                    0xb9cbbf
+                })))
+                .when(!compact, |row| row.child(label));
+            Button::new(id)
+                .custom(sidebar_button(selected))
+                .focus(|style| focus_outline(style, 0xa2cfff))
+                .w_full()
+                .h(px(38.))
+                .rounded(px(8.))
+                .when(!compact, |b| b.justify_start().px_3())
+                .child(content)
+                .tooltip(label)
         };
         let mut sidebar = v_flex()
             .flex_none()
@@ -51,22 +83,26 @@ impl Desktop {
             .child(mooseoft_mark(if compact { 30. } else { 40. }, MARK_ON_PINE))
             .child(name);
         sidebar = sidebar.child(brand);
-        let mut library = v_flex().pt_5().when(compact, |v| v.pt_3()).gap_1();
+        let mut library = v_flex().w_full().pt_5().when(compact, |v| v.pt_3()).gap_1();
         for (id, label, icon, to, selected) in [
             (
                 "nav-home",
                 "File desk",
-                IconName::Inbox,
+                Icon::new(art::FILE_DESK),
                 Screen::Home,
                 matches!(
                     self.screen,
-                    Screen::Home | Screen::File(_) | Screen::Review | Screen::Done
+                    Screen::Home
+                        | Screen::File(_)
+                        | Screen::Review
+                        | Screen::ProtectCopy
+                        | Screen::Done
                 ),
             ),
             (
                 "nav-people",
                 "Contacts",
-                IconName::BookOpen,
+                Icon::new(art::CONTACTS),
                 Screen::People,
                 matches!(
                     self.screen,
@@ -80,7 +116,7 @@ impl Desktop {
             (
                 "nav-advanced",
                 "Advanced",
-                IconName::Settings2,
+                Icon::new(IconName::Settings2),
                 Screen::Advanced,
                 matches!(
                     self.screen,
@@ -88,16 +124,25 @@ impl Desktop {
                 ),
             ),
         ] {
-            let item = Button::new(id)
-                .icon(icon)
-                .custom(sidebar_button(selected))
-                .w_full()
-                .h(px(37.))
-                .when(!compact, |b| b.justify_start().px_3().label(label))
-                .tooltip(label)
+            let item = nav_item(id, label, icon, selected)
+                .when(self.busy.is_some(), |b| b.opacity(0.55))
                 .disabled(self.busy.is_some())
                 .on_click(cx.listener(move |v, _, w, cx| v.navigate(to, w, cx)));
-            library = library.child(item);
+            library = library.child(h_flex().w_full().relative().child(item.flex_1()).when(
+                selected,
+                |row| {
+                    row.child(
+                        div()
+                            .absolute()
+                            .left(px(1.))
+                            .top(px(12.))
+                            .w(px(3.))
+                            .h(px(14.))
+                            .rounded_full()
+                            .bg(rgb(MARK_ON_PINE)),
+                    )
+                },
+            ));
         }
         let profile = self.profile();
         let name = profile.map(|p| p.card.state().name.as_str()).unwrap_or(
@@ -110,6 +155,7 @@ impl Desktop {
         let identity_selected = matches!(
             self.screen,
             Screen::Identity
+                | Screen::Exposed
                 | Screen::Create
                 | Screen::Restore
                 | Screen::Upgrade
@@ -121,6 +167,7 @@ impl Desktop {
             .w_full()
             .h(px(51.))
             .custom(sidebar_button(identity_selected))
+            .focus(|style| focus_outline(style, 0xa2cfff))
             .tooltip("Identities and recovery")
             .when(!compact, |b| b.justify_start().px_2())
             .child(if let Some(p) = profile {
@@ -154,19 +201,15 @@ impl Desktop {
                         ),
                 )
             })
+            .when(self.busy.is_some(), |b| b.opacity(0.55))
             .disabled(self.busy.is_some())
             .on_click(cx.listener(|v, _, w, cx| v.navigate(Screen::Identity, w, cx)));
         let rail = sidebar.child(library).child(div().flex_1());
         rail.child(
-            Button::new("sidebar-about")
+            nav_item("sidebar-about", "About", Icon::new(IconName::Info), false)
                 .debug_selector(|| "about-entry".into())
-                .icon(IconName::Info)
-                .custom(sidebar_button(false))
-                .w_full()
-                .h(px(37.))
-                .mb_2()
-                .when(!compact, |b| b.justify_start().px_3().label("About"))
                 .tooltip("About Mooseoft Encrypter")
+                .mb_2()
                 .on_click(|_, w, cx| crate::about::open(w, cx)),
         )
         .child(div().h_px().mx_2().mb_2().bg(rgb(0x476052)))
@@ -210,10 +253,7 @@ impl Desktop {
                     .gap_3()
                     .child(symbol(IconName::CircleUser, GREEN))
                     .child(note(message).min_w_0().flex_1())
-                    .child(
-                        self.nav_button("desk-identity", action, Screen::Identity, cx)
-                            .rounded(px(8.)),
-                    ),
+                    .child(self.nav_button("desk-identity", action, Screen::Identity, cx)),
             );
         }
         desk
@@ -221,7 +261,7 @@ impl Desktop {
 
     fn desk_tasks(&self, narrow: bool, cx: &Context<Self>) -> Div {
         let mut tasks = div().flex().gap_3().when(narrow, |d| d.flex_col().gap_2());
-        for (id, mode, title, summary, keys, icon, accent, tint) in [
+        for (id, mode, title, summary, keys, art, accent, tint) in [
             (
                 "desk-protect",
                 Mode::Protect,
@@ -232,9 +272,9 @@ impl Desktop {
                 } else {
                     "Ctrl+N"
                 },
-                IconName::File,
-                ORANGE,
-                PEACH,
+                art::PROTECT_ART,
+                0x92401d,
+                0xf3ddc4,
             ),
             (
                 "desk-share",
@@ -246,9 +286,9 @@ impl Desktop {
                 } else {
                     "Ctrl+Shift+N"
                 },
-                IconName::BookOpen,
+                art::SHARE_ART,
                 GREEN,
-                SAGE,
+                0xdbe7d7,
             ),
             (
                 "desk-open",
@@ -260,28 +300,52 @@ impl Desktop {
                 } else {
                     "Ctrl+O"
                 },
-                IconName::FolderOpen,
+                art::OPEN_ART,
                 0x405978,
-                0xe6edf5,
+                0xdae6ec,
             ),
         ] {
             let shortcut = note(keys)
-                .text_xs()
+                .text_size(px(11.))
+                .line_height(px(17.))
+                .font_weight(FontWeight::SEMIBOLD)
                 .px_1p5()
-                .py_0p5()
-                .rounded_md()
-                .bg(rgb(CANVAS))
+                .rounded(px(5.))
+                .text_color(rgb(accent))
                 .border_1()
-                .border_color(rgb(LINE));
-            let icon = tile(icon, accent, tint);
-            let name = ink(title)
-                .text_size(px(if narrow { 17. } else { 23. }))
-                .when(narrow, |d| d.line_height(px(20.)));
+                .border_color(rgba(0x28392b26))
+                .bg(rgba(0xfffefd9e));
+            let picture = div()
+                .flex()
+                .relative()
+                .items_center()
+                .justify_center()
+                .flex_none()
+                .bg(linear_gradient(
+                    120.,
+                    linear_color_stop(rgb(tint), 0.),
+                    linear_color_stop(rgb(tint).blend(rgba(0xffffff85)), 1.),
+                ))
+                .child(
+                    img(art.path)
+                        .w(px(if narrow { 49. } else { 106. }))
+                        .h(px(if narrow { 39. } else { 84. })),
+                );
+            let title_row = h_flex()
+                .justify_between()
+                .child(
+                    ink(title)
+                        .text_size(px(if narrow { 17. } else { 22. }))
+                        .line_height(px(if narrow { 20. } else { 27. })),
+                )
+                .when(!narrow, |r| {
+                    r.child(symbol(IconName::ArrowRight, accent).size(px(16.)))
+                });
             let copy = v_flex()
                 .min_w_0()
                 .gap_1()
-                .child(name)
-                .child(note(summary).when(narrow, |d| d.line_height(px(18.))));
+                .child(title_row)
+                .child(note(summary).line_height(px(if narrow { 18. } else { 20. })));
             let card = div()
                 .id(id)
                 .debug_selector(move || id.into())
@@ -290,15 +354,15 @@ impl Desktop {
                 .cursor_pointer()
                 .flex()
                 .min_w_0()
-                .gap_3()
                 .rounded_xl()
+                .overflow_hidden()
                 .border_1()
                 .border_color(rgb(LINE))
                 .bg(rgb(PAPER))
                 .shadow_xs()
-                .hover(move |d| d.border_color(rgb(accent)).bg(rgb(0xfafaf5)))
-                .active(move |d| d.bg(rgb(tint)))
-                .focus(|d| d.border_color(rgb(0x1b64b0)).border_2())
+                .hover(move |d| d.border_color(rgb(accent)).shadow_sm())
+                .active(move |d| d.bg(rgb(tint)).shadow_none())
+                .focus(|style| focus_outline(style, 0x1b64b0))
                 .drag_over::<ExternalPaths>(move |d, _, _, _| {
                     d.bg(rgb(tint)).border_color(rgb(accent)).border_2()
                 })
@@ -308,19 +372,24 @@ impl Desktop {
                 }));
             tasks = tasks.child(if narrow {
                 card.items_center()
-                    .px_4()
+                    .px_3()
                     .py_2()
-                    .child(icon)
+                    .gap_3()
+                    .child(picture.rounded(px(7.)).w(px(52.)).h(px(40.)))
                     .child(copy.flex_1())
                     .child(shortcut)
             } else {
                 card.flex_1()
                     .flex_col()
-                    .justify_between()
-                    .p_4()
-                    .min_h(px(155.))
-                    .child(h_flex().justify_between().child(icon).child(shortcut))
-                    .child(copy)
+                    .child(
+                        picture
+                            .rounded_t(px(11.))
+                            .h(px(104.))
+                            .border_b_1()
+                            .border_color(rgba(0x35402d1c))
+                            .child(div().absolute().top_2().right_2().child(shortcut)),
+                    )
+                    .child(copy.px_4().py_3())
             });
         }
         tasks
@@ -330,13 +399,13 @@ impl Desktop {
         let piped = self.has_piped_input();
         let (icon, title, detail) = if piped {
             (
-                IconName::SquareTerminal,
+                Icon::new(IconName::SquareTerminal),
                 "Standard input is ready",
                 "Open the protected file supplied by the calling program.",
             )
         } else {
             (
-                IconName::Inbox,
+                Icon::new(art::IMPORT),
                 "Drop files or folders here",
                 "A protected file opens for review. Other files start a personal copy.",
             )
@@ -363,7 +432,6 @@ impl Desktop {
         })
         .primary()
         .h(px(36.))
-        .rounded(px(8.))
         .px_4()
         .on_click(cx.listener(move |v, _, w, cx| {
             if piped {
@@ -380,8 +448,8 @@ impl Desktop {
             .when(!piped && !cx.can_select_mixed_files_and_dirs(), |row| {
                 row.child(
                     button("choose-desk-folder", "Browse folders…")
+                        .icon(IconName::Folder)
                         .h(px(36.))
-                        .rounded(px(8.))
                         .on_click(cx.listener(|v, _, w, cx| v.pick_inputs(true, w, cx))),
                 )
             });

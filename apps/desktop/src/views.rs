@@ -4,7 +4,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use gpui_component::{ActiveTheme, scroll::ScrollableElement};
-use gpui_component::{IconName, button::*, h_flex, spinner::Spinner, v_flex};
+use gpui_component::{IconName, h_flex, spinner::Spinner, v_flex};
 use std::path::PathBuf;
 
 impl Desktop {
@@ -14,7 +14,7 @@ impl Desktop {
         label: &'static str,
         to: Screen,
         cx: &Context<Self>,
-    ) -> Button {
+    ) -> ActionButton {
         button(id, label).on_click(cx.listener(move |v, _, w, cx| v.navigate(to, w, cx)))
     }
     pub fn require_identity(&self, cx: &Context<Self>) -> Div {
@@ -47,7 +47,7 @@ impl Desktop {
                         SharedString::from(format!("choose-{id}")),
                         format!("{} · {}", p.card.state().name, &id[..12]),
                     )
-                    .child(identicon(&id))
+                    .leading(identicon(&id).size(px(22.)))
                     .on_click(cx.listener(move |v, _, _, cx| {
                         v.active = Some(id.clone());
                         v.expected_paper_identity = None;
@@ -66,7 +66,7 @@ impl Desktop {
         label: &'static str,
         to: Screen,
         cx: &Context<Self>,
-    ) -> Button {
+    ) -> ActionButton {
         button(id, label).on_click(cx.listener(move |v, _, _, cx| {
             v.return_to = if let Screen::File(m) = v.screen {
                 Some(m)

@@ -3,7 +3,7 @@ use crate::{
     ui::*,
 };
 use gpui::{prelude::*, *};
-use gpui_component::{button::ButtonVariants, v_flex};
+use gpui_component::{IconName, v_flex};
 use mooseoft_app::{self as core, CompanyPolicy, Recovery};
 use std::{fs::File, io::Write, path::PathBuf};
 use zeroize::Zeroizing;
@@ -44,6 +44,7 @@ impl Desktop {
                     .child(
                         div().debug_selector(|| "issue-policy".into()).child(
                             button("issue-policy", "Sign and save policy…")
+                                .icon(art::EXPORT)
                                 .primary()
                                 .on_click(cx.listener(|v, _, w, cx| {
                                     v.save_as("company.policy", w, cx, |v, path, w, cx| {
@@ -90,6 +91,7 @@ impl Desktop {
                     .child(
                         div().debug_selector(|| "install-policy".into()).child(
                             button("install-policy", "Install verified policy")
+                                .icon(art::IMPORT)
                                 .primary()
                                 .on_click(cx.listener(|v, _, w, cx| {
                                     v.install_reviewed_policy(w, cx);
@@ -115,8 +117,9 @@ impl Desktop {
         }
         body.child(
             install.child(
-                button("choose-policy", "Choose policy file…").on_click(cx.listener(
-                    move |v, _, w, cx| {
+                button("choose-policy", "Choose policy file…")
+                    .icon(IconName::FolderOpen)
+                    .on_click(cx.listener(move |v, _, w, cx| {
                         let authority = pinned.clone().unwrap_or_else(|| v.value("authority", cx));
                         v.pick(
                             false,
@@ -127,8 +130,7 @@ impl Desktop {
                                 v.preview_policy(path, authority, w, cx);
                             },
                         );
-                    },
-                )),
+                    })),
             ),
         )
         .child(self.nav_button(
