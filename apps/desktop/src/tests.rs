@@ -1407,6 +1407,65 @@ fn a_missing_requested_identity_is_never_replaced_by_another_profile(cx: &mut Te
 }
 
 #[gpui::test]
+fn advanced_tool_titles_fit_both_layouts(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(dir.path().into()),
+            file: None,
+            identity: None,
+            stdout: false,
+        },
+    );
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::Advanced, w, cx)));
+    for (width, height) in [(1010., 730.), (570., 440.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        cx.run_until_parked();
+        let recovery = cx.debug_bounds("Paper recovery").unwrap();
+        let age = cx.debug_bounds("Plain age files").unwrap();
+        for title in [recovery, age] {
+            assert!(title.size.width > px(120.) && title.size.height < px(40.));
+        }
+        if width == 570. {
+            assert_eq!(recovery.left(), age.left());
+            assert!(recovery.bottom() < age.top());
+        } else {
+            assert_eq!(recovery.top(), age.top());
+            assert!(recovery.right() < age.left());
+        }
+    }
+}
+
+#[gpui::test]
+fn plain_age_save_action_fits_the_window(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(dir.path().into()),
+            file: None,
+            identity: None,
+            stdout: false,
+        },
+    );
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(Screen::File(Mode::RawEncrypt), w, cx)
+        })
+    });
+    for (width, height) in [(1010., 730.), (570., 440.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        cx.run_until_parked();
+        let save = cx.debug_bounds("file-action").unwrap();
+        assert!(
+            save.right() <= px(width) && save.bottom() <= px(height),
+            "save action at {save:?} in a {width} by {height} window"
+        );
+    }
+}
+
+#[gpui::test]
 fn file_desk_tasks_fit_both_layouts_and_accept_standard_input(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (view, cx) = desk(

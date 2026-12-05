@@ -68,6 +68,52 @@ pub fn section() -> Div {
         .border_color(rgb(LINE))
         .rounded_lg()
 }
+pub fn sheet() -> Div {
+    section().p_0().gap_0().rounded_xl().shadow_xs()
+}
+
+/// The same paper-and-ink illustrations lead from a File desk task into its document.
+pub fn illustrated_header(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    illustration: art::Artwork,
+    tint: u32,
+) -> Div {
+    h_flex()
+        .w_full()
+        .gap_3()
+        .px_5()
+        .py_2()
+        .rounded_t(px(11.))
+        .border_b_1()
+        .border_color(rgb(LINE))
+        .bg(linear_gradient(
+            110.,
+            linear_color_stop(rgb(tint).blend(rgba(0xffffff85)), 0.),
+            linear_color_stop(rgb(tint), 1.),
+        ))
+        .child(heading(title, description).min_w_0().flex_1().py_2())
+        .child(illustration_image(illustration, 94.))
+}
+
+pub fn illustration_image(illustration: art::Artwork, width: f32) -> Img {
+    img(illustration.path)
+        .flex_none()
+        .w(px(width))
+        .h(px(width * 82. / 104.))
+}
+
+pub fn sheet_footer() -> Div {
+    actions()
+        .w_full()
+        .px_4()
+        .py_3()
+        .border_t_1()
+        .border_color(rgb(LINE))
+        .rounded_b(px(11.))
+        .bg(rgb(CANVAS))
+}
+
 pub fn actions() -> Div {
     h_flex().gap_2().flex_wrap().justify_end()
 }

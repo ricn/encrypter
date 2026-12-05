@@ -1,6 +1,6 @@
 use crate::{desktop::*, ui::*};
 use gpui::{prelude::*, *};
-use gpui_component::{Disableable, IconName, checkbox::Checkbox, h_flex, v_flex};
+use gpui_component::{Disableable, IconName, checkbox::Checkbox, h_flex, tooltip::Tooltip, v_flex};
 
 fn sender_warning(reason: &str) -> &str {
     match reason {
@@ -19,17 +19,33 @@ fn sender_warning(reason: &str) -> &str {
 impl Desktop {
     pub fn file_view(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let mode = self.mode;
+        let compact = w.viewport_size().width < px(790.);
+
         let company = self.profile().and_then(|p| p.company_policy()).cloned();
-        let mut body = v_flex().gap_4().child(heading(
+        let (illustration, tint) = match mode {
+            Mode::Protect => (art::PROTECT_ART, 0xf3ddc4),
+            Mode::Share => (art::SHARE_ART, 0xdbe7d7),
+            Mode::Open => (art::OPEN_ART, 0xdae6ec),
+            Mode::Archive => (art::RECOVERY_ART, 0xebe2cb),
+            Mode::RawEncrypt | Mode::RawDecrypt => (art::TERMINAL_ART, 0xdae6ec),
+        };
+        let header = illustrated_header(
             mode.title(),
             match mode {
                 Mode::Protect => "Save a signed, encrypted copy for your own identity.",
                 Mode::Share => "Choose who can open the copy you’ll deliver.",
                 Mode::Open => "Check the file and its sender before saving an unencrypted copy.",
-                Mode::Archive => "Prepare an existing signed archive to open with this device’s daily credentials.",
-                Mode::RawEncrypt | Mode::RawDecrypt => "Plain age files use the specified age keys. Company recovery policy applies to signed Mooseoft archives.",
+                Mode::Archive => {
+                    "Prepare an existing signed archive to open with this device’s daily credentials."
+                }
+                Mode::RawEncrypt | Mode::RawDecrypt => {
+                    "Plain age files use the specified age keys. Company recovery policy applies to signed Mooseoft archives."
+                }
             },
-        ));
+            illustration,
+            tint,
+        ).when(compact, |h| h.px_3().py_0());
+        let mut body = v_flex().gap_4();
         let collecting = matches!(mode, Mode::Protect | Mode::Share);
         let collection = self.draft.collection.as_deref();
         let is_collection = collection.is_some();
@@ -61,18 +77,21 @@ impl Desktop {
             .or_else(|| path.and_then(|p| p.metadata().ok()).map(|m| bytes(m.len())));
         let row = h_flex()
             .gap_3()
+            .flex_wrap()
             .child(tile(
                 if piped {
                     IconName::SquareTerminal
+                } else if is_collection {
+                    IconName::Folder
                 } else {
                     IconName::File
                 },
-                ORANGE,
-                PEACH,
+                MUTED,
+                CREAM,
             ))
             .child(
                 v_flex()
-                    .min_w_0()
+                    .min_w(px(145.))
                     .flex_1()
                     .gap_1()
                     .child(
@@ -82,82 +101,105 @@ impl Desktop {
                             .child(ink(filename))
                             .when_some(length, |r, n| r.child(note(n).text_xs())),
                     )
-                    .child(note(detail).when(path.is_some(), |text| text.truncate())),
+                    .child(if path.is_some() && !is_collection {
+                        note(detail.clone())
+                            .truncate()
+                            .id("source-path")
+                            .tooltip(move |w, cx| Tooltip::new(detail.clone()).build(w, cx))
+                            .into_any_element()
+                    } else {
+                        note(detail).into_any_element()
+                    }),
             )
             .child(
-                button(
-                    "choose-file",
-                    if collecting && cx.can_select_mixed_files_and_dirs() {
-                        "Add items…"
-                    } else if collecting {
-                        "Add files…"
-                    } else if path.is_some() || piped {
-                        "Change…"
-                    } else {
-                        "Choose file…"
-                    },
-                )
-                .icon(if collecting {
-                    IconName::Plus
-                } else {
-                    IconName::FolderOpen
-                })
-                .on_click(cx.listener(|v, _, w, cx| v.pick_source(w, cx))),
+                h_flex()
+                    .gap_1()
+                    .flex_wrap()
+                    .when(collecting && !is_collection && path.is_some(), |r| {
+                        r.child(
+                            button("clear-file", "Remove").ghost().on_click(
+                                cx.listener(|v, _, w, cx| v.set_inputs(Vec::new(), w, cx)),
+                            ),
+                        )
+                    })
+                    .child(
+                        button(
+                            "choose-file",
+                            if compact && collecting && cx.can_select_mixed_files_and_dirs() {
+                                "Add…"
+                            } else if collecting && cx.can_select_mixed_files_and_dirs() {
+                                "Add items…"
+                            } else if collecting {
+                                "Add files…"
+                            } else if path.is_some() || piped {
+                                "Change…"
+                            } else {
+                                "Choose file…"
+                            },
+                        )
+                        .icon(if collecting {
+                            IconName::Plus
+                        } else {
+                            IconName::FolderOpen
+                        })
+                        .on_click(cx.listener(|v, _, w, cx| v.pick_source(w, cx))),
+                    )
+                    .when(collecting && !cx.can_select_mixed_files_and_dirs(), |r| {
+                        r.child(
+                            button("add-folder", "Add folders…")
+                                .on_click(cx.listener(|v, _, w, cx| v.pick_inputs(true, w, cx))),
+                        )
+                    }),
             );
-        let mut source = section()
-            .id("file-drop")
-            .when(path.is_none() && !piped, |d| d.border_dashed())
-            .drag_over::<ExternalPaths>(|s, _, _, _| s.border_color(rgb(ORANGE)).bg(rgb(PEACH)))
+        let mut source = v_flex()
+            .w_full()
+            .gap_2()
+            .px_4()
+            .py_3()
+            .when(path.is_none() && !piped, |zone| {
+                zone.w_auto()
+                    .mx_3()
+                    .my_2()
+                    .border_1()
+                    .border_dashed()
+                    .border_color(rgb(0x9aaa9e))
+                    .rounded_lg()
+            })
             .child(row);
-        if collecting {
-            if !cx.can_select_mixed_files_and_dirs() || (collection.is_none() && path.is_some()) {
-                source =
-                    source.child(
-                        h_flex()
-                            .gap_2()
-                            .when(!cx.can_select_mixed_files_and_dirs(), |row| {
-                                row.child(button("add-folder", "Add folders…").on_click(
-                                    cx.listener(|v, _, w, cx| v.pick_inputs(true, w, cx)),
-                                ))
-                            })
-                            .when(collection.is_none() && path.is_some(), |row| {
-                                row.child(button("clear-file", "Remove").ghost().on_click(
-                                    cx.listener(|v, _, w, cx| v.set_inputs(Vec::new(), w, cx)),
-                                ))
+        if collecting && is_collection {
+            const PAGE: usize = 8;
+            for (i, path) in self
+                .draft
+                .paths
+                .iter()
+                .enumerate()
+                .skip(self.draft.page * PAGE)
+                .take(PAGE)
+            {
+                source = source.child(
+                    h_flex()
+                        .gap_2()
+                        .justify_between()
+                        .child(note(path.display().to_string()))
+                        .child(button(("remove-input", i), "Remove").ghost().on_click(
+                            cx.listener(move |v, _, w, cx| {
+                                let mut paths = v.draft.paths.clone();
+                                paths.remove(i);
+                                v.set_inputs(paths, w, cx);
                             }),
-                    );
+                        )),
+                );
             }
-            if collection.is_some() {
-                const PAGE: usize = 8;
-                for (i, path) in self
-                    .draft
-                    .paths
-                    .iter()
-                    .enumerate()
-                    .skip(self.draft.page * PAGE)
-                    .take(PAGE)
-                {
-                    source = source.child(
-                        h_flex()
-                            .gap_2()
-                            .justify_between()
-                            .child(note(path.display().to_string()))
-                            .child(button(("remove-input", i), "Remove").ghost().on_click(
-                                cx.listener(move |v, _, w, cx| {
-                                    let mut paths = v.draft.paths.clone();
-                                    paths.remove(i);
-                                    v.set_inputs(paths, w, cx);
-                                }),
-                            )),
-                    );
-                }
-                if self.draft.paths.len() > PAGE {
-                    source =
-                        source.child(self.page_controls(self.draft.paths.len().div_ceil(PAGE), cx));
-                }
+            if self.draft.paths.len() > PAGE {
+                source =
+                    source.child(self.page_controls(self.draft.paths.len().div_ceil(PAGE), cx));
             }
         }
-        body = body.child(source);
+        let mut document = sheet()
+            .id("file-drop")
+            .drag_over::<ExternalPaths>(|s, _, _, _| s.border_color(rgb(ORANGE)).bg(rgb(PEACH)))
+            .child(header)
+            .child(source);
         if matches!(mode, Mode::Protect | Mode::Share) {
             let mut audience = segmented_control();
             for (to, id, label) in [
@@ -181,19 +223,14 @@ impl Desktop {
                     })),
                 ));
             }
-            body = body.child(
-                h_flex()
+            document = document.child(
+                sheet_footer()
+                    .justify_start()
+                    .py_2()
                     .gap_3()
-                    .flex_wrap()
                     .child(ink("Copy for").text_sm())
-                    .child(audience)
-                    .when_some(self.profile().filter(|_| mode == Mode::Share), |r, p| {
-                        r.child(note(format!("Signing as {}", p.card.state().name)).text_xs())
-                    }),
+                    .child(audience),
             );
-        }
-        if self.stdout.is_some() && mode != Mode::Archive {
-            body = body.child(note("This window writes the result to standard output and closes after a successful write."));
         }
         if matches!(mode, Mode::Open | Mode::RawDecrypt) {
             let mut keys = segmented_control();
@@ -215,23 +252,28 @@ impl Desktop {
                     }),
                 ));
             }
-            body = body.child(
-                h_flex()
+            document = document.child(
+                sheet_footer()
+                    .justify_start()
+                    .py_2()
                     .gap_3()
-                    .flex_wrap()
                     .child(ink("Open with").text_sm())
                     .child(keys),
             );
+        }
+        body = body.child(document);
+        if self.stdout.is_some() && mode != Mode::Archive {
+            body = body.child(note("This window writes the result to standard output and closes after a successful write."));
         }
         let needs_profile = self.file_needs_profile();
         if needs_profile && self.profile().is_none() {
             return body.child(self.require_identity(cx));
         }
         if mode == Mode::Share {
-            let mut people = section().child(
+            let mut people = v_flex().gap_2().px_4().py_3().child(
                 h_flex()
                     .justify_between()
-                    .child(ink("Who can open this copy?"))
+                    .child(ink("Who can open this copy?").text_lg())
                     .child(
                         button("add-contact", "Manage contacts…")
                             .ghost()
@@ -257,14 +299,10 @@ impl Desktop {
                 .filter(|p| self.draft.recipients.contains(&p.id))
                 .map(|p| p.name.as_str())
                 .collect::<Vec<_>>();
-            if !selected_names.is_empty() {
-                people = people
-                    .child(ink(format!("Selected · {}", selected_names.join(", "))).text_sm());
-            }
             if !self.people.is_empty() && !self.people.iter().any(|p| p.matches(&search)) {
                 people = people.child(note("No contacts match your search."));
             }
-            let mut list = v_flex().gap_px();
+            let mut list = v_flex().px_2().pb_2().gap_px();
             for p in self.people.iter().filter(|p| p.matches(&search)) {
                 let id = p.id.clone();
                 let required = company
@@ -278,7 +316,7 @@ impl Desktop {
                             .w_full()
                             .items_center()
                             .px_2()
-                            .py_1()
+                            .py_1p5()
                             .rounded_md()
                             .when(selected, |c| c.bg(rgb(SAGE)))
                             .child(
@@ -286,8 +324,8 @@ impl Desktop {
                                     .w_full()
                                     .gap_2()
                                     .child(identicon(&p.id))
-                                    .child(ink(p.name.clone()).text_sm().flex_1())
-                                    .child(note(p.status).text_xs()),
+                                    .child(ink(p.name.clone()).text_sm().flex_1().min_w_0())
+                                    .child(p.status_badge()),
                             )
                             .checked(selected)
                             .disabled(required || (!p.usable && !selected))
@@ -302,35 +340,55 @@ impl Desktop {
                     ),
                 );
             }
+            let mut summary = v_flex()
+                .gap_2()
+                .px_4()
+                .py_3()
+                .rounded_b(px(11.))
+                .border_t_1()
+                .border_color(rgb(LINE))
+                .bg(rgb(CANVAS));
+            if !selected_names.is_empty() {
+                summary = summary
+                    .child(ink(format!("Selected · {}", selected_names.join(", "))).text_sm());
+            }
             body = body.child(
-                people
-                    .child(list)
-                    .child(
-                        Checkbox::new("include-me")
-                            .label("Include me so I can open this copy later")
-                            .checked(self.draft.retained)
-                            .on_click(cx.listener(|v, checked, _, cx| {
-                                v.draft.retained = *checked;
-                                cx.notify();
-                            })),
-                    )
-                    .child(note(
-                        "Recipients can see who else the copy was prepared for.",
-                    )),
+                sheet().child(people).child(list).child(
+                    summary
+                        .child(
+                            Checkbox::new("include-me")
+                                .label("Include me so I can open this copy later")
+                                .checked(self.draft.retained)
+                                .on_click(cx.listener(|v, checked, _, cx| {
+                                    v.draft.retained = *checked;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            note("Recipients can see who else the copy was prepared for.")
+                                .text_xs(),
+                        ),
+                ),
             );
         } else if mode == Mode::Protect
             && let Some(p) = self.profile()
         {
             body = body.child(
                 section()
-                    .child(ink("Who can open this copy?").text_sm())
+                    .rounded_xl()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .py_4()
+                    .child(identicon(p.card.fingerprint()).size(px(44.)))
                     .child(
-                        h_flex()
-                            .gap_2()
-                            .child(identicon(p.card.fingerprint()))
-                            .child(ink(p.card.state().name.clone()))
-                            .child(note("Your identity")),
-                    ),
+                        v_flex()
+                            .min_w_0()
+                            .flex_1()
+                            .child(note("Who can open this copy?").text_xs())
+                            .child(ink(p.card.state().name.clone()).text_lg()),
+                    )
+                    .child(note("Your identity").text_sm()),
             );
         }
         if matches!(mode, Mode::Protect | Mode::Share | Mode::Archive)
@@ -473,7 +531,22 @@ impl Desktop {
             Mode::RawDecrypt => ("Save unencrypted copy…", art::EXPORT),
             _ => ("Save protected copy…", art::LOCK),
         };
-        actions()
+        h_flex()
+            .gap_2()
+            .justify_end()
+            .when_some(
+                self.profile()
+                    .filter(|_| matches!(self.mode, Mode::Share | Mode::Protect)),
+                |row, p| {
+                    row.child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(note("Signing as").text_xs())
+                            .child(ink(p.card.state().name.clone()).text_sm().truncate()),
+                    )
+                },
+            )
             .child(self.nav_button(
                 "cancel-file",
                 if self.restored.is_some() {
@@ -560,10 +633,16 @@ impl Desktop {
         .detach();
     }
     pub fn protect_copy_view(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
-        let mut form = section().child(ink("Choose the fresh identity that will sign and open this copy."))
+        let header = illustrated_header(
+            "Protect a personal copy",
+            "Choose the fresh identity that will sign and open this copy.",
+            art::PROTECT_ART,
+            0xf3ddc4,
+        );
+        let mut form = v_flex().p_4().gap_3()
             .child(note("The new personal archive contains the reviewed file or folder. Keep the original separately if you need its sender signature."));
         let Some(file) = &self.staged else {
-            return form;
+            return sheet().child(header).child(form);
         };
         form = form.child(note(format!(
             "Original file encryption · {}",
@@ -595,19 +674,36 @@ impl Desktop {
                         .child(self.fingerprint_value("Recovery identity", &policy.recipient, cx));
                 }
             }
-            form = form.child(
-                button(
-                    SharedString::from(format!("target-{id}")),
-                    SharedString::from(format!("{} · {}", p.card.state().name, grouped(&id))),
+            let choice = h_flex()
+                .gap_3()
+                .px_3()
+                .py_2()
+                .rounded_lg()
+                .bg(rgb(if selected { SAGE } else { CANVAS }))
+                .child(identicon(&id).size(px(34.)))
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .flex_1()
+                        .gap_1()
+                        .child(ink(p.card.state().name.clone()))
+                        .child(note(grouped(&id)).text_xs()),
                 )
-                .disabled(selected)
-                .on_click(cx.listener(move |v, _, _, cx| {
-                    v.copy_target = Some(id.clone());
-                    v.fields.remove("copy-pass");
-                    v.fields.remove("replacement-authority");
-                    cx.notify();
-                })),
-            );
+                .child(
+                    button(
+                        SharedString::from(format!("target-{id}")),
+                        if selected { "Selected" } else { "Choose" },
+                    )
+                    .when(selected, |b| b.icon(IconName::Check))
+                    .disabled(selected)
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.copy_target = Some(id.clone());
+                        v.fields.remove("copy-pass");
+                        v.fields.remove("replacement-authority");
+                        cx.notify();
+                    })),
+                );
+            form = form.child(choice);
         }
         if confirm_new_authority {
             let input = self.input(
@@ -626,8 +722,8 @@ impl Desktop {
                 &self.input("copy-pass", "Unlock the new identity", true, w, cx),
             ));
         }
-        form.child(
-            actions()
+        sheet().child(header).child(form).child(
+            sheet_footer()
                 .child(
                     button("back-review", "Back to sender review").on_click(cx.listener(
                         |v, _, _, cx| {
@@ -654,14 +750,7 @@ impl Desktop {
     }
 
     pub fn review_view(&self, cx: &Context<Self>) -> Div {
-        let mut body = v_flex().gap_4().child(heading(
-            "Review this file",
-            if self.stdout.is_some() && self.mode != Mode::Archive {
-                "Review the sender before sending the unencrypted file to standard output."
-            } else {
-                "Choose where to save a copy after reviewing its sender."
-            },
-        ));
+        let mut body = v_flex().gap_4();
         let Some(file) = &self.staged else {
             return body;
         };
@@ -676,61 +765,66 @@ impl Desktop {
         let warnings = !r.warnings.is_empty();
         let collection = file.collection();
         let folder = collection.is_some() && self.mode != Mode::Archive;
-        let mut panel = section()
+        let details = collection.map_or_else(
+            || bytes(r.length),
+            |c| format!("{} files · {}", c.file_count(), bytes(c.byte_length())),
+        );
+        let header = h_flex()
             .gap_3()
+            .px_5()
+            .py_2()
+            .rounded_t(px(11.))
+            .bg(rgb(0xe4eceb))
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .gap_1()
+                    .child(note("Sender review").text_sm())
+                    .child(ink(r.name.clone()).text_size(px(27.)).line_height(px(32.)))
+                    .child(note(details).text_sm()),
+            )
+            .child(illustration_image(art::INSPECT_ART, 100.));
+        let finding = if r.warnings.contains(&mooseoft_app::WARN_CONFLICT) {
+            "Identity records disagree"
+        } else if r.warnings.contains(&mooseoft_app::WARN_UNVERIFIED) {
+            "Sender unverified"
+        } else if r.warnings.contains(&mooseoft_app::WARN_HISTORICAL) {
+            "Signing device needs review"
+        } else if warnings {
+            "Sender review required"
+        } else {
+            "Verified sender"
+        };
+        let mut verdict = v_flex()
+            .gap_2()
+            .p_3()
+            .rounded_lg()
+            .bg(rgb(if warnings { 0xffefd7 } else { SAGE }))
             .child(
                 h_flex()
                     .gap_3()
-                    .child(tile(
-                        if collection.is_some() {
-                            IconName::FolderOpen
-                        } else {
-                            IconName::File
-                        },
-                        ORANGE,
-                        PEACH,
-                    ))
+                    .child(identicon(&r.fingerprint).size(px(44.)))
                     .child(
                         v_flex()
                             .min_w_0()
-                            .child(ink(r.name.clone()).text_lg())
-                            .child(note(collection.map_or_else(
-                                || bytes(r.length),
-                                |c| {
-                                    format!("{} files · {}", c.file_count(), bytes(c.byte_length()))
-                                },
-                            ))),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap_3()
-                    .px_3()
-                    .py_3()
-                    .rounded_md()
-                    .bg(rgb(if warnings { 0xffefd7 } else { SAGE }))
-                    .child(identicon(&r.fingerprint).size(px(45.)))
-                    .child(
-                        symbol(
-                            if warnings {
-                                IconName::TriangleAlert
-                            } else {
-                                IconName::CircleCheck
-                            },
-                            if warnings { ORANGE } else { GREEN },
-                        )
-                        .size(px(23.)),
-                    )
-                    .child(
-                        v_flex()
+                            .flex_1()
+                            .gap_0p5()
                             .child(
-                                ink(if warnings {
-                                    "Sender review required"
-                                } else {
-                                    "Verified sender"
-                                })
-                                .text_sm(),
+                                h_flex()
+                                    .gap_1p5()
+                                    .child(
+                                        symbol(
+                                            if warnings {
+                                                IconName::TriangleAlert
+                                            } else {
+                                                IconName::CircleCheck
+                                            },
+                                            if warnings { ORANGE } else { GREEN },
+                                        )
+                                        .size(px(16.)),
+                                    )
+                                    .child(ink(finding).text_sm()),
                             )
                             .when(!warnings, |v| {
                                 v.child(
@@ -739,12 +833,25 @@ impl Desktop {
                                         .as_deref()
                                         .unwrap_or("Your identity")
                                         .to_owned())
-                                    .text_lg(),
+                                    .text_xl(),
                                 )
                             }),
                     ),
             );
-        panel = panel.child(note(format!("File encryption · {}", r.envelope.label())));
+        for warning in &r.warnings {
+            verdict = verdict.child(note(sender_warning(warning).to_owned()).text_color(rgb(INK)));
+        }
+        if warnings {
+            if let Some(name) = &r.trusted_name {
+                verdict = verdict.child(ink(format!("Known identity · {name}")).text_sm());
+            }
+            verdict = verdict
+                .child(note(format!("Sender fingerprint · {}", grouped(&r.fingerprint))).text_xs());
+        }
+        if r.retained_copy {
+            verdict = verdict.child(note("Your retained copy"));
+        }
+        let mut panel = v_flex().px_4().py_3().gap_2().child(verdict);
         if let Some(index) = collection {
             let page = self.draft.page;
             panel = panel.child(
@@ -781,21 +888,6 @@ impl Desktop {
                 }
             }
         }
-        if warnings {
-            for warning in &r.warnings {
-                panel = panel.child(note(sender_warning(warning).to_owned()));
-            }
-            if let Some(name) = &r.trusted_name {
-                panel = panel.child(note(format!("Known identity · {name}")));
-            }
-            panel = panel.child(note(format!(
-                "Sender fingerprint · {}",
-                grouped(&r.fingerprint)
-            )));
-        }
-        if r.retained_copy {
-            panel = panel.child(note("Your retained copy"));
-        }
         let report_actions = h_flex()
             .flex_wrap()
             .gap_2()
@@ -821,11 +913,12 @@ impl Desktop {
         panel = panel.child(report_actions);
         if self.public_details {
             panel = panel
+                .child(note(format!("File encryption · {}", r.envelope.label())))
                 .child(self.public_value("Sender fingerprint", &r.fingerprint, cx))
                 .child(self.public_value("Signing device", &r.signing_device, cx))
                 .child(self.public_value("Device record", &r.head, cx));
         }
-        body = body.child(panel);
+        body = body.child(sheet().child(header).child(panel));
         if self.mode == Mode::Open
             && self.stdout.is_none()
             && self
@@ -845,34 +938,46 @@ impl Desktop {
             );
         }
         let archive = self.mode == Mode::Archive;
-        body.child(note(if archive {
-            "This saves a protected copy for your restored device."
-        } else if self.stdout.is_some() {
-            "The program receiving standard output will be able to read the unencrypted file."
-        } else {
-            "Anyone with access to the saved location can read the unencrypted copy."
-        }))
-        .child(
-            actions()
-                .child(self.nav_button("decline", "Go back", Screen::Home, cx))
-                .child(
-                    div().debug_selector(|| "review-save".into()).child(
-                        button(
-                            "approve",
-                            match (r.requires_review(), archive) {
-                                (true, false) if folder => "Save unencrypted folder once…",
-                                (false, false) if folder => "Save unencrypted folder…",
-                                (true, true) => "Save protected copy once…",
-                                (true, false) => "Save unencrypted copy once…",
-                                (false, true) => "Save recovered copy…",
-                                _ => "Save unencrypted copy…",
-                            },
-                        )
-                        .primary()
-                        .icon(if archive { art::LOCK } else { art::EXPORT })
-                        .on_click(cx.listener(|v, _, w, cx| v.export_review(w, cx))),
+        let decision = section()
+            .rounded_xl()
+            .gap_3()
+            .child(
+                ink(if archive {
+                    "Save a recovered copy"
+                } else {
+                    "Export unencrypted contents"
+                })
+                .text_lg(),
+            )
+            .child(note(if archive {
+                "This saves a protected copy for your restored device."
+            } else if self.stdout.is_some() {
+                "The program receiving standard output will be able to read the unencrypted file."
+            } else {
+                "Anyone with access to the saved location can read the unencrypted copy."
+            }))
+            .child(
+                actions()
+                    .child(self.nav_button("decline", "Go back", Screen::Home, cx))
+                    .child(
+                        div().debug_selector(|| "review-save".into()).child(
+                            button(
+                                "approve",
+                                match (r.requires_review(), archive) {
+                                    (true, false) if folder => "Save unencrypted folder once…",
+                                    (false, false) if folder => "Save unencrypted folder…",
+                                    (true, true) => "Save protected copy once…",
+                                    (true, false) => "Save unencrypted copy once…",
+                                    (false, true) => "Save recovered copy…",
+                                    _ => "Save unencrypted copy…",
+                                },
+                            )
+                            .primary()
+                            .icon(if archive { art::LOCK } else { art::EXPORT })
+                            .on_click(cx.listener(|v, _, w, cx| v.export_review(w, cx))),
+                        ),
                     ),
-                ),
-        )
+            );
+        body.child(decision)
     }
 }

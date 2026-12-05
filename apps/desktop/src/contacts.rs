@@ -34,7 +34,7 @@ impl Person {
         self.name.to_lowercase().contains(search)
             || self.id.starts_with(&compact_identifier(search))
     }
-    fn status_badge(&self) -> Div {
+    pub(crate) fn status_badge(&self) -> Div {
         let (icon, ink, tint) = if self.usable {
             (IconName::CircleCheck, GREEN, SAGE)
         } else if self.retired || self.conflict {
@@ -298,16 +298,18 @@ impl Desktop {
                 "Exchange public cards and verify the people you share files with.",
             ),
         };
-        let mut body = v_flex().gap_4().child(heading(title, help));
+        let mut body = v_flex().gap_4();
         let Some(profile) = self.profile() else {
+            let header = illustrated_header(title, help, art::ADDRESS_BOOK_ART, 0xd7e3ce);
             if self.empty_profile_folder() {
-                return body.child(section().p_5().rounded_xl().gap_3()
-                    .child(tile(art::CONTACTS, GREEN, SAGE))
+                return body.child(sheet().child(header).child(v_flex().p_5().gap_3()
                     .child(ink("Start your address book").text_xl())
                     .child(note("Create your identity to get a public card of your own and keep track of the people you’ve verified. If you already have recovery words, use them to restore your identity.").max_w(px(480.)))
-                    .child(self.enrollment_actions(cx)));
+                    .child(self.enrollment_actions(cx))));
             }
-            return body.child(self.require_identity(cx));
+            return body
+                .child(sheet().child(header))
+                .child(self.require_identity(cx));
         };
         if self.screen != Screen::People {
             let back = button("card-back", "Back to contacts")
@@ -326,9 +328,7 @@ impl Desktop {
         }
         if matches!(self.screen, Screen::ImportCard | Screen::ExportCard) {
             if self.screen == Screen::ImportCard {
-                let form = section().p_5().rounded_xl().gap_3()
-                    .child(tile(art::CONTACTS, GREEN, SAGE))
-                    .child(ink("Add a colleague’s card").text_lg())
+                let form = v_flex().p_5().gap_3()
                     .child(note("Choose the public card they sent you. After import, ask them for their device code over a separate, trusted channel."))
                     .child(field(
                         "Local name (optional)",
@@ -352,8 +352,13 @@ impl Desktop {
                                 }),
                             )),
                     );
-                return body.child(form);
+                return body.child(
+                    sheet()
+                        .child(illustrated_header(title, help, art::SHARE_ART, 0xd7e3ce))
+                        .child(form),
+                );
             }
+            body = body.child(heading(title, help));
             let form = v_flex()
                 .gap_4()
                 .child(self.identity_card(profile, cx))
@@ -383,6 +388,7 @@ impl Desktop {
                     .child(section().child(ink("This contact is no longer in the address book.")));
             };
             if self.screen == Screen::RetireContact {
+                body = body.child(heading(title, help));
                 let Some(head) = person.selected_head.clone() else {
                     return body;
                 };
@@ -433,13 +439,24 @@ impl Desktop {
                 )));
             }
             let conflict = person.conflict;
-            let mut panel = section().rounded_xl().p_5().gap_3().child(
-                h_flex()
-                    .gap_3()
-                    .child(identicon(&person.id).size(px(44.)))
-                    .child(ink(person.name.clone()).min_w_0().flex_1().text_xl())
-                    .child(person.status_badge()),
-            );
+            let person_header = h_flex()
+                .gap_3()
+                .px_5()
+                .py_2()
+                .rounded_t(px(11.))
+                .bg(rgb(0xe9eee3))
+                .child(identicon(&person.id).size(px(44.)))
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .min_w_0()
+                        .flex_1()
+                        .child(note(title).text_xs())
+                        .child(ink(person.name.clone()).text_2xl())
+                        .child(h_flex().child(person.status_badge())),
+                )
+                .child(illustration_image(art::INSPECT_ART, 88.));
+            let mut panel = v_flex().px_5().py_2().gap_2();
             let details = button(
                 "contact-details",
                 if self.public_details {
@@ -502,7 +519,7 @@ impl Desktop {
                     ),
                 );
                 if person.retired {
-                    return body.child(panel);
+                    return body.child(sheet().child(person_header).child(panel));
                 }
             }
             let heads: Vec<_> = person
@@ -573,7 +590,7 @@ impl Desktop {
                 ),
             );
             return body
-                .child(panel)
+                .child(sheet().child(person_header).child(panel))
                 .child(verification)
                 .when(can_retire, |body| {
                     body.child(
@@ -631,10 +648,9 @@ impl Desktop {
             Screen::ExportCard,
         );
         if self.people.is_empty() {
-            return section().rounded_xl().overflow_hidden().p_0().gap_0().child(
-                v_flex().p_5().gap_3().bg(rgb(0xeff4ee))
-                    .child(tile(art::CONTACTS, GREEN, 0xdce9dc))
-                    .child(ink("Add your first contact").text_size(px(24.)).line_height(px(30.)))
+            return sheet().child(illustrated_header("Contacts", "Exchange public cards with the people you share files with.", art::ADDRESS_BOOK_ART, 0xd7e3ce)).child(
+                v_flex().p_5().gap_3()
+                    .child(ink("Add your first contact").text_xl())
                     .child(note("Ask a colleague for their public contact card. Once you import it and verify their device code, you can share protected files with them.").max_w(px(465.)))
                     .child(h_flex().child(add))
             ).child(h_flex().p_4().gap_3().flex_wrap().border_t_1().border_color(rgb(LINE))
@@ -652,27 +668,23 @@ impl Desktop {
             "{count} {} · {ready} ready to share",
             if count == 1 { "contact" } else { "contacts" }
         );
-        let mut list = section().rounded_xl().p_0().gap_0().child(
-            v_flex()
-                .p_4()
-                .gap_3()
-                .child(
-                    h_flex()
-                        .gap_3()
-                        .flex_wrap()
-                        .justify_between()
-                        .child(
-                            v_flex()
-                                .gap_1()
-                                .child(ink("Address book").text_lg())
-                                .child(note(summary)),
-                        )
-                        .child(h_flex().gap_2().flex_wrap().child(add).child(export)),
-                )
-                .child(search_box),
-        );
-        let mut matches = self.people.iter().filter(|p| p.matches(&search)).peekable();
-        if matches.peek().is_none() {
+        let mut list = sheet()
+            .child(illustrated_header(
+                "Contacts",
+                summary,
+                art::ADDRESS_BOOK_ART,
+                0xd7e3ce,
+            ))
+            .child(
+                h_flex()
+                    .p_3()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(div().min_w(px(180.)).flex_1().child(search_box))
+                    .child(h_flex().gap_2().flex_wrap().child(add).child(export)),
+            );
+        let matches: Vec<_> = self.people.iter().filter(|p| p.matches(&search)).collect();
+        if matches.is_empty() {
             list = list.child(
                 v_flex()
                     .items_center()
@@ -686,40 +698,59 @@ impl Desktop {
                     .child(note("Try another name or the start of a fingerprint.")),
             );
         }
-        for person in matches {
-            let id = person.id.clone();
-            let short = format!("{} … {}", &id[..4], &id[id.len() - 4..]);
-            let row = h_flex()
-                .id(SharedString::from(format!("person-{id}")))
-                .focusable()
-                .tab_index(0)
-                .cursor_pointer()
-                .gap_3()
-                .mx_2()
-                .px_2()
-                .py_3()
-                .rounded_lg()
-                .border_1()
-                .border_color(transparent_black())
-                .hover(|r| r.bg(rgb(0xf1f5ef)))
-                .focus(|r| r.border_color(rgb(0x1b64b0)))
-                .child(identicon(&id).flex_none().size(px(36.)))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(ink(person.name.clone()).truncate())
-                        .child(note(short).text_xs()),
-                )
-                .child(person.status_badge())
-                .child(symbol(IconName::ChevronRight, MUTED).size(px(16.)))
-                .on_click(cx.listener(move |v, _, _, cx| {
-                    v.show_contact(id.clone());
-                    v.error = None;
-                    v.info = None;
-                    cx.notify();
-                }));
-            list = list.child(div().py_1().border_t_1().border_color(rgb(LINE)).child(row));
+        for (ready, label) in [(false, "Needs attention"), (true, "Ready to share")] {
+            let mut group = matches
+                .iter()
+                .copied()
+                .filter(|p| p.usable == ready)
+                .peekable();
+            if group.peek().is_none() {
+                continue;
+            }
+            list = list.child(
+                div()
+                    .px_4()
+                    .py_1p5()
+                    .border_y_1()
+                    .border_color(rgb(LINE))
+                    .bg(rgb(CANVAS))
+                    .child(ink(label).text_xs().text_color(rgb(MUTED))),
+            );
+            for person in group {
+                let id = person.id.clone();
+                let short = format!("{} … {}", &id[..4], &id[id.len() - 4..]);
+                let row = h_flex()
+                    .id(SharedString::from(format!("person-{id}")))
+                    .focusable()
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .gap_3()
+                    .mx_2()
+                    .px_2()
+                    .py_3()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(transparent_black())
+                    .hover(|r| r.bg(rgb(0xf1f5ef)))
+                    .focus(|r| r.border_color(rgb(0x1b64b0)))
+                    .child(identicon(&id).flex_none().size(px(39.)))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(ink(person.name.clone()).truncate())
+                            .child(note(short).text_xs()),
+                    )
+                    .child(person.status_badge())
+                    .child(symbol(IconName::ChevronRight, MUTED).size(px(16.)))
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.show_contact(id.clone());
+                        v.error = None;
+                        v.info = None;
+                        cx.notify();
+                    }));
+                list = list.child(row);
+            }
         }
         list
     }

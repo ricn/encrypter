@@ -3,7 +3,7 @@ use crate::{
     ui::*,
 };
 use gpui::{prelude::*, *};
-use gpui_component::{IconName, v_flex};
+use gpui_component::{IconName, h_flex, v_flex};
 use mooseoft_app::{self as core, CompanyPolicy, Recovery};
 use std::{fs::File, io::Write, path::PathBuf};
 use zeroize::Zeroizing;
@@ -13,10 +13,13 @@ impl Desktop {
         let Some(profile) = self.profile() else {
             return self.require_identity(cx);
         };
-        let mut body = v_flex().gap_4().child(heading(
+        let header = illustrated_header(
             "Company recovery",
             "Manage offline recovery for the selected identity.",
-        ));
+            art::RECOVERY_ART,
+            0xeee0bf,
+        );
+        let mut body = v_flex().gap_4();
         if self.screen == Screen::IssuePolicy {
             let authority = profile.card.fingerprint().to_owned();
             let recipient = self.input(
@@ -35,28 +38,40 @@ impl Desktop {
                 cx,
             );
             return body.child(
-                section()
-                    .child(ink("Issue a signed policy"))
-                    .child(self.fingerprint_value("Signing authority", &authority, cx))
-                    .child(field("Recovery contact name or fingerprint", &recipient))
-                    .child(field("Revision", &revision))
-                    .child(secret_field("Authority recovery words", &words))
+                sheet()
+                    .child(illustrated_header(
+                        "Issue a signed policy",
+                        "Choose the recipient for company recovery.",
+                        art::RECOVERY_ART,
+                        0xeee0bf,
+                    ))
                     .child(
-                        div().debug_selector(|| "issue-policy".into()).child(
-                            button("issue-policy", "Sign and save policy…")
-                                .icon(art::EXPORT)
-                                .primary()
-                                .on_click(cx.listener(|v, _, w, cx| {
-                                    v.save_as("company.policy", w, cx, |v, path, w, cx| {
-                                        v.issue_policy(path, w, cx);
-                                    })
-                                })),
+                        v_flex()
+                            .p_4()
+                            .gap_3()
+                            .child(self.fingerprint_value("Signing authority", &authority, cx))
+                            .child(field("Recovery contact name or fingerprint", &recipient))
+                            .child(field("Revision", &revision))
+                            .child(secret_field("Authority recovery words", &words)),
+                    )
+                    .child(
+                        sheet_footer().child(
+                            div().debug_selector(|| "issue-policy".into()).child(
+                                button("issue-policy", "Sign and save policy…")
+                                    .icon(art::EXPORT)
+                                    .primary()
+                                    .on_click(cx.listener(|v, _, w, cx| {
+                                        v.save_as("company.policy", w, cx, |v, path, w, cx| {
+                                            v.issue_policy(path, w, cx);
+                                        })
+                                    })),
+                            ),
                         ),
                     ),
             );
         }
         let status = match profile.company_policy() {
-            Some(p) => section()
+            Some(p) => v_flex().p_4().gap_2()
                 .child(ink(format!("Required recipient · {}", p.name)))
                 .child(self.fingerprint_value("Recovery identity", &p.recipient, cx))
                 .child(self.fingerprint_value("Signing authority", &p.issuer, cx))
@@ -70,11 +85,11 @@ impl Desktop {
                     };
                     s.child(note(status))
                 }),
-            None => section().child(ink("Personal profile")).child(note(
+            None => v_flex().p_4().gap_1().child(ink("Personal profile")).child(note(
                 "Install a policy to include company recovery on new signed archives.",
             )),
         };
-        body = body.child(status);
+        body = body.child(sheet().child(header).child(status));
         if let Some((_, p)) = &self.pending_policy {
             return body.child(
                 section()
@@ -117,28 +132,37 @@ impl Desktop {
         }
         body.child(
             install.child(
-                button("choose-policy", "Choose policy file…")
-                    .icon(IconName::FolderOpen)
-                    .on_click(cx.listener(move |v, _, w, cx| {
-                        let authority = pinned.clone().unwrap_or_else(|| v.value("authority", cx));
-                        v.pick(
-                            false,
-                            "Choose signed company policy",
-                            w,
-                            cx,
-                            move |v, path, w, cx| {
-                                v.preview_policy(path, authority, w, cx);
-                            },
-                        );
-                    })),
+                h_flex().child(
+                    button("choose-policy", "Choose policy file…")
+                        .icon(IconName::FolderOpen)
+                        .on_click(cx.listener(move |v, _, w, cx| {
+                            let authority =
+                                pinned.clone().unwrap_or_else(|| v.value("authority", cx));
+                            v.pick(
+                                false,
+                                "Choose signed company policy",
+                                w,
+                                cx,
+                                move |v, path, w, cx| {
+                                    v.preview_policy(path, authority, w, cx);
+                                },
+                            );
+                        })),
+                ),
             ),
         )
-        .child(self.nav_button(
-            "issue-policy-page",
-            "Issue a policy…",
-            Screen::IssuePolicy,
-            cx,
-        ))
+        .child(
+            h_flex().child(
+                self.nav_button(
+                    "issue-policy-page",
+                    "Issue a policy…",
+                    Screen::IssuePolicy,
+                    cx,
+                )
+                .ghost()
+                .icon(IconName::Plus),
+            ),
+        )
     }
     fn issue_policy(&mut self, path: PathBuf, w: &mut Window, cx: &mut Context<Self>) {
         let words = Zeroizing::new(self.value("authority-words", cx));

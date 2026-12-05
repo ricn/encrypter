@@ -4,27 +4,57 @@ use gpui_component::{IconName, h_flex, v_flex};
 
 impl Desktop {
     pub(crate) fn advanced_view(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
-        let tool = |icon, ink_color, tint, title, description| {
-            section()
-                .w_auto()
+        let tool = |illustration, tint, title: &'static str, description| {
+            sheet()
                 .min_w_0()
-                .flex_1()
-                .rounded_xl()
-                .p_4()
-                .gap_3()
+                .map(|card| {
+                    if narrow {
+                        card.w_full().flex_none()
+                    } else {
+                        card.w_auto().flex_1()
+                    }
+                })
                 .child(
                     h_flex()
-                        .gap_3()
-                        .child(tile(icon, ink_color, tint))
-                        .child(ink(title).text_lg()),
+                        .justify_between()
+                        .gap_2()
+                        .px_4()
+                        .py_2()
+                        .rounded_t(px(11.))
+                        .border_b_1()
+                        .border_color(rgb(LINE))
+                        .bg(linear_gradient(
+                            110.,
+                            linear_color_stop(rgb(tint).blend(rgba(0xffffff85)), 0.),
+                            linear_color_stop(rgb(tint), 1.),
+                        ))
+                        .child(
+                            ink(title)
+                                .debug_selector(move || title.into())
+                                .min_w_0()
+                                .flex_1()
+                                .text_xl(),
+                        )
+                        .child(illustration_image(
+                            illustration,
+                            if narrow { 64. } else { 96. },
+                        )),
                 )
-                .child(note(description).flex_1())
+                .child(
+                    note(description)
+                        .px_4()
+                        .pt_3()
+                        .when(!narrow, |v| v.flex_1()),
+                )
         };
-        let tool_actions = || v_flex().gap_2().when(narrow, |v| v.flex_row().flex_wrap());
+        let tool_actions = || {
+            v_flex()
+                .p_4()
+                .gap_2()
+                .when(narrow, |v| v.flex_row().flex_wrap())
+        };
         let recovery = tool(
-            IconName::BookOpen,
-            GREEN,
-            SAGE,
+            art::RECOVERY_ART, 0xeee0bf,
             "Paper recovery",
             "Use your 24 words to recover a file for a restored device or save an unencrypted copy.",
         )
@@ -52,9 +82,8 @@ impl Desktop {
                 ),
         );
         let age = tool(
-            IconName::SquareTerminal,
-            0x405978,
-            0xe6edf5,
+            art::TERMINAL_ART,
+            0xd8e5e9,
             "Plain age files",
             "Use age keys and recipients. The sender’s identity is unavailable.",
         )
@@ -91,7 +120,7 @@ impl Desktop {
             },
             None => "Choose an identity to view or install its recovery policy.".into(),
         };
-        let policy = section().rounded_xl().p_4().child(
+        let policy = v_flex().p_4().child(
             h_flex()
                 .gap_3()
                 .flex_wrap()
@@ -114,6 +143,11 @@ impl Desktop {
                     .h(px(36.)),
                 ),
         );
+        let disk = h_flex().p_4().gap_3().border_t_1().border_color(rgb(LINE))
+            .child(tile(IconName::Settings2, PINE, CREAM))
+            .child(v_flex().min_w_0().flex_1().gap_1()
+                .child(ink("Disk space").text_lg())
+                .child(note("Mooseoft checks the temporary drive and your save location automatically before and during file operations.")));
         v_flex()
             .gap_4()
             .child(heading(
@@ -122,17 +156,13 @@ impl Desktop {
             ))
             .child(
                 div()
+                    .w_full()
                     .flex()
                     .gap_3()
                     .when(narrow, |v| v.flex_col())
                     .child(recovery)
                     .child(age),
             )
-            .child(policy)
-            .child(section().rounded_xl().p_4().child(h_flex().gap_3()
-                .child(tile(IconName::Settings2, PINE, CREAM))
-                .child(v_flex().min_w_0().flex_1().gap_1()
-                    .child(ink("Disk space").text_lg())
-                    .child(note("Mooseoft checks the temporary drive and your save location automatically before and during file operations.")))))
+            .child(sheet().child(policy).child(disk))
     }
 }

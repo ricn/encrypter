@@ -97,63 +97,83 @@ impl Desktop {
     }
     pub fn public_value(&self, label: &'static str, value: &str, cx: &Context<Self>) -> Div {
         let raw = value.to_owned();
-        v_flex()
-            .gap_1()
+        let display = if value.len() <= 128 {
+            grouped(value)
+        } else {
+            // Long age addresses wrap on screen. Copy always uses the canonical value.
+            value
+                .as_bytes()
+                .chunks(48)
+                .map(String::from_utf8_lossy)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        h_flex()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .bg(rgb(CANVAS))
             .child(
-                h_flex()
-                    .justify_between()
+                v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .gap_1()
                     .child(ink(label).text_sm())
                     .child(
-                        button(label, "Copy")
-                            .debug_selector(|| format!("copy-{label}"))
-                            .ghost()
-                            .icon(IconName::Copy)
-                            .on_click(cx.listener(move |v, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(raw.clone()));
-                                v.info = Some(format!("{label} copied."));
-                                cx.notify();
-                            })),
+                        note(display)
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_xs(),
                     ),
             )
             .child(
-                note(if value.len() <= 128 {
-                    grouped(value)
-                } else {
-                    // Give long public age addresses wrapping opportunities while copying the canonical string.
-                    value
-                        .as_bytes()
-                        .chunks(48)
-                        .map(String::from_utf8_lossy)
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                })
-                .font_family(cx.theme().mono_font_family.clone())
-                .text_xs(),
+                button(label, "Copy")
+                    .debug_selector(|| format!("copy-{label}"))
+                    .ghost()
+                    .icon(IconName::Copy)
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(raw.clone()));
+                        v.info = Some(format!("{label} copied."));
+                        cx.notify();
+                    })),
             )
     }
     fn done_view(&self, cx: &Context<Self>) -> Div {
         let Some(r) = &self.receipt else {
             return v_flex();
         };
-        let mut panel = section()
-            .child(symbol(IconName::CircleCheck, GREEN))
-            .child(heading(r.title.clone(), r.message.clone()));
+        let mut outcome = v_flex().gap_2().px_5().py_3();
+        let mut footer = sheet_footer();
         if let Some(path) = &r.path {
             let path = path.clone();
-            panel = panel.child(note(path.display().to_string())).child(
-                actions().child(
-                    button("reveal", "Show in folder")
-                        .icon(IconName::FolderOpen)
-                        .on_click(move |_, _, cx| cx.reveal_path(&path)),
-                ),
+            outcome = outcome
+                .child(ink("Saved location").text_sm())
+                .child(note(path.display().to_string()));
+            footer = footer.child(
+                button("reveal", "Show in folder")
+                    .icon(IconName::FolderOpen)
+                    .on_click(move |_, _, cx| cx.reveal_path(&path)),
             );
         } else {
-            panel = panel.child(note("Output written to standard output."));
+            outcome = outcome.child(note("Output written to standard output."));
         }
-        v_flex()
-            .gap_4()
-            .child(panel)
-            .child(actions().child(self.nav_button("done", "Done", Screen::Home, cx).primary()))
+        sheet()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .px_5()
+                    .py_4()
+                    .rounded_t(px(11.))
+                    .bg(rgb(SAGE))
+                    .child(tile(IconName::CircleCheck, GREEN, PAPER))
+                    .child(
+                        heading(r.title.clone(), r.message.clone())
+                            .flex_1()
+                            .min_w_0(),
+                    ),
+            )
+            .child(outcome)
+            .child(footer.child(self.nav_button("done", "Done", Screen::Home, cx).primary()))
     }
     pub(crate) fn drop_paths(&mut self, paths: &[PathBuf], w: &mut Window, cx: &mut Context<Self>) {
         if self.busy.is_some() || !matches!(self.screen, Screen::Home | Screen::File(_)) {
@@ -323,18 +343,19 @@ impl Render for Desktop {
                 && (!self.file_needs_profile() || self.profile().is_some()),
             |d| {
                 d.child(
-                    div()
+                    v_flex()
+                        .w_full()
                         .flex_none()
                         .border_t_1()
                         .border_color(rgb(LINE))
                         .bg(rgb(PAPER))
                         .child(
-                            div()
+                            self.file_actions(cx)
+                                .w_full()
                                 .max_w(px(950.))
                                 .mx_auto()
                                 .px_5()
-                                .py_3()
-                                .child(self.file_actions(cx)),
+                                .py_3(),
                         ),
                 )
             },

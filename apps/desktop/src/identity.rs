@@ -234,14 +234,15 @@ impl Desktop {
             Screen::Confirm => 1,
             _ => 0,
         };
-        let mut body = v_flex().gap_4().child(setup_progress(creating, step));
+        let body = v_flex().gap_4();
+        let progress = setup_progress(creating, step);
         if matches!(
             self.screen,
             Screen::Create | Screen::Restore | Screen::Upgrade
         ) {
             let create = self.screen == Screen::Create;
             let upgrading = self.screen == Screen::Upgrade;
-            body = body.child(heading(
+            let header = illustrated_header(
                 if create {
                     "Name your identity"
                 } else if upgrading {
@@ -256,8 +257,14 @@ impl Desktop {
                 } else {
                     "Use your paper backup to set up a replacement identity on this computer."
                 },
-            ));
-            let mut form = section().child(field(
+                if create {
+                    art::KEYS_ART
+                } else {
+                    art::RECOVERY_ART
+                },
+                if create { 0xdbe7d7 } else { 0xeee0bf },
+            );
+            let mut form = v_flex().px_5().py_4().gap_3().child(field(
                 "Your name",
                 &self.input("name", "Full name or business name", false, w, cx),
             ));
@@ -331,17 +338,24 @@ impl Desktop {
                         ));
                 }
             }
-            return body.child(form).child(
-                actions().child(self.cancel_setup(cx)).child(
-                    div().debug_selector(|| "enrollment-next".into()).child(
-                        button("setup-next", "Continue")
-                            .primary()
-                            .icon(IconName::ArrowRight)
-                            .on_click(cx.listener(|v, _, w, cx| v.start_enrollment(w, cx))),
+            return body.child(
+                sheet()
+                    .child(header)
+                    .child(progress.px_5().pt_3())
+                    .child(form)
+                    .child(
+                        sheet_footer().child(self.cancel_setup(cx)).child(
+                            div().debug_selector(|| "enrollment-next".into()).child(
+                                button("setup-next", "Continue")
+                                    .primary()
+                                    .icon(IconName::ArrowRight)
+                                    .on_click(cx.listener(|v, _, w, cx| v.start_enrollment(w, cx))),
+                            ),
+                        ),
                     ),
-                ),
             );
         }
+        let body = body.child(progress);
         let Some(enrollment) = &self.enrollment else {
             return body;
         };
@@ -364,11 +378,11 @@ impl Desktop {
                             .flex_1()
                             .gap_2()
                             .px_2()
-                            .py_1()
+                            .py_0p5()
                             .bg(rgb(CREAM))
                             .rounded_md()
-                            .child(note(format!("{:02}", r * columns + i + 1)))
-                            .child(ink(word.to_string()))
+                            .child(note(format!("{:02}", r * columns + i + 1)).text_xs())
+                            .child(ink(word.to_string()).line_height(px(20.)))
                     },
                 )));
             }
@@ -547,13 +561,13 @@ impl Desktop {
                     .child(title)
                     .child(intro),
             )
-            .child(mooseoft_mark(54., MARK_ON_PINE));
+            .child(illustration_image(art::KEYS_ART, 108.));
         let instructions = v_flex().flex_1().min_w_0().gap_1()
             .child(ink("Have a pen and paper ready"))
             .child(note("You’ll write down 24 recovery words, then confirm two of them. The paper lets you restore your identity on another computer."));
         let backup = h_flex()
             .gap_3()
-            .child(tile(IconName::BookOpen, ORANGE, PEACH))
+            .child(illustration_image(art::RECOVERY_ART, 62.))
             .child(instructions);
         section()
             .p_0()
@@ -602,7 +616,7 @@ impl Desktop {
                     )
                     .child(note(storage).text_color(rgb(0xd3e0d5))),
             )
-            .child(mooseoft_mark(44., MARK_ON_PINE));
+            .child(illustration_image(art::KEYS_ART, 91.));
         section()
             .p_0()
             .gap_0()
@@ -773,12 +787,6 @@ impl Desktop {
                     "Archive-only identity. These words were reported exposed.",
                 ));
             }
-            body = body.child(h_flex().child(self.nav_button(
-                "exposed",
-                "My recovery words were exposed…",
-                Screen::Exposed,
-                cx,
-            )));
         }
         let mut others = self
             .profiles
@@ -847,7 +855,36 @@ impl Desktop {
             }
             body = body.child(issues);
         }
-        body.child(self.enrollment_actions(cx))
-            .child(self.profile_folder(cx))
+        let recovery = section()
+            .rounded_xl()
+            .gap_3()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(illustration_image(art::RECOVERY_ART, 68.))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2()
+                            .child(ink("Setup and recovery").text_lg())
+                            .child(self.enrollment_actions(cx)),
+                    ),
+            )
+            .when(self.profile().is_some(), |panel| {
+                panel.child(
+                    h_flex().pt_2().border_t_1().border_color(rgb(LINE)).child(
+                        self.nav_button(
+                            "exposed",
+                            "My recovery words were exposed…",
+                            Screen::Exposed,
+                            cx,
+                        )
+                        .ghost()
+                        .icon(IconName::TriangleAlert),
+                    ),
+                )
+            });
+        body.child(recovery).child(self.profile_folder(cx))
     }
 }

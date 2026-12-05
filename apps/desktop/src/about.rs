@@ -13,14 +13,19 @@ pub fn open(w: &mut Window, cx: &mut App) {
         let build = about::BUILD_NUMBER;
         let header = h_flex()
             .gap_3()
-            .child(mooseoft_mark(48., MARK_ON_PAPER))
+            .w_full()
+            .px_4()
+            .py_3()
+            .rounded_lg()
+            .bg(rgb(0xf8ecdd))
+            .child(mooseoft_mark(44., MARK_ON_PAPER))
             .child(
                 v_flex()
                     .gap_1()
                     .child(ink("Mooseoft Encrypter").text_xl())
                     .child(note(format!("Version {version} · Build {build}"))),
             );
-        let mut details = v_flex().gap_1();
+        let mut details = v_flex().px_2().gap_1();
         for &(label, value) in about::BUILD_DETAILS {
             details = details.child(
                 h_flex()
@@ -44,6 +49,9 @@ pub fn open(w: &mut Window, cx: &mut App) {
             .child(ink("Core libraries"))
             .child(
                 h_flex()
+                    .pb_1()
+                    .border_b_1()
+                    .border_color(rgb(LINE))
                     .gap_2()
                     .child(note("Package").flex_1())
                     .child(note("Version").w(px(70.)))
