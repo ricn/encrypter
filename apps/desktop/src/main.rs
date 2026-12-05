@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod about;
 mod contacts;
 mod desktop;
 mod file_view;
@@ -38,6 +39,7 @@ struct Launch {
 actions!(
     mooseoft,
     [
+        ShowAbout,
         OpenProtected,
         ProtectFile,
         PrepareShare,
@@ -79,7 +81,11 @@ fn main() -> ExitCode {
         cx.set_menus(vec![
             Menu {
                 name: "Mooseoft".into(),
-                items: vec![MenuItem::action("Quit Mooseoft", Quit)],
+                items: vec![
+                    MenuItem::action("About Mooseoft Encrypter", ShowAbout),
+                    MenuItem::separator(),
+                    MenuItem::action("Quit Mooseoft", Quit),
+                ],
             },
             Menu {
                 name: "File".into(),

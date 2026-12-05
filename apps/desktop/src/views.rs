@@ -1,5 +1,6 @@
 use crate::{
-    CheckSelected, OpenProtected, PrepareShare, ProtectFile, SenderReport, desktop::*, ui::*,
+    CheckSelected, OpenProtected, PrepareShare, ProtectFile, SenderReport, ShowAbout, desktop::*,
+    ui::*,
 };
 use gpui::{prelude::*, *};
 use gpui_component::{ActiveTheme, scroll::ScrollableElement};
@@ -342,6 +343,7 @@ impl Render for Desktop {
             .bg(rgb(CANVAS))
             .text_color(rgb(INK))
             .font_family("DM Sans")
+            .on_action(|_: &ShowAbout, w, cx| crate::about::open(w, cx))
             .on_drop(
                 cx.listener(|v, paths: &ExternalPaths, w, cx| v.drop_paths(paths.paths(), w, cx)),
             )
@@ -421,7 +423,9 @@ impl Render for Desktop {
                     ),
             )
         });
-        frame.child(div().flex_1().min_h_0().child(workspace))
+        frame
+            .child(div().flex_1().min_h_0().child(workspace))
+            .children(gpui_component::Root::render_dialog_layer(w, cx))
     }
 }
 impl Desktop {

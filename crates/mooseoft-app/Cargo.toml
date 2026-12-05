@@ -18,5 +18,8 @@ thiserror.workspace = true
 zeroize.workspace = true
 serde_tuple.workspace = true
 
+[build-dependencies]
+cargo-lock = "11"
+
 [dev-dependencies]
 tempfile.workspace = true

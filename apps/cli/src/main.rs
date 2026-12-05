@@ -213,6 +213,11 @@ fn run(cli: Cli) -> Result<()> {
     let active = || Profile::select(&home()?, active_id.as_deref());
     let stdout = io::stdout();
     match cli.command {
+        Command::About => {
+            stdout
+                .lock()
+                .write_all(app::about::report("CLI", env!("CARGO_PKG_VERSION")).as_bytes())?;
+        }
         Command::Identity(action) => identity(action, &home()?, active_id.as_deref())?,
         Command::Contact(action) => contacts(action, &active()?)?,
         Command::Encrypt {

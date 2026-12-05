@@ -1,4 +1,5 @@
 //! Offline workflows shared by the CLI and desktop app.
+pub mod about;
 mod contacts;
 mod files;
 mod profile;

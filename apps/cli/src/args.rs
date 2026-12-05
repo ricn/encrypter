@@ -20,6 +20,8 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Show this build and its core library versions and checksums.
+    About,
     /// Create, inspect and restore identities.
     #[command(subcommand)]
     Identity(Identity),

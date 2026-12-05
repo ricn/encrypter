@@ -31,6 +31,8 @@ The desktop launcher accepts a protected file path, `--home` (or `MOOSEOFT_HOME`
 
 ## Build and try it
 
+Open **About** in the desktop sidebar or run `mooseoft about` to see the version, build number, source revision, Rust compiler and build target. The report lists the four Mooseoft core crates built together and the locked versions of the main encryption, signing, recovery, storage and file-format libraries. **Copy build details** includes the full SHA-256 checksum of each listed third-party package. The report works offline and contains only build information.
+
 Install Rust via rustup, then run these commands from the repository root.
 
 ```sh
@@ -116,6 +118,8 @@ Raw mode carries the original bytes and provides age integrity only. It supports
 The CLI writes trust reports and errors to stderr. Exit code 0 means success, 2 means invalid command syntax, 3 means no matching file key, 4 means the signed audience excludes the active identity, and 5 means sender review is required. Other failures use 1.
 
 ## Workspace and verification
+
+To stamp both clients with a release build number, set `MOOSEOFT_BUILD_NUMBER` when building the workspace. CI uses its workflow run number and attempt, for example `42.1`. Local builds use the Unix time when Cargo generates the build details, or `SOURCE_DATE_EPOCH` when supplied for reproducible builds. The macOS bundler also writes the version and build number into Finder’s Get Info panel.
 
 | Package | Responsibility |
 | --- | --- |

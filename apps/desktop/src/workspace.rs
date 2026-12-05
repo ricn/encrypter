@@ -132,8 +132,20 @@ impl Desktop {
             .disabled(self.busy.is_some())
             .on_click(cx.listener(|v, _, w, cx| v.navigate(Screen::Identity, w, cx)));
         let rail = sidebar.child(library).child(div().flex_1());
-        rail.child(div().h_px().mx_2().mb_2().bg(rgb(0x476052)))
-            .child(account)
+        rail.child(
+            Button::new("sidebar-about")
+                .debug_selector(|| "about-entry".into())
+                .icon(IconName::Info)
+                .custom(sidebar_button(false))
+                .w_full()
+                .h(px(37.))
+                .mb_2()
+                .when(!compact, |b| b.justify_start().px_3().label("About"))
+                .tooltip("About Mooseoft Encrypter")
+                .on_click(|_, w, cx| crate::about::open(w, cx)),
+        )
+        .child(div().h_px().mx_2().mb_2().bg(rgb(0x476052)))
+        .child(account)
     }
 
     pub(crate) fn home_view(&self, cx: &Context<Self>) -> Div {

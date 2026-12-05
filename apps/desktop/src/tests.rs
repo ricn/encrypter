@@ -1,7 +1,7 @@
 use crate::{Desktop, Launch, desktop, ui};
 use desktop::{KeySource, Mode, Screen};
 use gpui::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
-use gpui_component::Root;
+use gpui_component::{Root, WindowExt};
 use mooseoft_app::{self as core, Profile, ReaderIdentity, Recovery};
 use std::{fs, path::Path};
 
@@ -40,6 +40,55 @@ fn set_field(view: &Entity<Desktop>, cx: &mut VisualTestContext, key: &'static s
             input.update(cx, |s, cx| s.set_value(value.to_owned(), w, cx));
         })
     });
+}
+
+#[gpui::test]
+fn about_copies_build_details_and_preserves_the_open_file(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("private draft.age");
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            file: Some(path.clone()),
+            home: Some(dir.path().into()),
+            identity: None,
+            stdout: false,
+        },
+    );
+    cx.simulate_resize(size(px(570.), px(440.)));
+    cx.run_until_parked();
+    let position = cx.debug_bounds("about-entry").unwrap().center();
+    cx.simulate_mouse_move(position, None, Modifiers::none());
+    click(cx, "about-entry");
+    cx.update(|w, cx| assert!(w.has_active_dialog(cx)));
+    let pointer = gpui::point(px(280.), px(200.));
+    cx.simulate_mouse_move(pointer, None, Modifiers::none());
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: pointer,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-2000.))),
+        ..Default::default()
+    });
+    assert!(
+        cx.debug_bounds("about-libraries").unwrap().bottom()
+            <= cx.debug_bounds("about-copy").unwrap().top(),
+        "library list scrolls above the footer"
+    );
+    click(cx, "about-copy");
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap(),
+        core::about::report("Desktop", env!("CARGO_PKG_VERSION")),
+    );
+    cx.simulate_keystrokes("escape");
+    cx.update(|w, cx| assert!(!w.has_active_dialog(cx)));
+    cx.update(|_, cx| {
+        let draft = view.read(cx);
+        assert!(draft.screen == Screen::File(Mode::Open));
+        assert_eq!(draft.draft.paths, [path]);
+    });
+    cx.dispatch_action(crate::ShowAbout);
+    cx.update(|w, cx| assert!(w.has_active_dialog(cx)));
 }
 
 #[gpui::test]
