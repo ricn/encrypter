@@ -520,7 +520,7 @@ fn setup_progress(create: bool, current: usize) -> Div {
 }
 
 impl Desktop {
-    fn enrollment_actions(&self, cx: &Context<Self>) -> Div {
+    pub(crate) fn enrollment_actions(&self, cx: &Context<Self>) -> Div {
         h_flex()
             .gap_2()
             .flex_wrap()

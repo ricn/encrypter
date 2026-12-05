@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod about;
+mod advanced;
 mod contacts;
 mod desktop;
 mod file_view;

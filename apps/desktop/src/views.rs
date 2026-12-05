@@ -131,87 +131,6 @@ impl Desktop {
                 .text_xs(),
             )
     }
-    fn advanced_view(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
-        let recover = button("paper-export", "Recover unencrypted copy…").on_click(cx.listener(
-            |v, _, w, cx| {
-                v.navigate(Screen::File(Mode::Open), w, cx);
-                v.draft.key = KeySource::Paper;
-            },
-        ));
-        let setting = |icon, title: &'static str, detail: &'static str| {
-            h_flex().gap_3().child(tile(icon, PINE, SAGE)).child(
-                v_flex()
-                    .min_w_0()
-                    .flex_1()
-                    .child(ink(title))
-                    .child(note(detail)),
-            )
-        };
-        let recovery = v_flex()
-            .gap_2()
-            .px_4()
-            .py_3()
-            .child(setting(
-                IconName::BookOpen,
-                "Paper recovery",
-                "Use your 24 words to recover a file or prepare it for a restored device.",
-            ))
-            .child(actions().child(recover).child(self.nav_button(
-                "archive",
-                "Recover protected copy…",
-                Screen::File(Mode::Archive),
-                cx,
-            )));
-        let age = v_flex().gap_2().px_4().py_3().border_t_1().border_color(rgb(LINE))
-            .child(setting(IconName::SquareTerminal, "Plain age files", "Use native age recipients and identity files. These files carry no sender signature."))
-            .child(actions()
-                .child(self.nav_button("raw-open", "Open age file…", Screen::File(Mode::RawDecrypt), cx))
-                .child(self.nav_button("raw-protect", "Encrypt age file…", Screen::File(Mode::RawEncrypt), cx)));
-        let limit = self.limit;
-        let state = self
-            .fields
-            .entry("limit")
-            .or_insert_with(|| {
-                cx.new(|cx| {
-                    gpui_component::input::InputState::new(w, cx).default_value(limit.to_string())
-                })
-            })
-            .clone();
-        let apply = button("apply-limit", "Apply limit").on_click(cx.listener(|v, _, _, cx| {
-            match v.value("limit", cx).trim().parse::<u64>() {
-                Ok(n) => {
-                    v.limit = n;
-                    v.error = None;
-                    v.info = Some(format!("Temporary storage limit set to {}.", bytes(n)));
-                }
-                Err(_) => v.error = Some("Enter a whole number of bytes.".into()),
-            }
-            cx.notify();
-        }));
-        let storage = v_flex().px_4().py_3().gap_3().border_t_1().border_color(rgb(LINE))
-            .child(setting(IconName::Settings2, "Temporary storage", "Limit the space this window uses to check one file, including its signature and framing."))
-            .child(h_flex().gap_2().flex_wrap().child(div().min_w(px(230.)).flex_1().child(field("Limit in bytes", &state))).child(apply));
-        v_flex()
-            .gap_4()
-            .child(heading(
-                "Advanced",
-                "Recovery tools, age compatibility and local storage limits.",
-            ))
-            .child(
-                section()
-                    .p_0()
-                    .gap_0()
-                    .child(recovery)
-                    .child(div().px_4().py_2().child(self.nav_button(
-                        "company-policy",
-                        "Company recovery policy…",
-                        Screen::CompanyPolicy,
-                        cx,
-                    )))
-                    .child(age)
-                    .child(storage),
-            )
-    }
     fn done_view(&self, cx: &Context<Self>) -> Div {
         let Some(r) = &self.receipt else {
             return v_flex();
@@ -271,14 +190,13 @@ impl Desktop {
 impl Render for Desktop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = w.viewport_size().width < px(790.);
+        let narrow_workspace =
+            w.viewport_size().width - crate::workspace::sidebar_width(compact) < px(710.);
         let content = if let Some(status) = self.busy {
             section().child(h_flex().gap_3().child(Spinner::new()).child(ink(status)))
         } else {
             match self.screen {
-                Screen::Home => self.home_view(
-                    w.viewport_size().width - crate::workspace::sidebar_width(compact) < px(710.),
-                    cx,
-                ),
+                Screen::Home => self.home_view(narrow_workspace, cx),
                 Screen::File(_) => self.file_view(w, cx),
                 Screen::Review => self.review_view(cx),
                 Screen::ProtectCopy => self.protect_copy_view(w, cx),
@@ -289,7 +207,7 @@ impl Render for Desktop {
                 | Screen::ImportCard
                 | Screen::ExportCard => self.people_view(w, cx),
                 Screen::Identity | Screen::Exposed => self.identity_view(cx),
-                Screen::Advanced => self.advanced_view(w, cx),
+                Screen::Advanced => self.advanced_view(narrow_workspace, w, cx),
                 Screen::CompanyPolicy | Screen::IssuePolicy => self.policy_view(w, cx),
                 _ => self.setup_view(w, cx),
             }

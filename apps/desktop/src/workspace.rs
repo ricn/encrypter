@@ -70,7 +70,11 @@ impl Desktop {
                 Screen::People,
                 matches!(
                     self.screen,
-                    Screen::People | Screen::Verify | Screen::ImportCard | Screen::ExportCard
+                    Screen::People
+                        | Screen::Verify
+                        | Screen::RetireContact
+                        | Screen::ImportCard
+                        | Screen::ExportCard
                 ),
             ),
             (

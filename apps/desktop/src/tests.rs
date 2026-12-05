@@ -373,6 +373,17 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
     assert!(cx.debug_bounds("fingerprints-match").is_some());
     cx.update(|_, cx| assert!(view.read(cx).people.iter().all(|p| !p.usable)));
     click(cx, "verify-contact");
+    set_field(&view, cx, "contact-search", "other colleague");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("contacts-no-results").is_some());
+    set_field(
+        &view,
+        cx,
+        "contact-search",
+        &ui::grouped(bob.card.fingerprint()),
+    );
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("contacts-no-results").is_none());
     cx.update(|w, cx| {
         view.update(cx, |v, cx| {
             assert!(v.screen == Screen::People);
@@ -1464,5 +1475,43 @@ fn file_desk_routes_targeted_and_automatic_drops(cx: &mut TestAppContext) {
             v.drop_paths(std::slice::from_ref(&file), w, cx);
             assert!(v.screen == Screen::File(Mode::Open));
         })
+    });
+}
+
+#[gpui::test]
+fn advanced_applies_valid_storage_limits_to_this_window(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(dir.path().into()),
+            identity: None,
+            file: None,
+            stdout: false,
+        },
+    );
+    cx.simulate_resize(size(px(1010.), px(730.)));
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::Advanced, w, cx)));
+    cx.run_until_parked();
+    set_field(&view, cx, "limit", "3 elephants");
+    cx.run_until_parked();
+    click(cx, "apply-storage-limit");
+    cx.update(|_, cx| assert_eq!(view.read(cx).limit, core::DEFAULT_MAX_STAGING_BYTES));
+    set_field(&view, cx, "limit", "512 MB");
+    cx.run_until_parked();
+    click(cx, "apply-storage-limit");
+    cx.update(|_, cx| assert_eq!(view.read(cx).limit, 512_000_000));
+    set_field(&view, cx, "limit", "2 GiB");
+    cx.update(|w, cx| {
+        w.focus(&gpui::Focusable::focus_handle(
+            view.read(cx).fields.get("limit").unwrap(),
+            cx,
+        ))
+    });
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert_eq!(view.read(cx).limit, 2 << 30);
+        assert!(view.read(cx).value("limit", cx).is_empty());
     });
 }

@@ -36,6 +36,24 @@ impl Person {
         self.name.to_lowercase().contains(search)
             || self.id.starts_with(&compact_identifier(search))
     }
+    fn status_badge(&self) -> Div {
+        let (icon, ink, tint) = if self.usable {
+            (IconName::CircleCheck, GREEN, SAGE)
+        } else if self.retired || self.conflict {
+            (IconName::TriangleAlert, RED, 0xfbe9e2)
+        } else {
+            (IconName::Info, 0x794515, 0xffefd7)
+        };
+        h_flex()
+            .flex_none()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .rounded_full()
+            .bg(rgb(tint))
+            .child(symbol(icon, ink).size(px(14.)))
+            .child(note(self.status).text_xs().text_color(rgb(ink)))
+    }
     pub fn load(profile: &Profile) -> Result<Vec<Self>> {
         let book = profile.contacts()?;
         let mut people = Vec::new();
@@ -242,7 +260,17 @@ impl Desktop {
                 v.fields.remove("generation");
                 v.fields.remove("head");
                 v.screen = Screen::People;
-                v.info = Some("Contact verified.".into());
+                v.info = Some(
+                    if v.people
+                        .iter()
+                        .any(|p| Some(&p.id) == v.selected_person.as_ref() && p.usable)
+                    {
+                        "Contact verified and ready to share."
+                    } else {
+                        "Device code confirmed. Check the card status before sharing."
+                    }
+                    .into(),
+                );
             },
         );
     }
@@ -251,7 +279,14 @@ impl Desktop {
 impl Desktop {
     pub fn people_view(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let (title, help) = match self.screen {
-            Screen::Verify => ("Contact details", "Confirm the public card with its owner."),
+            Screen::Verify => (
+                "Contact details",
+                "Review the card and confirm the owner’s current device.",
+            ),
+            Screen::RetireContact => (
+                "Retire credentials",
+                "Choose what the contact reported lost or exposed.",
+            ),
             Screen::ImportCard => (
                 "Import a contact card",
                 "Add a colleague or update their existing card.",
@@ -262,14 +297,21 @@ impl Desktop {
             ),
             _ => (
                 "Contacts",
-                "Manage the people you exchange protected files with.",
+                "Exchange public cards and verify the people you share files with.",
             ),
         };
         let mut body = v_flex().gap_4().child(heading(title, help));
         let Some(profile) = self.profile() else {
+            if self.empty_profile_folder() {
+                return body.child(section().p_5().rounded_xl().gap_3()
+                    .child(tile(IconName::BookOpen, GREEN, SAGE))
+                    .child(ink("Start your address book").text_xl())
+                    .child(note("Create your identity to get a public card of your own and keep track of the people you’ve verified. If you already have recovery words, use them to restore your identity.").max_w(px(480.)))
+                    .child(self.enrollment_actions(cx)));
+            }
             return body.child(self.require_identity(cx));
         };
-        if matches!(self.screen, Screen::ImportCard | Screen::ExportCard) {
+        if self.screen != Screen::People {
             let back = button("card-back", "Back to contacts")
                 .ghost()
                 .icon(IconName::ArrowLeft)
@@ -277,12 +319,19 @@ impl Desktop {
                     v.screen = Screen::People;
                     v.fields.remove("alias");
                     v.fields.remove("card-pass");
+                    v.selected_person = None;
                     v.error = None;
+                    v.info = None;
                     cx.notify();
                 }));
             body = body.child(h_flex().child(back));
+        }
+        if matches!(self.screen, Screen::ImportCard | Screen::ExportCard) {
             if self.screen == Screen::ImportCard {
-                let form = section()
+                let form = section().p_5().rounded_xl().gap_3()
+                    .child(tile(IconName::BookOpen, GREEN, SAGE))
+                    .child(ink("Add a colleague’s card").text_lg())
+                    .child(note("Choose the public card they sent you. After import, ask them for their device code over a separate, trusted channel."))
                     .child(field(
                         "Local name (optional)",
                         &self.input("alias", "Use the name on the card", false, w, cx),
@@ -297,7 +346,7 @@ impl Desktop {
                                         ),
                                 )
                             })
-                            .child(button("import", "Import contact card…").primary().on_click(
+                            .child(button("import", "Choose card file…").icon(IconName::FolderOpen).primary().on_click(
                                 cx.listener(|v, _, w, cx| {
                                     v.pick(false, "Import contact card", w, cx, |v, path, w, cx| {
                                         v.import_card(Some(path), w, cx)
@@ -331,7 +380,8 @@ impl Desktop {
                 .iter()
                 .find(|p| Some(&p.id) == self.selected_person.as_ref())
             else {
-                return body;
+                return body
+                    .child(section().child(ink("This contact is no longer in the address book.")));
             };
             if self.screen == Screen::RetireContact {
                 let Some(head) = person.selected_head.clone() else {
@@ -360,27 +410,37 @@ impl Desktop {
                                 .and_then(|p| p.retire_checked(&id, &head, scope));
                             match result {
                                 Ok(()) => {
-                                    v.navigate(Screen::People, w, cx);
+                                    v.screen = Screen::People;
+                                    v.selected_person = None;
+                                    v.error = None;
+                                    v.refresh();
+                                    w.focus(&v.focus);
                                     v.info = Some(
                                         "Reported credentials retired on this computer.".into(),
                                     );
+                                    cx.notify();
                                 }
                                 Err(e) => v.set_error(e, cx),
                             }
                         },
                     )));
                 }
-                return body.child(options.child(self.nav_button(
-                    "cancel-retire",
-                    "Cancel",
-                    Screen::People,
-                    cx,
+                return body.child(options.child(button("cancel-retire", "Cancel").on_click(
+                    cx.listener(|v, _, _, cx| {
+                        v.screen = Screen::Verify;
+                        v.error = None;
+                        cx.notify();
+                    }),
                 )));
             }
             let conflict = person.conflict;
-            let mut panel = section()
-                .child(ink(person.name.clone()).text_lg())
-                .child(note(person.status));
+            let mut panel = section().rounded_xl().p_5().gap_3().child(
+                h_flex()
+                    .gap_3()
+                    .child(identicon(&person.id).size(px(44.)))
+                    .child(ink(person.name.clone()).min_w_0().flex_1().text_xl())
+                    .child(person.status_badge()),
+            );
             let details = button(
                 "contact-details",
                 if self.public_details {
@@ -394,7 +454,11 @@ impl Desktop {
                 v.public_details = !v.public_details;
                 cx.notify();
             }));
-            panel = panel.child(details);
+            panel = panel.child(h_flex().child(details.icon(if self.public_details {
+                IconName::ChevronUp
+            } else {
+                IconName::ChevronDown
+            })));
             if self.public_details {
                 panel = panel
                     .child(ink("Fingerprint on the imported card"))
@@ -414,14 +478,33 @@ impl Desktop {
             }
             if let Some(at) = person.confirmed_at {
                 let days = core::now().unwrap_or(at).saturating_sub(at) / 86400;
-                panel = panel.child(note(format!(
-                    "Last independently confirmed {days} days ago."
-                )));
+                panel = panel.child(note(match days {
+                    0 => "Device confirmed today.".to_owned(),
+                    1 => "Device confirmed yesterday.".to_owned(),
+                    _ => format!("Device confirmed {days} days ago."),
+                }));
             }
-            if person.retired {
-                return body.child(panel.child(note(
-                    "Import a card from the owner's fresh identity to share again.",
-                )));
+            if person.retired || person.status == "Update card" {
+                let message = if person.retired {
+                    "Ask for a public card from the owner’s new identity to share with them again."
+                } else {
+                    "Ask the owner for a fresh public card before sharing another file."
+                };
+                panel = panel.child(note(message)).child(
+                    h_flex().child(
+                        button("replacement-card", "Import a fresh card…")
+                            .icon(IconName::Plus)
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                v.screen = Screen::ImportCard;
+                                v.error = None;
+                                v.info = None;
+                                cx.notify();
+                            })),
+                    ),
+                );
+                if person.retired {
+                    return body.child(panel);
+                }
             }
             let heads: Vec<_> = person
                 .branches
@@ -429,14 +512,22 @@ impl Desktop {
                 .filter(|(_, _, retired)| !retired)
                 .map(|(_, head, _)| head.clone())
                 .collect();
+            let can_retire = person.selected_head.is_some();
+            let verify_label = if person.usable {
+                "Reconfirm device"
+            } else {
+                "Verify contact"
+            };
             let input = self.live_input("device-code", "Current device code from the owner", w, cx);
             let entered = input.read(cx).value();
             let code = core::parse_fingerprint(&entered).ok();
             let exact_match = code.as_ref().is_some_and(|code| heads.contains(code));
-            panel = panel.child(note("Ask the owner for the device code shown in Identity, in person or over an independent channel. Confirm it every 30 days and after a replacement."))
-                .child(field("Device code from the owner", &input));
+            let mut verification = section().rounded_xl().p_5().gap_3()
+                .child(ink("Confirm the device code").text_lg())
+                .child(note("Ask for the device code in the owner’s Identities view, in person or on a call you trust. Confirm it every 30 days and after a device change."))
+                .child(field("Owner’s device code", &input));
             if let Some(code) = code {
-                panel = panel.child(
+                verification = verification.child(
                     h_flex()
                         .gap_2()
                         .debug_selector(move || {
@@ -447,41 +538,57 @@ impl Desktop {
                             }
                         })
                         .child(identicon(&code))
-                        .child(note(if exact_match {
-                            "Device code matches."
-                        } else {
-                            "Device code differs. Ask for the current card."
-                        })),
-                );
-            }
-            panel = panel.child(
-                button("retire-contact", "Report a lost device or exposed words…")
-                    .debug_selector(|| "retire-contact".into())
-                    .on_click(cx.listener(|v, _, _, cx| {
-                        v.screen = Screen::RetireContact;
-                        cx.notify();
-                    })),
-            );
-            return body.child(panel).child(
-                actions()
-                    .child(
-                        button("people-back", "Back to contacts").on_click(cx.listener(
-                            |v, _, _, cx| {
-                                v.screen = Screen::People;
-                                v.error = None;
-                                cx.notify();
-                            },
-                        )),
-                    )
-                    .child(
-                        div().debug_selector(|| "verify-contact".into()).child(
-                            button("verify", "Verify contact")
-                                .primary()
-                                .disabled(!exact_match)
-                                .on_click(cx.listener(|v, _, w, cx| v.verify(w, cx))),
+                        .child(
+                            note(if exact_match {
+                                "Device code matches."
+                            } else {
+                                "Device code differs. Ask for the current card."
+                            })
+                            .text_color(rgb(if exact_match {
+                                GREEN
+                            } else {
+                                RED
+                            })),
                         ),
+                );
+            } else if !entered.trim().is_empty() {
+                let digits = compact_identifier(&entered);
+                let feedback = if digits.len() < 64 && digits.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    note(format!("{} of 64 digits entered", digits.len()))
+                } else {
+                    note("The code must contain 64 hexadecimal digits (0–9 and A–F).")
+                        .text_color(rgb(RED))
+                };
+                verification = verification.child(feedback.text_xs());
+            }
+            verification = verification.child(
+                h_flex().child(
+                    div().debug_selector(|| "verify-contact".into()).child(
+                        button("verify", verify_label)
+                            .primary()
+                            .icon(IconName::Check)
+                            .disabled(!exact_match)
+                            .on_click(cx.listener(|v, _, w, cx| v.verify(w, cx))),
                     ),
+                ),
             );
+            return body
+                .child(panel)
+                .child(verification)
+                .when(can_retire, |body| {
+                    body.child(
+                        h_flex().child(
+                            button("retire-contact", "Report a lost device or exposed words…")
+                                .ghost()
+                                .debug_selector(|| "retire-contact".into())
+                                .on_click(cx.listener(|v, _, _, cx| {
+                                    v.screen = Screen::RetireContact;
+                                    cx.notify();
+                                })),
+                        ),
+                    )
+                });
         }
         if self.return_to.is_some() {
             body = body.child(
@@ -496,92 +603,126 @@ impl Desktop {
                     })),
             );
         }
-        let mut tools = h_flex().gap_2().flex_wrap();
-        for (id, label, icon, to) in [
-            (
-                "add-card",
-                "Import card…",
-                IconName::Plus,
-                Screen::ImportCard,
-            ),
-            (
-                "my-card",
-                "My public card…",
-                IconName::CircleUser,
-                Screen::ExportCard,
-            ),
-        ] {
-            tools = tools.child(
-                button(id, label)
-                    .icon(icon)
-                    .when(to == Screen::ImportCard, |b| b.primary())
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        v.screen = to;
-                        v.error = None;
-                        v.info = None;
-                        cx.notify();
-                    })),
-            );
-        }
-        body = body.child(tools);
-        let mut list = section()
-            .gap_1()
-            .child(ink(format!("Your contacts ({})", self.people.len())));
+        body.child(self.contact_directory(w, cx))
+    }
+
+    fn contact_directory(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        let card_action = |id, label, icon, to| {
+            button(id, label)
+                .h(px(36.))
+                .rounded(px(8.))
+                .icon(icon)
+                .when(to == Screen::ImportCard, |b| b.primary())
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.screen = to;
+                    v.error = None;
+                    v.info = None;
+                    cx.notify();
+                }))
+        };
+        let add = card_action(
+            "add-card",
+            "Add from card…",
+            IconName::Plus,
+            Screen::ImportCard,
+        );
+        let export = card_action(
+            "my-card",
+            "Export my card…",
+            IconName::ArrowUp,
+            Screen::ExportCard,
+        );
         if self.people.is_empty() {
-            list = list.child(note(
-                "No contacts yet. Import a colleague’s card to get started.",
-            ));
+            return section().rounded_xl().overflow_hidden().p_0().gap_0().child(
+                v_flex().p_5().gap_3().bg(rgb(0xeff4ee))
+                    .child(tile(IconName::BookOpen, GREEN, 0xdce9dc))
+                    .child(ink("Add your first contact").text_size(px(24.)).line_height(px(30.)))
+                    .child(note("Ask a colleague for their public contact card. Once you import it and verify their device code, you can share protected files with them.").max_w(px(465.)))
+                    .child(h_flex().child(add))
+            ).child(h_flex().p_4().gap_3().flex_wrap().border_t_1().border_color(rgb(LINE))
+                .child(v_flex().min_w(px(200.)).flex_1().gap_1()
+                    .child(ink("Share your own card"))
+                    .child(note("Give colleagues your public card so they can send files to you.")))
+                .child(export));
         }
-        if self.people.len() > 1 {
-            list = list.child(self.contact_search("contact-search", w, cx));
-        }
+
+        let search_box = self.contact_search("contact-search", w, cx);
         let search = self.value("contact-search", cx).trim().to_lowercase();
-        if !self.people.is_empty() && !self.people.iter().any(|p| p.matches(&search)) {
-            list = list.child(note("No contacts match your search."));
-        }
-        for person in self.people.iter().filter(|p| p.matches(&search)) {
-            let id = person.id.clone();
-            let row =
-                gpui_component::button::Button::new(SharedString::from(format!("person-{id}")))
-                    .ghost()
-                    .w_full()
-                    .h(px(50.))
-                    .px_2()
-                    .justify_start()
-                    .tooltip(format!("View {}", person.name))
-                    .child(identicon(&person.id))
-                    .child(
-                        v_flex()
-                            .min_w_0()
-                            .items_start()
-                            .child(ink(person.name.clone()).text_sm())
-                            .child(
-                                note(person.status)
-                                    .text_xs()
-                                    .text_color(rgb(if person.usable { GREEN } else { ORANGE })),
-                            ),
-                    )
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        v.show_contact(id.clone());
-                        v.error = None;
-                        v.info = None;
-                        cx.notify();
-                    }));
+        let count = self.people.len();
+        let ready = self.people.iter().filter(|p| p.usable).count();
+        let summary = format!(
+            "{count} {} · {ready} ready to share",
+            if count == 1 { "contact" } else { "contacts" }
+        );
+        let mut list = section().rounded_xl().p_0().gap_0().child(
+            v_flex()
+                .p_4()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .gap_3()
+                        .flex_wrap()
+                        .justify_between()
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(ink("Address book").text_lg())
+                                .child(note(summary)),
+                        )
+                        .child(h_flex().gap_2().flex_wrap().child(add).child(export)),
+                )
+                .child(search_box),
+        );
+        let mut matches = self.people.iter().filter(|p| p.matches(&search)).peekable();
+        if matches.peek().is_none() {
             list = list.child(
-                div()
-                    .relative()
+                v_flex()
+                    .items_center()
+                    .p_5()
+                    .gap_2()
                     .border_t_1()
                     .border_color(rgb(LINE))
-                    .child(row)
-                    .child(
-                        div()
-                            .absolute()
-                            .right_2()
-                            .top(px(16.))
-                            .child(symbol(IconName::ChevronRight, MUTED)),
-                    ),
+                    .child(symbol(IconName::Search, MUTED))
+                    .debug_selector(|| "contacts-no-results".into())
+                    .child(ink("No matching contacts"))
+                    .child(note("Try another name or the start of a fingerprint.")),
             );
         }
-        body.child(list)
+        for person in matches {
+            let id = person.id.clone();
+            let short = format!("{} … {}", &id[..4], &id[id.len() - 4..]);
+            let row = h_flex()
+                .id(SharedString::from(format!("person-{id}")))
+                .focusable()
+                .tab_index(0)
+                .cursor_pointer()
+                .gap_3()
+                .mx_2()
+                .px_2()
+                .py_3()
+                .rounded_lg()
+                .border_1()
+                .border_color(transparent_black())
+                .hover(|r| r.bg(rgb(0xf1f5ef)))
+                .focus(|r| r.border_color(rgb(0x1b64b0)))
+                .child(identicon(&id).flex_none().size(px(36.)))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(ink(person.name.clone()).truncate())
+                        .child(note(short).text_xs()),
+                )
+                .child(person.status_badge())
+                .child(symbol(IconName::ChevronRight, MUTED).size(px(16.)))
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.show_contact(id.clone());
+                    v.error = None;
+                    v.info = None;
+                    cx.notify();
+                }));
+            list = list.child(div().py_1().border_t_1().border_color(rgb(LINE)).child(row));
+        }
+        list
     }
 }
