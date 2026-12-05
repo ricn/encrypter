@@ -19,6 +19,9 @@ bip39.workspace = true
 async-channel = "2"
 url = "2"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 gpui = { version = "=0.2.2", features = ["test-support"] }
 tempfile.workspace = true

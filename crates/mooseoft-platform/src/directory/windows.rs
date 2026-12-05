@@ -18,8 +18,8 @@ use windows_sys::{
         Foundation::OBJECT_ATTRIBUTES,
         Storage::FileSystem::{
             FILE_CREATE, FILE_DIRECTORY_FILE, FILE_DISPOSITION_INFORMATION,
-            FILE_RENAME_INFORMATION, FILE_SYNCHRONOUS_IO_NONALERT, FileDispositionInformation,
-            FileRenameInformation, NtCreateFile, NtSetInformationFile,
+            FILE_NON_DIRECTORY_FILE, FILE_RENAME_INFORMATION, FILE_SYNCHRONOUS_IO_NONALERT,
+            FileDispositionInformation, FileRenameInformation, NtCreateFile, NtSetInformationFile,
         },
     },
     Win32::{
@@ -77,7 +77,121 @@ fn effective_user(user: &mut SE_TOKEN_USER) -> io::Result<()> {
     }
 }
 
-fn create_private_tree(parent: &Dir, name: &str) -> Result<Dir> {
+/// Validate the security descriptor of the open object, including non-owner grants.
+/// Ancestors may permit creating children when existing entries cannot be replaced.
+pub(crate) fn check_state_access(file: &File, ancestor: bool) -> Result<()> {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::{
+        Foundation::{GENERIC_ALL, GENERIC_WRITE, LocalFree},
+        Security::{
+            ACE_HEADER,
+            Authorization::{GetSecurityInfo, SE_FILE_OBJECT},
+            DACL_SECURITY_INFORMATION, EqualSid, GetAce, INHERIT_ONLY_ACE, IsWellKnownSid,
+            OWNER_SECURITY_INFORMATION, WinBuiltinAdministratorsSid, WinLocalSystemSid,
+        },
+        Storage::FileSystem::{
+            DELETE, FILE_APPEND_DATA, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DELETE_CHILD,
+            FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA, WRITE_DAC, WRITE_OWNER,
+        },
+        System::SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE},
+    };
+    ensure!(
+        file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+        "reparse point in profile path"
+    );
+    let mut flags = 0;
+    unsafe {
+        win32(GetVolumeInformationByHandleW(
+            file.as_raw_handle(),
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut flags,
+            ptr::null_mut(),
+            0,
+        ))?;
+    }
+    ensure!(
+        flags & FILE_PERSISTENT_ACLS != 0,
+        "profile filesystem must enforce Windows ACLs"
+    );
+    let mut user = SE_TOKEN_USER::default();
+    effective_user(&mut user)?;
+    // Binary SID of NT SERVICE\TrustedInstaller, the owner of standard system directories.
+    let installer: [u32; 8] = [
+        0x0601, 0x05000000, 80, 956008885, 3418522649, 1831038044, 1853292631, 2271478464,
+    ];
+    let trusted = |sid| unsafe {
+        EqualSid(sid, user.Anonymous1.User.Sid) != 0
+            || IsWellKnownSid(sid, WinBuiltinAdministratorsSid) != 0
+            || IsWellKnownSid(sid, WinLocalSystemSid) != 0
+            || EqualSid(sid, installer.as_ptr().cast_mut().cast()) != 0
+    };
+    let mut owner = ptr::null_mut();
+    let mut acl = ptr::null_mut();
+    let mut descriptor = ptr::null_mut();
+    let code = unsafe {
+        GetSecurityInfo(
+            file.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            ptr::null_mut(),
+            &mut acl,
+            ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    if code != 0 {
+        return Err(io::Error::from_raw_os_error(code as i32).into());
+    }
+    let result = (|| -> Result<()> {
+        ensure!(
+            !owner.is_null() && trusted(owner) && !acl.is_null(),
+            "untrusted profile owner or DACL"
+        );
+        let mut writes = GENERIC_WRITE
+            | GENERIC_ALL
+            | DELETE
+            | WRITE_OWNER
+            | WRITE_DAC
+            | FILE_DELETE_CHILD
+            | FILE_WRITE_ATTRIBUTES
+            | FILE_WRITE_EA;
+        if !ancestor {
+            writes |= FILE_WRITE_DATA | FILE_APPEND_DATA;
+        }
+        for i in 0..unsafe { (*acl).AceCount } {
+            let mut raw = ptr::null_mut();
+            unsafe {
+                win32(GetAce(acl, i.into(), &mut raw))?;
+            }
+            let header = unsafe { &*raw.cast::<ACE_HEADER>() };
+            if u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0
+                || u32::from(header.AceType) == ACCESS_DENIED_ACE_TYPE
+            {
+                continue;
+            }
+            ensure!(
+                u32::from(header.AceType) == ACCESS_ALLOWED_ACE_TYPE,
+                "unsupported profile ACL entry"
+            );
+            let ace = unsafe { &*raw.cast::<ACCESS_ALLOWED_ACE>() };
+            ensure!(
+                ace.Mask & writes == 0 || trusted(ptr::addr_of!(ace.SidStart).cast_mut().cast()),
+                "profile ACL grants write access to another account"
+            );
+        }
+        Ok(())
+    })();
+    unsafe {
+        LocalFree(descriptor);
+    }
+    result
+}
+
+fn create_private(parent: &Dir, name: &OsStr, kind: u32) -> Result<Stage> {
     let mut flags = 0;
     unsafe {
         win32(GetVolumeInformationByHandleW(
@@ -133,7 +247,7 @@ fn create_private_tree(parent: &Dir, name: &str) -> Result<Dir> {
         ))?;
     }
 
-    let mut wide: Vec<u16> = name.encode_utf16().collect();
+    let mut wide: Vec<u16> = name.encode_wide().collect();
     let length = u16::try_from(size_of_val(wide.as_slice()))?;
     let filename = UNICODE_STRING {
         Buffer: wide.as_mut_ptr(),
@@ -161,53 +275,85 @@ fn create_private_tree(parent: &Dir, name: &str) -> Result<Dir> {
             FILE_ATTRIBUTE_NORMAL,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             FILE_CREATE,
-            FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT,
+            kind | FILE_SYNCHRONOUS_IO_NONALERT,
             ptr::null(),
             0,
         ))?;
-        Ok(Dir::from_std_file(File::from_raw_handle(handle)))
+        Ok(Stage {
+            file: File::from_raw_handle(handle),
+            directory: kind == FILE_DIRECTORY_FILE,
+            published: false,
+        })
     }
+}
+
+pub(crate) fn create_state_dir(parent: &Dir, name: &OsStr) -> io::Result<()> {
+    match create_private(parent, name, FILE_DIRECTORY_FILE) {
+        Ok(mut stage) => {
+            stage.published = true;
+            Ok(())
+        }
+        Err(error) => Err(error
+            .downcast::<io::Error>()
+            .unwrap_or_else(io::Error::other)),
+    }
+}
+
+pub(crate) fn write_state(
+    dir: &Dir,
+    name: &OsStr,
+    temp: &str,
+    bytes: &[u8],
+    replace: bool,
+) -> Result<()> {
+    use std::io::Write;
+    let mut stage = create_private(dir, temp.as_ref(), FILE_NON_DIRECTORY_FILE)?;
+    stage.file.write_all(bytes)?;
+    stage.file.sync_all()?;
+    rename_handle(stage.file.as_raw_handle(), dir, name, replace)?;
+    stage.published = true;
+    Ok(())
 }
 
 struct Stage {
-    tree: Dir,
+    file: File,
+    directory: bool,
     published: bool,
 }
 
-impl Stage {
-    fn publish(&mut self, parent: &Dir, name: &OsStr) -> Result<()> {
-        let wide: Vec<u16> = name.encode_wide().collect();
-        ensure!(
-            !wide.contains(&0) && !wide.contains(&u16::from(b':')),
-            "invalid destination name"
+fn rename_handle(handle: HANDLE, parent: &Dir, name: &OsStr, replace: bool) -> Result<()> {
+    let wide: Vec<u16> = name.encode_wide().collect();
+    ensure!(
+        !wide.contains(&0) && !wide.contains(&u16::from(b':')),
+        "invalid destination name"
+    );
+    let bytes = size_of_val(wide.as_slice());
+    let length = u32::try_from(size_of::<FILE_RENAME_INFORMATION>() + bytes)?;
+    // FILE_RENAME_INFORMATION ends in a variable-length array. The word buffer
+    // provides pointer alignment for the structure.
+    let mut buffer = vec![0usize; (length as usize).div_ceil(size_of::<usize>())];
+    let raw = buffer.as_mut_ptr().cast::<u8>();
+    unsafe {
+        let info = raw.cast::<FILE_RENAME_INFORMATION>();
+        (*info).Anonymous.ReplaceIfExists = replace;
+        (*info).RootDirectory = parent.as_raw_handle();
+        (*info).FileNameLength = bytes as u32;
+        ptr::copy_nonoverlapping(
+            wide.as_ptr(),
+            raw.add(offset_of!(FILE_RENAME_INFORMATION, FileName))
+                .cast(),
+            wide.len(),
         );
-        let bytes = size_of_val(wide.as_slice());
-        let length = u32::try_from(size_of::<FILE_RENAME_INFORMATION>() + bytes)?;
-        // FILE_RENAME_INFORMATION ends in a variable-length array. The word buffer
-        // provides pointer alignment, and zero initialization leaves ReplaceIfExists false.
-        let mut buffer = vec![0usize; (length as usize).div_ceil(size_of::<usize>())];
-        let raw = buffer.as_mut_ptr().cast::<u8>();
-        unsafe {
-            let info = raw.cast::<FILE_RENAME_INFORMATION>();
-            (*info).RootDirectory = parent.as_raw_handle();
-            (*info).FileNameLength = bytes as u32;
-            ptr::copy_nonoverlapping(
-                wide.as_ptr(),
-                raw.add(offset_of!(FILE_RENAME_INFORMATION, FileName))
-                    .cast(),
-                wide.len(),
-            );
-            nt_result(NtSetInformationFile(
-                self.tree.as_raw_handle(),
-                &mut IO_STATUS_BLOCK::default(),
-                raw.cast(),
-                length,
-                FileRenameInformation,
-            ))?;
-        }
-        self.published = true;
-        Ok(())
+        nt_result(NtSetInformationFile(
+            handle,
+            &mut IO_STATUS_BLOCK::default(),
+            raw.cast(),
+            length,
+            FileRenameInformation,
+        ))?;
     }
+
+    Ok(())
 }
 
 impl Drop for Stage {
@@ -217,20 +363,41 @@ impl Drop for Stage {
         }
         // Keep the root pinned while removing its private children, then mark the
         // root handle itself for deletion. Never close and delete by its old name.
-        if let Ok(dir) = self.tree.try_clone() {
-            let _ = dir.into_std_file().remove_dir_contents(None);
+        if self.directory
+            && let Ok(mut dir) = self.file.try_clone()
+        {
+            let _ = dir.remove_dir_contents(None);
         }
-        let delete = FILE_DISPOSITION_INFORMATION { DeleteFile: true };
-        unsafe {
-            NtSetInformationFile(
-                self.tree.as_raw_handle(),
-                &mut IO_STATUS_BLOCK::default(),
-                ptr::from_ref(&delete).cast(),
-                size_of_val(&delete) as u32,
-                FileDispositionInformation,
-            );
-        }
+        delete_handle(self.file.as_raw_handle());
     }
+}
+
+fn delete_handle(handle: HANDLE) {
+    let delete = FILE_DISPOSITION_INFORMATION { DeleteFile: true };
+    unsafe {
+        NtSetInformationFile(
+            handle,
+            &mut IO_STATUS_BLOCK::default(),
+            ptr::from_ref(&delete).cast(),
+            size_of_val(&delete) as u32,
+            FileDispositionInformation,
+        );
+    }
+}
+
+pub(super) fn publish_file<T>(
+    path: &Path,
+    name: &OsStr,
+    temp_name: &str,
+    write: impl FnOnce(&mut File) -> Result<T>,
+) -> Result<T> {
+    let destination = Dir::open_ambient_dir(path, ambient_authority())?;
+    let mut stage = create_private(&destination, temp_name.as_ref(), FILE_NON_DIRECTORY_FILE)?;
+    let value = write(&mut stage.file)?;
+    stage.file.sync_all()?;
+    rename_handle(stage.file.as_raw_handle(), &destination, name, false)?;
+    stage.published = true;
+    Ok(value)
 }
 
 pub(super) fn publish(
@@ -240,16 +407,13 @@ pub(super) fn publish(
     write: impl FnOnce(&Dir) -> Result<()>,
 ) -> Result<()> {
     let destination = Dir::open_ambient_dir(path, ambient_authority())?;
-    let tree =
-        create_private_tree(&destination, temp_name).context("create private staging folder")?;
-    let mut stage = Stage {
-        tree,
-        published: false,
-    };
-    write(&stage.tree)?;
-    stage
-        .publish(&destination, name)
-        .context("publish completed folder")
+    let mut stage = create_private(&destination, temp_name.as_ref(), FILE_DIRECTORY_FILE)
+        .context("create private staging folder")?;
+    write(&Dir::from_std_file(stage.file.try_clone()?))?;
+    rename_handle(stage.file.as_raw_handle(), &destination, name, false)
+        .context("publish completed folder")?;
+    stage.published = true;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -265,7 +429,7 @@ mod tests {
         System::SystemServices::ACCESS_ALLOWED_ACE_TYPE,
     };
 
-    fn check_acl(handle: HANDLE, root: bool) -> Result<()> {
+    fn check_acl(handle: HANDLE, root: bool, inheritable: bool) -> Result<()> {
         let mut user = SE_TOKEN_USER::default();
         effective_user(&mut user)?;
         let mut owner = ptr::null_mut();
@@ -308,7 +472,7 @@ mod tests {
                     && (!root
                         || (EqualSid(owner, sid) != 0
                             && control & SE_DACL_PROTECTED != 0
-                            && (*allow).Header.AceFlags & inherit == inherit)))
+                            && (!inheritable || (*allow).Header.AceFlags & inherit == inherit))))
             })();
             LocalFree(sd);
             ensure!(valid?, "expected only the owner's full-control ACE");
@@ -317,18 +481,33 @@ mod tests {
     }
 
     #[test]
+    fn regular_file_is_owner_only_and_pinned_through_publication() -> Result<()> {
+        use std::io::Write;
+        let dir = tempfile::tempdir()?;
+        let out = dir.path().join("export");
+        crate::publish(&out, |file| {
+            check_acl(file.as_raw_handle(), true, false)?;
+            let stage = std::fs::read_dir(dir.path())?.next().unwrap()?.path();
+            assert!(std::fs::rename(stage, dir.path().join("moved")).is_err());
+            Ok(file.write_all(b"verified")?)
+        })?;
+        assert_eq!(std::fs::read(&out)?, b"verified");
+        check_acl(File::open(out)?.as_raw_handle(), true, false)
+    }
+
+    #[test]
     fn staging_acl_is_private_before_writing_and_inherited_by_members() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let out = dir.path().join("export");
         crate::publish_directory(&out, |tree| {
-            check_acl(tree.as_raw_handle(), true)?;
+            check_acl(tree.as_raw_handle(), true, true)?;
             let stage = std::fs::read_dir(dir.path())?.next().unwrap()?.path();
             assert!(std::fs::rename(stage, dir.path().join("moved")).is_err());
             tree.create_dir("nested")?;
             let nested = tree.open_dir("nested")?;
-            check_acl(nested.as_raw_handle(), false)?;
+            check_acl(nested.as_raw_handle(), false, false)?;
             nested.write("member", b"private")?;
-            check_acl(nested.open("member")?.as_raw_handle(), false)
+            check_acl(nested.open("member")?.as_raw_handle(), false, false)
         })?;
         assert_eq!(std::fs::read(out.join("nested/member"))?, b"private");
         Ok(())

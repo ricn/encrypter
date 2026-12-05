@@ -4,20 +4,36 @@ use gpui::{Context, Window};
 use mooseoft_app::{self as core, CheckedExport, Profile, ReaderIdentity, Recovery, SecretString};
 use std::{
     fs::File,
-    io::{self, Read},
+    io::{self, Read, Seek},
     path::PathBuf,
 };
 use zeroize::Zeroizing;
 
+pub fn open_regular(path: &std::path::Path) -> Result<File> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options
+        .open(path)
+        .with_context(|| format!("Open {}", path.display()))?;
+    ensure!(file.metadata()?.is_file(), "Choose one regular file.");
+    Ok(file)
+}
+
 pub struct Source {
-    pub path: Option<PathBuf>,
+    pub file: Option<File>,
     pub pipe: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub progress: std::sync::Arc<crate::progress::FileProgress>,
 }
 impl Source {
     pub fn open(self) -> Result<impl Read> {
-        let reader: Box<dyn Read> = if let Some(path) = self.path {
-            Box::new(File::open(&path).with_context(|| format!("Open {}", path.display()))?)
+        let reader: Box<dyn Read> = if let Some(mut file) = self.file {
+            file.rewind()?;
+            Box::new(file)
         } else {
             let pipe = self.pipe.context("No input selected.")?;
             ensure!(
@@ -47,7 +63,7 @@ impl FileKey {
     ) -> Result<std::sync::Arc<Recovery>> {
         let owner = match owner {
             Some(owner) => owner,
-            None => std::sync::Arc::new(Recovery::derive(&core::parse_phrase(words)?)?),
+            None => std::sync::Arc::new(Recovery::from_paper(words)?),
         };
         ensure!(
             expected.is_none_or(|id| id == owner.fingerprint()),
@@ -150,7 +166,8 @@ impl Desktop {
         let mode = self.mode;
         if mode == Mode::Share {
             ensure!(
-                !self.draft.recipients.is_empty(),
+                !self.draft.recipients.is_empty()
+                    || self.profile().is_some_and(|p| p.company_policy().is_some()),
                 "Choose at least one verified contact."
             );
         }
@@ -158,7 +175,12 @@ impl Desktop {
             let limit = self.limit;
             let key = self.file_key(cx)?;
             let pass = self.pass(cx);
-            let source = self.read_source(self.draft.paths.first().cloned(), true, w, cx)?;
+            let source = self.read_source(
+                self.draft.file.as_ref().map(File::try_clone).transpose()?,
+                true,
+                w,
+                cx,
+            )?;
             let stdout = self.stdout.is_some();
             self.job(
                 "Checking the complete signed file…",
@@ -188,7 +210,7 @@ impl Desktop {
         let name = match mode {
             Mode::RawDecrypt => "opened-file",
             Mode::RawEncrypt => "parcel.age",
-            _ => "parcel.moose.age",
+            _ => "parcel.moose",
         };
         if self.stdout.is_some() {
             self.write_file(None, w, cx);
@@ -218,7 +240,7 @@ impl Desktop {
         let pass = self.pass(cx);
         let limit = self.limit;
         let profile = if matches!(mode, Mode::Protect | Mode::Share) {
-            Some(self.active_profile()?)
+            Some(self.reviewed_profile(self.active.as_deref().context("Choose an identity.")?)?)
         } else {
             None
         };
@@ -246,13 +268,27 @@ impl Desktop {
             ensure!(!keys.is_empty(), "Enter at least one public age recipient.");
             keys
         } else if mode == Mode::Share {
-            self.draft.recipients.iter().cloned().collect()
+            let mut selected: Vec<_> = self.draft.recipients.iter().cloned().collect();
+            // The Share picker can contain just its locked company recipient.
+            if let Some(p) = &profile
+                && let Some(policy) = p.company_policy()
+                && selected.is_empty()
+                && policy.recipient != p.card.fingerprint()
+            {
+                selected.push(policy.recipient.clone());
+            }
+            selected
         } else {
             Vec::new()
         };
         let retained = mode == Mode::Protect || self.draft.retained;
         let source = if collection.is_none() {
-            Some(self.read_source(self.draft.paths.first().cloned(), false, w, cx)?)
+            Some(self.read_source(
+                self.draft.file.as_ref().map(File::try_clone).transpose()?,
+                false,
+                w,
+                cx,
+            )?)
         } else {
             None
         };
@@ -330,11 +366,39 @@ impl Desktop {
         });
         Ok(())
     }
+    pub fn write_personal(&mut self, path: PathBuf, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.copy_target.clone() else {
+            return;
+        };
+        let profile = self.reviewed_profile(&target);
+        let authority = self
+            .fields
+            .remove("replacement-authority")
+            .map(|s| s.read(cx).value().to_string());
+        let pass = self
+            .fields
+            .remove("copy-pass")
+            .map(|s| SecretString::from(s.read(cx).value().to_string()));
+        let Some(mut file) = self.staged.take() else {
+            return;
+        };
+        self.job("Protecting your personal copy…", w, cx, move || {
+            let result = (|| {
+                let profile = profile?;
+                file.protect_for(&profile, &profile.unlock(pass)?, &path, authority.as_deref(), |_| Ok(()))
+            })();
+            Ok((file,path,result))
+        }, |v,(file,path,result),_,cx| match result {
+            Ok(()) => v.completed("Personal copy protected", "Your fresh identity signed this archive and holds its reading and recovery keys.".into(), Some(path)),
+            Err(e) => { v.staged = Some(file); v.screen = Screen::Review; v.set_error(e,cx); }
+        });
+    }
+
     pub fn export_review(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(file) = &self.staged else { return };
         let archive = self.mode == Mode::Archive;
         let suggested = if archive {
-            "restored.moose.age"
+            "restored.moose"
         } else {
             file.report().name.as_str()
         }

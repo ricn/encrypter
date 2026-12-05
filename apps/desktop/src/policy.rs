@@ -1,0 +1,212 @@
+use crate::{
+    desktop::{Desktop, Screen},
+    ui::*,
+};
+use gpui::{prelude::*, *};
+use gpui_component::{button::ButtonVariants, v_flex};
+use mooseoft_app::{self as core, CompanyPolicy, Recovery};
+use std::{fs::File, io::Write, path::PathBuf};
+use zeroize::Zeroizing;
+
+impl Desktop {
+    pub fn policy_view(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        let Some(profile) = self.profile() else {
+            return self.require_identity(cx);
+        };
+        let mut body = v_flex().gap_4().child(heading(
+            "Company recovery",
+            "Manage offline recovery for the selected identity.",
+        ));
+        if self.screen == Screen::IssuePolicy {
+            let authority = profile.card.fingerprint().to_owned();
+            let recipient = self.input(
+                "policy-recipient",
+                "Leave blank to use this identity",
+                false,
+                w,
+                cx,
+            );
+            let revision = self.input("revision", "1 for the first policy", false, w, cx);
+            let words = self.input(
+                "authority-words",
+                "24 words of the policy authority",
+                true,
+                w,
+                cx,
+            );
+            return body.child(
+                section()
+                    .child(ink("Issue a signed policy"))
+                    .child(self.fingerprint_value("Signing authority", &authority, cx))
+                    .child(field("Recovery contact name or fingerprint", &recipient))
+                    .child(field("Revision", &revision))
+                    .child(secret_field("Authority recovery words", &words))
+                    .child(
+                        div().debug_selector(|| "issue-policy".into()).child(
+                            button("issue-policy", "Sign and save policy…")
+                                .primary()
+                                .on_click(cx.listener(|v, _, w, cx| {
+                                    v.save_as("company.policy", w, cx, |v, path, w, cx| {
+                                        v.issue_policy(path, w, cx);
+                                    })
+                                })),
+                        ),
+                    ),
+            );
+        }
+        let status = match profile.company_policy() {
+            Some(p) => section()
+                .child(ink(format!("Required recipient · {}", p.name)))
+                .child(self.fingerprint_value("Recovery identity", &p.recipient, cx))
+                .child(self.fingerprint_value("Signing authority", &p.issuer, cx))
+                .child(note(format!("Installed revision {}", p.revision)))
+                .when(p.recipient != profile.card.fingerprint(), |s| {
+                    let status = match self.people.iter().find(|person| person.id == p.recipient) {
+                        Some(person) if person.usable => person.recovery_renewal.as_ref().map(|date|
+                            format!("Renew the contact card and device confirmation before {date}.")).unwrap_or_default(),
+                        Some(person) => format!("Recovery contact · {}", person.status),
+                        None => "Import and verify the company recovery contact before protecting files.".into(),
+                    };
+                    s.child(note(status))
+                }),
+            None => section().child(ink("Personal profile")).child(note(
+                "Install a policy to include company recovery on new signed archives.",
+            )),
+        };
+        body = body.child(status);
+        if let Some((_, p)) = &self.pending_policy {
+            return body.child(
+                section()
+                    .child(ink(format!(
+                        "Install revision {} for {}?",
+                        p.revision,
+                        profile.card.state().name
+                    )))
+                    .child(note(format!(
+                        "{} will be able to open new archives created by this profile.",
+                        p.name
+                    )))
+                    .child(self.fingerprint_value("Recovery identity", &p.recipient, cx))
+                    .child(
+                        div().debug_selector(|| "install-policy".into()).child(
+                            button("install-policy", "Install verified policy")
+                                .primary()
+                                .on_click(cx.listener(|v, _, w, cx| {
+                                    v.install_reviewed_policy(w, cx);
+                                })),
+                        ),
+                    )
+                    .child(self.nav_button("cancel-policy", "Cancel", Screen::CompanyPolicy, cx)),
+            );
+        }
+        let pinned = profile.company_policy().map(|p| p.issuer.clone());
+        let mut install = section().child(ink("Install a signed policy")).child(note(
+            "Import and verify the recovery contact in Contacts first.",
+        ));
+        if pinned.is_none() {
+            let input = self.input(
+                "authority",
+                "Fingerprint obtained independently from your administrator",
+                false,
+                w,
+                cx,
+            );
+            install = install.child(field("Trusted authority fingerprint", &input));
+        }
+        body.child(
+            install.child(
+                button("choose-policy", "Choose policy file…").on_click(cx.listener(
+                    move |v, _, w, cx| {
+                        let authority = pinned.clone().unwrap_or_else(|| v.value("authority", cx));
+                        v.pick(
+                            false,
+                            "Choose signed company policy",
+                            w,
+                            cx,
+                            move |v, path, w, cx| {
+                                v.preview_policy(path, authority, w, cx);
+                            },
+                        );
+                    },
+                )),
+            ),
+        )
+        .child(self.nav_button(
+            "issue-policy-page",
+            "Issue a policy…",
+            Screen::IssuePolicy,
+            cx,
+        ))
+    }
+    fn issue_policy(&mut self, path: PathBuf, w: &mut Window, cx: &mut Context<Self>) {
+        let words = Zeroizing::new(self.value("authority-words", cx));
+        self.fields.remove("authority-words");
+        let recipient = self.value("policy-recipient", cx);
+        let revision = self.value("revision", cx);
+        let profile = self.active_profile();
+        self.job(
+            "Signing the company policy…",
+            w,
+            cx,
+            move || {
+                let revision = revision
+                    .trim()
+                    .parse()
+                    .map_err(|_| anyhow::anyhow!("Enter a positive revision number."))?;
+                let recipient = recipient.trim();
+                let bytes = profile?.issue_company_policy(
+                    &Recovery::from_paper(&words)?,
+                    (!recipient.is_empty()).then_some(recipient),
+                    revision,
+                )?;
+                core::publish(&path, |f| Ok(f.write_all(&bytes)?))?;
+                Ok(path)
+            },
+            |v, path, w, cx| {
+                v.navigate(Screen::CompanyPolicy, w, cx);
+                v.info = Some(format!("Signed policy saved to {}", path.display()));
+            },
+        );
+    }
+
+    pub(crate) fn preview_policy(
+        &mut self,
+        path: PathBuf,
+        authority: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.job(
+            "Verifying the signed policy…",
+            w,
+            cx,
+            move || {
+                let bytes = core::bounded_read(File::open(path)?, 65536)?;
+                let policy = CompanyPolicy::verify(&bytes)?;
+                anyhow::ensure!(
+                    policy.issuer == core::parse_fingerprint(&authority)?,
+                    "Policy signer differs from the trusted authority."
+                );
+                Ok((bytes, policy))
+            },
+            |v, verified, _, _| v.pending_policy = Some(verified),
+        );
+    }
+
+    pub(crate) fn install_reviewed_policy(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some((bytes, p)) = self.pending_policy.take() else {
+            return;
+        };
+        let profile = self.active_profile();
+        self.job(
+            "Installing the company policy…",
+            w,
+            cx,
+            move || profile?.install_company_policy(&bytes, &p.issuer),
+            |v, (), w, cx| {
+                v.navigate(Screen::CompanyPolicy, w, cx);
+                v.info = Some("Company recovery policy installed.".into());
+            },
+        );
+    }
+}

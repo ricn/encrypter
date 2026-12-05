@@ -10,18 +10,12 @@ fn protected_parent(dir: &Dir) -> Result<bool> {
     let stat = fstat(dir)?;
     let trusted_owner = stat.st_uid == geteuid().as_raw() || stat.st_uid == 0;
     let protected_entries = stat.st_mode & 0o022 == 0 || stat.st_mode & 0o1000 != 0;
-    if !trusted_owner || !protected_entries {
-        return Ok(false);
-    }
+    let protected = trusted_owner && protected_entries;
     #[cfg(target_vendor = "apple")]
-    {
-        if rustix::fs::fstatfs(dir)?.f_flags & libc::MNT_IGNORE_OWNERSHIP as u32 != 0 {
-            return Ok(false);
-        }
-        no_extended_acl(dir)
-    }
-    #[cfg(not(target_vendor = "apple"))]
-    Ok(true)
+    let protected = protected
+        && rustix::fs::fstatfs(dir)?.f_flags & libc::MNT_IGNORE_OWNERSHIP as u32 == 0
+        && no_extended_acl(dir)?;
+    Ok(protected)
 }
 
 // Darwin ACLs can grant delete-child rights or inheritable access beyond the mode bits.
@@ -65,15 +59,61 @@ fn stage_parent(destination: &Dir) -> Result<Dir> {
 struct Stage<'a> {
     parent: &'a Dir,
     name: &'a str,
+    directory: bool,
     published: bool,
 }
 
 impl Drop for Stage<'_> {
     fn drop(&mut self) {
         if !self.published {
-            let _ = self.parent.remove_dir_all(self.name);
+            if self.directory {
+                let _ = self.parent.remove_dir_all(self.name);
+            } else {
+                let _ = self.parent.remove_file(self.name);
+            }
         }
     }
+}
+
+pub(super) fn publish_file<T>(
+    path: &Path,
+    name: &OsStr,
+    temp_name: &str,
+    write: impl FnOnce(&mut File) -> Result<T>,
+) -> Result<T> {
+    let destination = Dir::from_std_file(File::open(path)?);
+    let parent = stage_parent(&destination)?;
+    let fd = openat(
+        &parent,
+        temp_name,
+        OFlags::CREATE | OFlags::EXCL | OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )?;
+    let mut file = File::from(fd);
+    let mut stage = Stage {
+        parent: &parent,
+        name: temp_name,
+        directory: false,
+        published: false,
+    };
+    let stat = fstat(&file)?;
+    ensure!(
+        stat.st_uid == geteuid().as_raw() && stat.st_mode & 0o077 == 0,
+        "filesystem cannot create a private staging file"
+    );
+    let value = write(&mut file)?;
+    file.sync_all()?;
+    renameat_with(
+        &parent,
+        temp_name,
+        &destination,
+        name,
+        RenameFlags::NOREPLACE,
+    )
+    .context("publish completed file")?;
+    stage.published = true;
+    destination.into_std_file().sync_all()?;
+    Ok(value)
 }
 
 pub(super) fn publish(
@@ -89,6 +129,7 @@ pub(super) fn publish(
     let mut stage = Stage {
         parent: &parent,
         name: temp_name,
+        directory: true,
         published: false,
     };
     let fd = openat(
@@ -121,6 +162,26 @@ pub(super) fn publish(
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn shared_file_export_pins_parent_and_publishes_only_complete_private_file() -> Result<()> {
+        use std::io::Write;
+        let sandbox = tempfile::tempdir()?;
+        let share = sandbox.path().join("share");
+        let moved = sandbox.path().join("moved");
+        fs::create_dir(&share)?;
+        fs::set_permissions(&share, fs::Permissions::from_mode(0o777))?;
+        crate::publish(&share.join("report"), |file| {
+            assert_eq!(fs::read_dir(&share)?.count(), 0);
+            assert_eq!(fstat(&*file)?.st_mode & 0o077, 0);
+            fs::rename(&share, &moved)?;
+            fs::create_dir(&share)?;
+            Ok(file.write_all(b"verified")?)
+        })?;
+        assert_eq!(fs::read(moved.join("report"))?, b"verified");
+        assert_eq!(fs::read_dir(&share)?.count(), 0);
+        Ok(())
+    }
 
     #[test]
     fn shared_destination_only_receives_the_completed_tree() -> Result<()> {

@@ -36,14 +36,20 @@ pub enum Screen {
     ImportCard,
     ExportCard,
     Verify,
+    RetireContact,
+    Exposed,
     Identity,
     Advanced,
+    CompanyPolicy,
+    IssuePolicy,
     Create,
     Restore,
+    Upgrade,
     Backup,
     Confirm,
     File(Mode),
     Review,
+    ProtectCopy,
     Done,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,6 +60,7 @@ pub enum KeySource {
 }
 pub struct Draft {
     pub paths: Vec<PathBuf>,
+    pub file: Option<std::fs::File>,
     pub collection: Option<std::sync::Arc<core::Collection>>,
     pub page: usize,
     pub show_contents: bool,
@@ -67,6 +74,7 @@ impl Default for Draft {
     fn default() -> Self {
         Self {
             paths: Vec::new(),
+            file: None,
             collection: None,
             page: 0,
             show_contents: false,
@@ -100,6 +108,9 @@ pub struct Desktop {
     pub progress: Option<std::sync::Arc<crate::progress::FileProgress>>,
     pub mode: Mode,
     pub staged: Option<CheckedExport>,
+    pub exposed_predecessor: Option<String>,
+    pub pending_policy: Option<(Vec<u8>, core::CompanyPolicy)>,
+    pub copy_target: Option<String>,
     pub receipt: Option<Receipt>,
     pub vault: bool,
     pub enrollment: Option<Enrollment>,
@@ -137,10 +148,7 @@ impl Desktop {
             profiles: Default::default(),
             people: vec![],
             selected_person: None,
-            draft: Draft {
-                paths: args.file.filter(|_| !stdin).into_iter().collect(),
-                ..Default::default()
-            },
+            draft: Draft::default(),
             fields: BTreeMap::new(),
             focus: cx.focus_handle(),
             profile_error: error,
@@ -150,6 +158,9 @@ impl Desktop {
             progress: None,
             mode: Mode::Open,
             staged: None,
+            exposed_predecessor: None,
+            pending_policy: None,
+            copy_target: None,
             receipt: None,
             vault: false,
             enrollment: None,
@@ -161,6 +172,9 @@ impl Desktop {
             piped_consumed: Default::default(),
             public_details: false,
         };
+        if let Some(path) = args.file.filter(|_| !stdin) {
+            app.selected_file(path, cx);
+        }
         app.refresh();
         if !open && !stdin && app.empty_profile_folder() {
             app.screen = Screen::Identity;
@@ -194,6 +208,20 @@ impl Desktop {
             && self.profiles.unavailable.is_empty()
     }
 
+    pub(crate) fn reviewed_profile(&self, id: &str) -> Result<Profile> {
+        let displayed = self
+            .profiles
+            .available
+            .iter()
+            .find(|p| p.card.fingerprint() == id)
+            .context("Choose an available identity.")?;
+        let current = Profile::load(&self.home_path()?, id)?;
+        ensure!(
+            displayed.company_policy() == current.company_policy(),
+            "Company recovery changed. Reopen this screen to review the current recipient."
+        );
+        Ok(current)
+    }
     pub fn refresh(&mut self) {
         self.reload_profiles(true);
     }
@@ -215,7 +243,11 @@ impl Desktop {
             self.info = None;
             if !matches!(
                 self.screen,
-                Screen::Create | Screen::Restore | Screen::Backup | Screen::Confirm
+                Screen::Create
+                    | Screen::Restore
+                    | Screen::Upgrade
+                    | Screen::Backup
+                    | Screen::Confirm
             ) {
                 self.fields.remove("pass");
                 self.fields.remove("card-pass");
@@ -239,7 +271,7 @@ impl Desktop {
                 .profiles
                 .unavailable
                 .iter()
-                .all(|issue| issue.legacy().is_some())
+                .all(|issue| issue.is_prototype())
         {
             self.active = Some(only.card.fingerprint().into());
         }
@@ -275,7 +307,8 @@ impl Desktop {
                 let snapshot = cx
                     .background_executor()
                     .spawn(async move {
-                        let state = folder_state(&path).map_err(|e| e.kind());
+                        let state = core::ProfileInventory::folder_state(&path)
+                            .map_err(|e| format!("{e:#}"));
                         (path, state)
                     })
                     .await;
@@ -286,7 +319,20 @@ impl Desktop {
                     if v.home.as_ref() != Some(&snapshot.0) || v.busy.is_some() {
                         return false;
                     }
-                    v.reload_profiles(matches!(v.screen, Screen::Home | Screen::Identity));
+                    let library = matches!(v.screen, Screen::Home | Screen::Identity);
+                    // Keep the profile shown for an open review until its action revalidates
+                    // the policy on disk. A removed active profile still invalidates the draft.
+                    if !library
+                        && v.profile().is_some_and(|p| {
+                            snapshot
+                                .1
+                                .as_ref()
+                                .is_ok_and(|files| files.contains_key(&p.path()))
+                        })
+                    {
+                        return true;
+                    }
+                    v.reload_profiles(library);
                     cx.notify();
                     true
                 });
@@ -305,6 +351,9 @@ impl Desktop {
         self.enrollment = None;
         self.restored = None;
         self.staged = None;
+        self.copy_target = None;
+        self.pending_policy = None;
+        self.exposed_predecessor = None;
         self.receipt = None;
         self.vault = false;
         self.fields.clear();
@@ -500,13 +549,15 @@ impl Desktop {
         .detach();
     }
     pub fn selected_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if path.is_file() {
-            self.draft.paths = vec![path];
-            self.draft.collection = None;
-            self.fields.remove("display");
-            self.error = None;
-        } else {
-            self.error = Some("Choose one regular file.".into());
+        match crate::files::open_regular(&path) {
+            Ok(file) => {
+                self.draft.paths = vec![path];
+                self.draft.file = Some(file);
+                self.draft.collection = None;
+                self.fields.remove("display");
+                self.error = None;
+            }
+            Err(error) => self.error = Some(format!("{error:#}")),
         }
         cx.notify();
     }
@@ -535,6 +586,7 @@ impl Desktop {
     pub fn set_inputs(&mut self, paths: Vec<PathBuf>, w: &mut Window, cx: &mut Context<Self>) {
         if paths.is_empty() {
             self.draft.paths.clear();
+            self.draft.file = None;
             self.draft.collection = None;
             self.fields.remove("display");
             self.error = None;
@@ -555,6 +607,7 @@ impl Desktop {
                 |v, (paths, plan), _, _| {
                     v.draft.page = 0;
                     v.draft.paths = paths;
+                    v.draft.file = None;
                     v.draft.collection = Some(std::sync::Arc::new(plan));
                     v.fields.remove("display");
                 },
@@ -566,7 +619,11 @@ impl Desktop {
         self.restored = None;
         self.enrollment = None;
         self.staged = None;
+        self.copy_target = None;
+        self.pending_policy = None;
+        self.exposed_predecessor = None;
         self.return_to = None;
+        self.draft.file = None;
         self.screen = Screen::Done;
         self.receipt = Some(Receipt {
             title: title.into(),
@@ -583,16 +640,16 @@ impl Desktop {
 
     pub fn read_source(
         &mut self,
-        path: Option<PathBuf>,
+        file: Option<std::fs::File>,
         can_cancel: bool,
         w: &Window,
         cx: &mut Context<Self>,
     ) -> Result<crate::files::Source> {
-        let total = path
+        let total = file
             .as_ref()
-            .and_then(|p| p.metadata().ok())
+            .and_then(|f| f.metadata().ok())
             .map(|m| m.len());
-        let pipe = if path.is_none() {
+        let pipe = if file.is_none() {
             ensure!(self.has_piped_input(), "Choose a file first.");
             Some(self.piped_consumed.clone())
         } else {
@@ -600,7 +657,7 @@ impl Desktop {
         };
         let progress = std::sync::Arc::new(crate::progress::FileProgress::new(
             total,
-            can_cancel && path.is_some(),
+            can_cancel && file.is_some(),
         ));
         self.progress = Some(progress.clone());
         let watching = progress.clone();
@@ -626,31 +683,9 @@ impl Desktop {
         })
         .detach();
         Ok(crate::files::Source {
-            path,
+            file,
             pipe,
             progress,
         })
     }
 }
-
-// Check directory membership and file revisions without reopening keys or verifying
-// every profile on each tick. A missing folder can appear later during CLI setup.
-fn folder_state(path: &Path) -> std::io::Result<BTreeMap<std::ffi::OsString, FileRevision>> {
-    let mut files = BTreeMap::new();
-    for entry in std::fs::read_dir(path)? {
-        let path = entry?.path();
-        if matches!(
-            path.extension().and_then(|e| e.to_str()),
-            Some("profile" | "contacts")
-        ) {
-            let revision = path
-                .metadata()
-                .and_then(|meta| Ok((meta.len(), meta.modified()?)))
-                .map_err(|e| e.kind());
-            files.insert(path.into_os_string(), revision);
-        }
-    }
-    Ok(files)
-}
-
-type FileRevision = Result<(u64, std::time::SystemTime), std::io::ErrorKind>;

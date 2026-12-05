@@ -2,39 +2,15 @@
 mod directory;
 mod home;
 mod secrets;
+mod state;
 use anyhow::{Result, ensure};
-pub use directory::publish_directory;
+pub use directory::{publish, publish_directory};
 pub use home::default_home;
 pub use secrets::*;
-use std::{
-    fs::{self, File, OpenOptions},
-    io::{Read, Write},
-    path::Path,
-};
-use tempfile::NamedTempFile;
-
-pub fn lock_home(home: &Path) -> Result<File> {
-    create_private_dir(home)?;
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(home.join("state.lock"))?;
-    file.lock()?;
-    Ok(file)
-}
-
-fn create_private_dir(path: &Path) -> Result<()> {
-    let mut dir = fs::DirBuilder::new();
-    dir.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        dir.mode(0o700);
-    }
-    Ok(dir.create(path)?)
-}
+pub use state::{create_state, lock_home, open_home, open_state, remove_state, replace_state};
+#[cfg(test)]
+use std::{fs, io::Write};
+use std::{fs::File, io::Read, path::Path};
 
 pub fn bounded_read(mut input: impl Read, limit: usize) -> Result<Vec<u8>> {
     let mut data = Vec::new();
@@ -52,32 +28,13 @@ fn parent(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
-fn sync_parent(path: &Path) -> Result<()> {
+/// Make a published directory entry durable before retiring an external credential.
+pub fn sync_parent(path: &Path) -> Result<()> {
     #[cfg(unix)]
-    File::open(parent(path))?.sync_all()?;
+    state::sync_directory(&open_home(parent(path), false)?)?;
     #[cfg(not(unix))]
     let _ = path;
     Ok(())
-}
-
-pub fn publish<T>(path: &Path, write: impl FnOnce(&mut File) -> Result<T>) -> Result<T> {
-    ensure!(!path.try_exists()?, "destination already exists");
-    let mut file = NamedTempFile::new_in(parent(path))?;
-    let result = write(file.as_file_mut())?;
-    file.as_file_mut().flush()?;
-    file.as_file().sync_all()?;
-    file.persist_noclobber(path)?;
-    sync_parent(path)?;
-    Ok(result)
-}
-
-/// Caller must hold the state lock. Only internal state files may be replaced.
-pub fn replace_state(path: &Path, bytes: &[u8]) -> Result<()> {
-    let mut file = NamedTempFile::new_in(parent(path))?;
-    file.write_all(bytes)?;
-    file.as_file().sync_all()?;
-    file.persist(path)?;
-    sync_parent(path)
 }
 
 pub fn private_stage() -> Result<File> {
