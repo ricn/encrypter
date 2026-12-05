@@ -97,6 +97,17 @@ impl<W: Write> Write for SegmentWriter<W> {
     }
 }
 
+/// Serialized bytes for a signed envelope around an inner package of known length.
+pub fn signed_envelope_size(inner: u64, keys: usize) -> u64 {
+    let segments = inner
+        .saturating_add(HEADER as u64)
+        .div_ceil((SEGMENT - TAG) as u64);
+    inner
+        .saturating_add((MAGIC.len() + 1 + HEADER) as u64)
+        .saturating_add((keys as u64).saturating_mul(WRAP_BYTES as u64))
+        .saturating_add(segments.saturating_mul(TAG as u64))
+}
+
 pub fn encrypt_signed<T>(
     keys: &[Recipient],
     mut out: impl Write,
@@ -270,6 +281,7 @@ mod tests {
                 }
                 Ok(())
             })?;
+            assert_eq!(out.len() as u64, signed_envelope_size(len as u64, 1));
             let mut plain = Vec::new();
             open_signed(ShortReads(&out), &key)?.read_to_end(&mut plain)?;
             assert_eq!(plain, input);

@@ -1,4 +1,7 @@
-use crate::*;
+use crate::{
+    space::{DiskWriter, Location},
+    *,
+};
 use anyhow::{Context, Result, ensure};
 pub use mooseoft_file::{Collection, CollectionIndex};
 use mooseoft_file::{ENVELOPE_PREFIX, NoMatchingRecipient, encrypt_signed, open_signed};
@@ -15,8 +18,8 @@ use std::{
 };
 use thiserror::Error;
 
-/// Per operation, for unverified data spooled to temporary disk.
-pub const DEFAULT_MAX_STAGING_BYTES: u64 = 1024 * 1024 * 1024;
+/// No additional byte cap by default. Available disk space is always enforced.
+pub const DEFAULT_MAX_STAGING_BYTES: u64 = u64::MAX;
 pub const WARN_CONFLICT: &str = "Identity state conflicted; verification required";
 pub const WARN_UNVERIFIED: &str = "Valid signature from an unverified identity";
 pub const WARN_RETIRED: &str = "The sender identity or device was retired";
@@ -41,10 +44,13 @@ pub enum Destination<'a> {
 }
 
 impl Destination<'_> {
-    fn write<T>(self, writer: impl FnOnce(&mut dyn Write) -> Result<T>) -> Result<T> {
+    fn write<T>(self, bytes: u64, writer: impl FnOnce(&mut dyn Write) -> Result<T>) -> Result<T> {
         match self {
             Self::Directory(_) => anyhow::bail!("choose a file destination"),
-            Self::File(path) => publish(path, |out| writer(out)),
+            Self::File(path) => publish(path, |out| {
+                Location::Destination.check(out, bytes)?;
+                writer(&mut DiskWriter::new(out, Location::Destination))
+            }),
             Self::Stream(out) => {
                 let result = writer(out)?;
                 out.flush()?;
@@ -156,6 +162,11 @@ impl Profile {
         to: &[String],
         keep_copy: bool,
     ) -> Result<()> {
+        let path = match &out {
+            Destination::File(path) => Some(*path),
+            _ => None,
+        };
+        FileOperation::Protect.check_space(collection.staging_bytes(), path)?;
         self.encrypt_payload(
             device,
             PackageSource::Collection(collection),
@@ -188,7 +199,13 @@ impl Profile {
         // must only receive ciphertext after the final trust check.
         let mut stage = private_stage()?;
         protect_payload(
-            input, &mut stage, name, &self.card, device, &audience, keep_copy,
+            input,
+            DiskWriter::new(&mut stage, Location::Temporary),
+            name,
+            &self.card,
+            device,
+            &audience,
+            keep_copy,
         )?;
         stage.rewind()?;
         let guard = lock_home(&self.home)?;
@@ -204,10 +221,12 @@ impl Profile {
         );
         match out {
             Destination::Directory(_) => unreachable!(),
-            Destination::File(path) => publish(path, |file| {
-                io::copy(&mut stage, file)?;
-                Ok(())
-            }),
+            Destination::File(path) => {
+                Destination::File(path).write(stage.metadata()?.len(), |file| {
+                    io::copy(&mut stage, file)?;
+                    Ok(())
+                })
+            }
             Destination::Stream(stream) => {
                 let mut first = [0; 1];
                 stage.read_exact(&mut first)?;
@@ -678,9 +697,11 @@ impl CheckedExport {
             PackageSource::File(&mut self.stage)
         };
         publish(path, |out| {
+            Location::Destination
+                .check(out, mooseoft_file::signed_content_size(self.report.length))?;
             protect_payload(
                 source,
-                &mut *out,
+                DiskWriter::new(&mut *out, Location::Destination),
                 &self.report.name,
                 &target.card,
                 device,
@@ -757,7 +778,15 @@ impl CheckedExport {
                 anyhow::bail!("choose a new archive file path");
             };
             publish(path, |out| {
-                encrypt_signed(&keys, &mut *out, |w| Ok(io::copy(&mut self.stage, w)?))?;
+                Location::Destination.check(
+                    out,
+                    mooseoft_file::signed_envelope_size(self.stage.metadata()?.len(), keys.len()),
+                )?;
+                encrypt_signed(
+                    &keys,
+                    DiskWriter::new(&mut *out, Location::Destination),
+                    |w| Ok(io::copy(&mut self.stage, w)?),
+                )?;
                 out.rewind()?;
                 verify_into_staging(open_signed(&mut *out, &archive.reading)?, io::sink())?;
                 if let Some(policy) = current.company_policy() {
@@ -770,13 +799,26 @@ impl CheckedExport {
                 Destination::Directory(path) => {
                     let collection = self.collection.as_ref().context("expected a collection")?;
                     publish_directory(path, |tree| {
-                        collection.extract_into_dir(&mut self.stage, tree)
+                        let space =
+                            mooseoft_platform::disk_space(&tree.try_clone()?.into_std_file())?;
+                        Location::Destination
+                            .budget(space, collection.allocation_bytes(space.allocation_unit))?;
+                        collection.extract_into_dir_with(
+                            &mut self.stage,
+                            tree,
+                            |source, file, size| {
+                                Location::Destination.check(file, size)?;
+                                io::copy(source, &mut DiskWriter::new(file, Location::Destination))
+                            },
+                        )
                     })
                 }
-                Destination::File(path) => publish(path, |out| {
-                    io::copy(&mut self.stage, out)?;
-                    Ok(())
-                }),
+                Destination::File(path) => {
+                    Destination::File(path).write(self.report.length, |out| {
+                        io::copy(&mut self.stage, out)?;
+                        Ok(())
+                    })
+                }
                 Destination::Stream(out) => {
                     // Commit the first byte (or the empty result) under the lock.
                     let mut first = [0; 1];
@@ -795,21 +837,22 @@ impl CheckedExport {
 /// Every write of unverified bytes to disk, including archive framing, goes
 /// through this budget. The file becomes readable only after the caller's checks.
 struct StagingFile {
-    file: File,
+    file: DiskWriter<File>,
     remaining: u64,
 }
 
 impl StagingFile {
     fn new(limit: u64) -> Result<Self> {
         Ok(Self {
-            file: private_stage()?,
+            file: DiskWriter::new(private_stage()?, Location::Temporary),
             remaining: limit,
         })
     }
 
-    fn into_reader(mut self) -> Result<File> {
-        self.file.rewind()?;
-        Ok(self.file)
+    fn into_reader(self) -> Result<File> {
+        let mut file = self.file.into_inner();
+        file.rewind()?;
+        Ok(file)
     }
 }
 
@@ -859,7 +902,9 @@ pub fn raw_encrypt(
             "Use a post-quantum age recipient starting with age1pq1. Ask the recipient for a new address."
         ))
     }).collect::<Result<Vec<_>>>()?;
-    out.write(|w| encrypt_hybrid_age(&keys, w, |stream| Ok(io::copy(&mut source, stream)?)))?;
+    out.write(0, |w| {
+        encrypt_hybrid_age(&keys, w, |stream| Ok(io::copy(&mut source, stream)?))
+    })?;
     Ok(())
 }
 
@@ -876,7 +921,7 @@ pub fn raw_decrypt_with_limit(
     let mut stage = StagingFile::new(max_staging_bytes)?;
     io::copy(&mut open(source, key)?, &mut stage)?;
     let mut stage = stage.into_reader()?;
-    out.write(|w| Ok(io::copy(&mut stage, w)?))?;
+    out.write(stage.metadata()?.len(), |w| Ok(io::copy(&mut stage, w)?))?;
     Ok(())
 }
 

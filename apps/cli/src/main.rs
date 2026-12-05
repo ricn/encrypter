@@ -23,6 +23,19 @@ fn input(path: &Path) -> Result<Box<dyn Read>> {
     }
 }
 
+/// Use the actual opened file for the size hint. Pipes are checked as data arrives.
+fn file_input(path: &Path, out: &Path, operation: app::FileOperation) -> Result<Box<dyn Read>> {
+    if path == Path::new("-") {
+        return input(path);
+    }
+    let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let meta = file.metadata()?;
+    if meta.is_file() {
+        operation.check_space(meta.len(), (out != Path::new("-")).then_some(out))?;
+    }
+    Ok(Box::new(file))
+}
+
 fn destination<'a>(path: &'a Path, stdout: &'a mut dyn Write) -> Destination<'a> {
     if path == Path::new("-") {
         Destination::Stream(stdout)
@@ -237,7 +250,7 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
                 report_company_access(&profile);
                 let reader = ReaderIdentity::recovery(owner, Some(&profile))?
                     .with_staging_limit(staging.max_staging_bytes);
-                reader.check_archive(input(&path)?, &device)
+                reader.check_archive(file_input(&path, &out, app::FileOperation::Decrypt)?, &device)
                     .and_then(|checked| save_checked(checked, &out, false, review))
                     .context("identity restored; retry archive recovery with decrypt --recovery --archive")?;
             }
@@ -457,7 +470,7 @@ fn run(cli: Cli) -> Result<()> {
                     .unwrap_or("document");
                 profile.encrypt(
                     &terminal::unlock(&profile)?,
-                    input(path)?,
+                    file_input(path, &out, app::FileOperation::Protect)?,
                     dest,
                     name,
                     &to,
@@ -474,12 +487,6 @@ fn run(cli: Cli) -> Result<()> {
                     collection.file_count(),
                     collection.byte_length()
                 );
-                if collection.staging_bytes() > app::DEFAULT_MAX_STAGING_BYTES {
-                    eprintln!(
-                        "Opening this collection requires --max-staging-bytes {} or higher.",
-                        collection.staging_bytes()
-                    );
-                }
                 profile.encrypt_collection(
                     &terminal::unlock(&profile)?,
                     &collection,
@@ -537,9 +544,12 @@ fn run(cli: Cli) -> Result<()> {
             let checked = if archive {
                 ensure!(dest != Path::new("-"), "choose a new archive file path");
                 let p = profile.as_ref().context("run identity recover first")?;
-                reader.check_archive(input(&path)?, &terminal::unlock(p)?)?
+                reader.check_archive(
+                    file_input(&path, &dest, app::FileOperation::Decrypt)?,
+                    &terminal::unlock(p)?,
+                )?
             } else {
-                reader.check_file(input(&path)?)?
+                reader.check_file(file_input(&path, &dest, app::FileOperation::Decrypt)?)?
             };
             if let Some(id) = protect_for {
                 ensure!(dest != Path::new("-"), "choose a new archive file path");
@@ -567,7 +577,7 @@ fn run(cli: Cli) -> Result<()> {
                 "Plain age encryption uses only the listed age recipients. Company policy applies to signed Mooseoft archives."
             );
             app::raw_encrypt(
-                input(&files.input)?,
+                file_input(&files.input, &files.out, app::FileOperation::EncryptAge)?,
                 destination(&files.out, &mut stdout.lock()),
                 &recipient,
             )?;
@@ -593,7 +603,7 @@ fn run(cli: Cli) -> Result<()> {
                 Box::new(terminal::unlock(&active()?)?.reading())
             };
             app::raw_decrypt_with_limit(
-                input(&files.input)?,
+                file_input(&files.input, &files.out, app::FileOperation::Decrypt)?,
                 destination(&files.out, &mut stdout.lock()),
                 key.as_ref(),
                 staging.max_staging_bytes,

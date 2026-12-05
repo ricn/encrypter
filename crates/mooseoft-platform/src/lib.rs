@@ -2,6 +2,8 @@
 mod directory;
 mod home;
 mod secrets;
+mod space;
+pub use space::{DiskSpace, directory_volume, disk_space};
 mod state;
 use anyhow::{Result, ensure};
 pub use directory::{publish, publish_directory};

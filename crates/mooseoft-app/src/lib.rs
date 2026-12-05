@@ -2,6 +2,8 @@
 pub mod about;
 mod contacts;
 mod files;
+mod space;
+pub use space::FileOperation;
 mod local_format;
 mod profile;
 pub use age::{Identity as AgeIdentity, secrecy::SecretString};

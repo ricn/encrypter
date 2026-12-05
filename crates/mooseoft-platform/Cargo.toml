@@ -28,7 +28,7 @@ keyring = { workspace = true, features = ["sync-secret-service", "crypto-rust", 
 [target.'cfg(windows)'.dependencies]
 remove_dir_all = "1"
 windows-sys = { version = "0.61", features = [
-    "Wdk_Storage_FileSystem", "Wdk_Foundation", "Win32_Security_Authorization",
+    "Wdk_System_SystemServices", "Wdk_Storage_FileSystem", "Wdk_Foundation", "Win32_Security_Authorization",
     "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_IO",
     "Win32_System_SystemServices",
 ] }

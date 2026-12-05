@@ -93,8 +93,8 @@ pub struct Files {
 
 #[derive(Args)]
 pub struct Staging {
-    /// Maximum temporary bytes for unverified data (archive recovery includes framing and signatures).
-    #[arg(long, value_name = "BYTES", default_value_t = mooseoft_app::DEFAULT_MAX_STAGING_BYTES)]
+    /// Optional additional cap on unverified temporary bytes. Free disk space is always checked.
+    #[arg(long, value_name = "BYTES", hide_default_value = true, default_value_t = mooseoft_app::DEFAULT_MAX_STAGING_BYTES)]
     pub max_staging_bytes: u64,
 }
 

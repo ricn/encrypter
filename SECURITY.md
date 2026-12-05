@@ -30,7 +30,7 @@ Both clients check ownership and write permissions along the profile path and op
 
 Desktop holds the selected single file open through signing. Renaming or replacing its directory entry leaves that selection attached to the original file. Concurrent writes to the same open file can still affect the bytes read. Desktop blocks Copy and Cut from vault passphrase fields and accepts Paste from a password manager. [Desktop file selection](apps/desktop/src/desktop.rs) · [Secret input](apps/desktop/src/ui.rs)
 
-Opening a file uses private temporary storage before releasing plaintext. The default unverified staging allowance is 1 GiB per operation. Signed encryption also needs temporary space for the complete ciphertext. Exported plaintext, backups, swap, crash dumps, clipboard history and terminal scrollback can outlive an operation. Closing or deleting a file gives no guarantee of forensic erasure. [File processing](ARCHITECTURE.md#opening-and-export)
+Opening a file uses private temporary storage before releasing plaintext. Staging and output writes check available disk space and leave 1% of volume capacity free, up to 64 MiB. The CLI accepts an additional byte cap for unverified staging. Signed encryption also needs temporary space for the complete ciphertext. Exported plaintext, backups, swap, crash dumps, clipboard history and terminal scrollback can outlive an operation. Closing or deleting a file gives no guarantee of forensic erasure. [File processing](ARCHITECTURE.md#opening-and-export)
 
 ## Reporting a vulnerability
 

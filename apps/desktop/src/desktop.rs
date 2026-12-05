@@ -117,7 +117,6 @@ pub struct Desktop {
     pub restored: Option<(std::sync::Arc<Recovery>, Option<SecretString>)>,
     pub expected_paper_identity: Option<String>,
     pub return_to: Option<Mode>,
-    pub limit: u64,
     pub stdin: bool,
     pub stdout: Option<std::sync::Arc<crate::output::StdoutExport>>,
     pub piped_consumed: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -166,7 +165,6 @@ impl Desktop {
             enrollment: None,
             restored: None,
             return_to: None,
-            limit: core::DEFAULT_MAX_STAGING_BYTES,
             stdin,
             stdout,
             piped_consumed: Default::default(),
@@ -410,13 +408,14 @@ impl Desktop {
             "This identity can’t open this file. Choose another identity or ask the sender for a new copy.".into()
         } else if detail == "destination already exists" {
             "A file already has that name. Choose a new name or another folder.".into()
-        } else if detail == "temporary staging byte limit exceeded" {
-            "Checking this file needs more temporary storage. Open Advanced to raise the staging limit and try again.".into()
         } else if e
             .downcast_ref::<std::io::Error>()
-            .is_some_and(|error| error.kind() == std::io::ErrorKind::StorageFull)
+            .is_some_and(|err| err.kind() == std::io::ErrorKind::StorageFull)
         {
-            "The disk is full. Free up some space and try again.".into()
+            format!(
+                "{}. Free up space on that drive or choose another save location.",
+                format!("{e:#}").trim_end_matches('.')
+            )
         } else {
             format!("{e:#}")
         };

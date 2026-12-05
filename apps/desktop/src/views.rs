@@ -207,7 +207,7 @@ impl Render for Desktop {
                 | Screen::ImportCard
                 | Screen::ExportCard => self.people_view(w, cx),
                 Screen::Identity | Screen::Exposed => self.identity_view(cx),
-                Screen::Advanced => self.advanced_view(narrow_workspace, w, cx),
+                Screen::Advanced => self.advanced_view(narrow_workspace, cx),
                 Screen::CompanyPolicy | Screen::IssuePolicy => self.policy_view(w, cx),
                 _ => self.setup_view(w, cx),
             }

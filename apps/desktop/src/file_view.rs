@@ -122,7 +122,7 @@ impl Desktop {
                             }),
                     );
             }
-            if let Some(plan) = collection {
+            if collection.is_some() {
                 const PAGE: usize = 8;
                 for (i, path) in self
                     .draft
@@ -149,9 +149,6 @@ impl Desktop {
                 if self.draft.paths.len() > PAGE {
                     source =
                         source.child(self.page_controls(self.draft.paths.len().div_ceil(PAGE), cx));
-                }
-                if plan.staging_bytes() > mooseoft_app::DEFAULT_MAX_STAGING_BYTES {
-                    source = source.child(note(format!("Opening this copy needs {} bytes of temporary storage. Recipients can raise the 1 GiB limit in Advanced.", plan.staging_bytes())));
                 }
             }
         }

@@ -75,13 +75,12 @@ impl FileKey {
         self,
         source: Source,
         pass: Option<SecretString>,
-        limit: u64,
         archive: bool,
     ) -> Result<CheckedExport> {
         match self {
-            Self::Device(p) => ReaderIdentity::daily(&p, &p.unlock(pass)?)?
-                .with_staging_limit(limit)
-                .check_file(source.open()?),
+            Self::Device(p) => {
+                ReaderIdentity::daily(&p, &p.unlock(pass)?)?.check_file(source.open()?)
+            }
             Self::Paper {
                 owner,
                 words,
@@ -95,8 +94,7 @@ impl FileKey {
                     .transpose()?
                     .flatten();
                 let reader = ReaderIdentity::recovery(owner, profile.as_ref())?
-                    .with_recovery_home(home.as_deref())
-                    .with_staging_limit(limit);
+                    .with_recovery_home(home.as_deref());
                 if archive {
                     let profile = profile.as_ref().context(
                         "Restore this identity on this computer before preparing a protected copy.",
@@ -172,7 +170,6 @@ impl Desktop {
             );
         }
         if matches!(mode, Mode::Open | Mode::Archive) {
-            let limit = self.limit;
             let key = self.file_key(cx)?;
             let pass = self.pass(cx);
             let source = self.read_source(
@@ -187,7 +184,10 @@ impl Desktop {
                 w,
                 cx,
                 move || {
-                    let checked = key.check(source, pass, limit, mode == Mode::Archive)?;
+                    if let Some(size) = source.progress.total {
+                        core::FileOperation::Decrypt.check_space(size, None)?;
+                    }
+                    let checked = key.check(source, pass, mode == Mode::Archive)?;
                     ensure!(
                         !(stdout && mode != Mode::Archive && checked.collection().is_some()),
                         "Open this collection without --stdout to save it to a new folder."
@@ -238,7 +238,6 @@ impl Desktop {
         }
         let mode = self.mode;
         let pass = self.pass(cx);
-        let limit = self.limit;
         let profile = if matches!(mode, Mode::Protect | Mode::Share) {
             Some(self.reviewed_profile(self.active.as_deref().context("Choose an identity.")?)?)
         } else {
@@ -299,6 +298,15 @@ impl Desktop {
         };
         let pipe = self.stdout.clone();
         let write = move || {
+            // Collections carry their exact tar size to the shared encryption path.
+            if let Some(size) = source.as_ref().and_then(|s| s.progress.total) {
+                let operation = match mode {
+                    Mode::RawEncrypt => core::FileOperation::EncryptAge,
+                    Mode::RawDecrypt => core::FileOperation::Decrypt,
+                    _ => core::FileOperation::Protect,
+                };
+                operation.check_space(size, path.as_deref())?;
+            }
             crate::output::publish(path.as_deref(), pipe.as_deref(), |out| {
                 match mode {
                     Mode::Protect | Mode::Share => {
@@ -331,11 +339,10 @@ impl Desktop {
                     )?,
                     Mode::RawDecrypt => {
                         let key = raw_key.context("Choose an age key.")?.raw_key(pass)?;
-                        core::raw_decrypt_with_limit(
+                        core::raw_decrypt(
                             source.context("Choose a file first.")?.open()?,
                             out,
                             key.as_ref(),
-                            limit,
                         )?;
                     }
                     _ => anyhow::bail!("Open and review this signed file first."),

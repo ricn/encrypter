@@ -149,6 +149,15 @@ impl VerifiedPackage {
     }
 }
 
+/// Minimum signed output size before the sender evidence and manifest are available.
+pub fn signed_content_size(content: u64) -> u64 {
+    let frames = content.div_ceil(FRAME as u64);
+    let framed = content
+        .saturating_add(frames.saturating_mul(4))
+        .saturating_add((PACKAGE_MAGIC_V1.len() + 12) as u64);
+    crate::signed_envelope_size(framed, 1)
+}
+
 pub fn protect(
     mut source: impl Read,
     out: impl Write,

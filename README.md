@@ -25,7 +25,7 @@ apps/desktop/bundle-macos.sh
 open "target/release/Mooseoft Encrypter.app"
 ```
 
-Choose **Create identity** or select an existing CLI identity. In **File desk**, protect a file for yourself, prepare a copy for verified colleagues, or open a signed file. **Contacts** handles public card exchange and independent verification. **Identities** shows the profiles in the selected folder, their public keys and checkpoints. **Advanced** includes plain age encryption, external identity files, paper recovery and the temporary staging limit. A passphrase vault is available during setup or restore.
+Choose **Create identity** or select an existing CLI identity. In **File desk**, protect a file for yourself, prepare a copy for verified colleagues, or open a signed file. **Contacts** handles public card exchange and independent verification. **Identities** shows the profiles in the selected folder, their public keys and checkpoints. **Advanced** includes plain age encryption, external identity files and paper recovery. File operations check available disk space automatically. A passphrase vault is available during setup or restore.
 
 The desktop launcher accepts a protected file path, `--home` (or `MOOSEOFT_HOME`) and `--identity`. For pipelines, pass `-` as the input and/or `--stdout` for file output. The window handles secrets and sender review. With `--stdout`, exit status 0 means the complete result was written and flushed. Closing the app before that returns a failure status. Archive recovery always saves to a new file. On Linux, GPUI uses X11 or Wayland and Vulkan. Native file dialogs use the desktop portal. The Ubuntu build packages are listed in the [workspace CI workflow](.github/workflows/rust.yml).
 
@@ -146,7 +146,7 @@ mooseoft decrypt parcel.moose --recovery --review --out-dir "Paper restore"
 
 Regular files and folders are staged privately and published to a new name. On Unix, a shared output volume needs a protected staging location on the same filesystem. On Windows, the volume must support persistent access-control lists. Choose a private output location if the volume cannot provide those protections.
 
-Collections require a version of Mooseoft that supports the signed tar payload. One regular file, including a user-supplied tar file, continues to use the original single-file format and `decrypt --out`. The staging limit counts the complete uncompressed tar stream. Recovery with `--archive` saves a new encrypted file that opens with `--out-dir` on the replacement device.
+Collections require a version of Mooseoft that supports the signed tar payload. One regular file, including a user-supplied tar file, continues to use the original single-file format and `decrypt --out`. Opening a collection needs temporary space for its complete uncompressed tar stream and space on the destination drive for the extracted files. Recovery with `--archive` saves a new encrypted file that opens with `--out-dir` on the replacement device.
 
 ## Recover from paper
 
@@ -173,7 +173,7 @@ If an earlier build already upgraded a device that used Keychain or Secret Servi
 
 Use `-` as the input or output path for file commands. Signed stdin defaults to the display name `document`. Override it with `encrypt --name NAME`. Signed encryption needs temporary disk space for the entire ciphertext. It rechecks the sender and recipients before copying ciphertext into the destination directory or writing the first byte to stdout. A changed recipient membership can require a retry.
 
-Decryption verifies the complete input in private staging before exporting it. The default staging budget is 1 GiB per operation. Set `--max-staging-bytes BYTES` on `decrypt`, `raw decrypt`, or `identity recover --file` to choose a different budget. Signed plaintext export counts the original file bytes. Archive recovery also counts framing and signatures. Allow space for the staged data and the destination copy.
+Decryption verifies the complete input in private staging before exporting it. Mooseoft checks free space on the temporary and destination drives. When both copies share a drive, it budgets for both. It rechecks space during writes, including for stdin. Set `--max-staging-bytes BYTES` on `decrypt`, `raw decrypt`, or `identity recover --file` to impose a smaller per-operation staging budget. Signed plaintext export counts the original file bytes. Archive recovery also counts framing and signatures. Allow space for the staged data and the destination copy.
 
 ```sh
 mooseoft raw encrypt report.pdf --recipient age1pq1... --out report.age

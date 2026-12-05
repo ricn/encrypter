@@ -61,6 +61,15 @@ impl CollectionIndex {
         self.bytes
     }
 
+    /// Estimated space for the extracted tree, including partially filled allocation units.
+    pub fn allocation_bytes(&self, unit: u64) -> u64 {
+        let unit = unit.max(1);
+        self.entries.iter().fold(0u64, |total, entry| {
+            let bytes = entry.size.unwrap_or(unit);
+            total.saturating_add(bytes.div_ceil(unit).saturating_mul(unit))
+        })
+    }
+
     /// The caller supplies the complete authenticated tar payload and its signed length.
     pub fn read(source: impl Read, length: u64) -> Result<Self> {
         let mut archive = Archive::new(source);
@@ -143,6 +152,15 @@ impl CollectionIndex {
 
     /// Write relative to the private directory opened by the publisher.
     pub fn extract_into_dir(&self, source: &mut File, base: &Dir) -> Result<()> {
+        self.extract_into_dir_with(source, base, |src, out, _| io::copy(src, out))
+    }
+
+    pub fn extract_into_dir_with(
+        &self,
+        source: &mut File,
+        base: &Dir,
+        mut copy: impl FnMut(&mut dyn Read, &mut File, u64) -> io::Result<u64>,
+    ) -> Result<()> {
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(not(windows))]
@@ -159,9 +177,10 @@ impl CollectionIndex {
                 source.seek(SeekFrom::Start(entry.offset))?;
                 let mut file = parent
                     .open_with(name, &options)
-                    .with_context(|| format!("create {}", entry.path))?;
+                    .with_context(|| format!("create {}", entry.path))?
+                    .into_std();
                 ensure!(
-                    io::copy(&mut source.take(size), &mut file)? == size,
+                    copy(&mut source.take(size), &mut file, size)? == size,
                     "truncated staged file"
                 );
                 file.sync_all()?;
