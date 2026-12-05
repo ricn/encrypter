@@ -22,19 +22,36 @@ impl Desktop {
             .px_2()
             .py_3()
             .bg(rgb(PINE));
-        let brand = h_flex()
-            .h(px(49.))
-            .px_3()
-            .when(compact, |b| b.px_0().justify_center())
+        let name = v_flex()
+            .when(compact, |name| name.items_center())
             .child(
                 div()
-                    .text_size(px(23.))
+                    .text_size(px(if compact { 12.5 } else { 22. }))
+                    .line_height(px(if compact { 15. } else { 24. }))
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(0xfff5df))
-                    .child(if compact { "M" } else { "Mooseoft" }),
+                    .child("Mooseoft"),
+            )
+            .child(
+                div()
+                    .text_size(px(if compact { 12. } else { 15. }))
+                    .line_height(px(if compact { 14. } else { 18. }))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(0xd4e1d7))
+                    .child("Encrypter"),
             );
+        let brand = h_flex()
+            .flex_none()
+            .gap_2()
+            .px_2()
+            .h(px(52.))
+            .when(compact, |b| {
+                b.flex_col().justify_center().gap_0().px_0().h(px(62.))
+            })
+            .child(mooseoft_mark(if compact { 30. } else { 40. }, MARK_ON_PINE))
+            .child(name);
         sidebar = sidebar.child(brand);
-        let mut library = v_flex().pt_5().gap_1();
+        let mut library = v_flex().pt_5().when(compact, |v| v.pt_3()).gap_1();
         for (id, label, icon, to, selected) in [
             (
                 "nav-home",

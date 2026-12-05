@@ -13,7 +13,7 @@ pub fn open(w: &mut Window, cx: &mut App) {
         let build = about::BUILD_NUMBER;
         let header = h_flex()
             .gap_3()
-            .child(embedded_art("moose.webp").w(px(52.)).h(px(48.)))
+            .child(mooseoft_mark(48., MARK_ON_PAPER))
             .child(
                 v_flex()
                     .gap_1()

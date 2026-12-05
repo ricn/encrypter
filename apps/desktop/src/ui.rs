@@ -22,12 +22,17 @@ pub const CANVAS: u32 = 0xf9f8f4;
 pub const PINE: u32 = 0x223a32;
 pub const SAGE: u32 = 0xe4ede5;
 pub const RED: u32 = 0x962d20;
+pub const MARK_ON_PINE: u32 = 0xffab73;
+pub const MARK_ON_PAPER: u32 = 0xbd471b;
+const MOOSE_MARK: &str = "moose-mark.svg";
 
 pub struct Art;
 impl AssetSource for Art {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
         match path {
-            "moose.webp" => Ok(Some(Cow::Borrowed(include_bytes!("../assets/moose.webp")))),
+            MOOSE_MARK => Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/moose-mark.svg"
+            )))),
             _ => Assets.load(path),
         }
     }
@@ -140,8 +145,12 @@ pub fn tile(icon: IconName, foreground: u32, background: u32) -> Div {
         .child(symbol(icon, foreground).size(px(20.)))
 }
 
-pub fn embedded_art(name: &'static str) -> Img {
-    img(ImageSource::Resource(Resource::Embedded(name.into())))
+pub fn mooseoft_mark(size: f32, color: u32) -> Svg {
+    svg()
+        .path(MOOSE_MARK)
+        .flex_none()
+        .size(px(size))
+        .text_color(rgb(color))
 }
 
 pub fn grouped(id: &str) -> String {

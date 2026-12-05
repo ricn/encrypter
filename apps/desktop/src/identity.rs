@@ -561,13 +561,7 @@ impl Desktop {
                     .child(title)
                     .child(intro),
             )
-            .child(
-                embedded_art("moose.webp")
-                    .flex_none()
-                    .w(px(68.))
-                    .h(px(62.))
-                    .object_fit(ObjectFit::Contain),
-            );
+            .child(mooseoft_mark(54., MARK_ON_PINE));
         let instructions = v_flex().flex_1().min_w_0().gap_1()
             .child(ink("Have a pen and paper ready"))
             .child(note("You’ll write down 24 recovery words, then confirm two of them. The paper lets you restore your identity on another computer."));
@@ -622,13 +616,7 @@ impl Desktop {
                     )
                     .child(note(storage).text_color(rgb(0xd3e0d5))),
             )
-            .child(
-                embedded_art("moose.webp")
-                    .flex_none()
-                    .w(px(56.))
-                    .h(px(49.))
-                    .object_fit(ObjectFit::Contain),
-            );
+            .child(mooseoft_mark(44., MARK_ON_PINE));
         section()
             .p_0()
             .gap_0()

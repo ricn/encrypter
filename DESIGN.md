@@ -6,7 +6,7 @@ This is the design for the Rust GPUI client on macOS, Windows and Linux. Start w
 
 ## What makes it look like Mooseoft
 
-Use DM Sans, a text wordmark in the sidebar and the warm paper surface from Mooseoft. The password generator’s legible rows and explicit selection work well for contacts. The desktop client uses a split window with a persistent sidebar, a document workspace and a native destination picker. [Interactive password generator](https://mooseoft.com/essays/generate-passwords/) · [Mooseoft homepage](https://mooseoft.com/)
+Pair the Mooseoft antler mark with the full name **Mooseoft Encrypter** in the sidebar. Use light copper on pine and the website’s copper on paper. Use DM Sans for the wordmark and interface. The password generator’s legible rows and explicit selection work well for contacts. The desktop client uses a split window with a persistent sidebar, a document workspace and a native destination picker. [Interactive password generator](https://mooseoft.com/essays/generate-passwords/) · [Mooseoft homepage](https://mooseoft.com/)
 
 ### Desktop palette
 
