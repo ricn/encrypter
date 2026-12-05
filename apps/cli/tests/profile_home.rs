@@ -100,7 +100,7 @@ fn default_moves_to_dot_directory_and_overrides_select_their_own_store() -> Resu
 }
 
 #[test]
-fn interrupted_migration_can_retry_into_an_empty_destination() -> Result<()> {
+fn interrupted_migration_can_retry_and_completed_migration_only_runs_once() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let home = tmp.path();
     let legacy = legacy_dir(home);
@@ -108,19 +108,46 @@ fn interrupted_migration_can_retry_into_an_empty_destination() -> Result<()> {
     let output = cli(home).args(["identity", "list"]).output()?;
     assert!(output.status.success() && output.stdout.is_empty());
     assert!(!legacy.exists() && !new.exists());
-    fs::create_dir_all(&new)?;
     let owner = Recovery::derive(&new_phrase()?)?;
     let profile = Profile::create(&legacy, "Owner", &owner, Some("test vault".into()))?;
     let contacts = profile.path().with_extension("contacts");
     symlink(legacy.join("missing"), &contacts)?;
     let failed = cli(home).args(["identity", "list"]).output()?;
     assert!(!failed.status.success());
-    assert!(fs::read_dir(&new)?.next().is_none());
+    assert!(!new.exists());
     assert!(profile.path().is_file());
     fs::remove_file(contacts)?;
     let retried = cli(home).args(["identity", "list"]).output()?;
     assert!(retried.status.success());
     assert!(String::from_utf8(retried.stdout)?.contains(owner.fingerprint().as_str()));
+    fs::remove_dir_all(&new)?;
+    let removed = cli(home).args(["identity", "list"]).output()?;
+    assert!(removed.status.success() && removed.stdout.is_empty());
+    assert!(!new.exists() && profile.path().is_file());
+    Ok(())
+}
+
+#[test]
+fn an_existing_default_folder_stays_authoritative_after_removal() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let new = home.join(".mooseoft/encrypter");
+    let legacy = legacy_dir(home);
+    fs::create_dir_all(&new)?;
+    fs::create_dir_all(&legacy)?;
+    // A migration would copy this file and report an invalid profile.
+    fs::write(
+        legacy.join(format!("{}.profile", "0".repeat(64))),
+        b"old backup",
+    )?;
+    for _ in 0..2 {
+        let empty = cli(home).args(["identity", "list"]).output()?;
+        assert!(empty.status.success() && empty.stdout.is_empty());
+        if new.exists() {
+            fs::remove_dir(&new)?;
+        }
+    }
+    assert!(!new.exists());
     Ok(())
 }
 

@@ -96,7 +96,7 @@ impl Desktop {
             .w_full()
             .h(px(51.))
             .custom(sidebar_button(identity_selected))
-            .tooltip("Identity and recovery")
+            .tooltip("Identities and recovery")
             .when(!compact, |b| b.justify_start().px_2())
             .child(if let Some(p) = profile {
                 identicon(p.card.fingerprint())
@@ -125,7 +125,7 @@ impl Desktop {
                             div()
                                 .text_xs()
                                 .text_color(rgb(0xb9cbbf))
-                                .child("Identity & recovery"),
+                                .child("Identities & recovery"),
                         ),
                 )
             })
@@ -313,7 +313,7 @@ impl Desktop {
             let has_profiles =
                 !self.profiles.available.is_empty() || !self.profiles.unavailable.is_empty();
             if self.profiles.available.is_empty() && !self.profiles.unavailable.is_empty() {
-                home = home.child(note("This folder contains identities this version couldn’t open. See Identity for details and recovery options."));
+                home = home.child(note("This folder contains identities this version couldn’t open. See Identities for details and recovery options."));
             }
             home = home.child(
                 h_flex()
@@ -325,7 +325,7 @@ impl Desktop {
                             if has_profiles {
                                 "Choose an identity…"
                             } else {
-                                "Set up an identity…"
+                                "Create identity"
                             },
                             if has_profiles {
                                 Screen::Identity

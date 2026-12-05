@@ -25,7 +25,7 @@ apps/desktop/bundle-macos.sh
 open "target/release/Mooseoft Encrypter.app"
 ```
 
-Choose **Set up Mooseoft** or select an existing CLI identity. In **File desk**, protect a file for yourself, prepare a copy for verified colleagues, or open a signed file. **Contacts** handles public card exchange and independent verification. **Identity** shows profiles, public keys and checkpoints. **Advanced** includes plain age encryption, external identity files, paper recovery and the temporary staging limit. A passphrase vault is available during setup or restore.
+Choose **Create identity** or select an existing CLI identity. In **File desk**, protect a file for yourself, prepare a copy for verified colleagues, or open a signed file. **Contacts** handles public card exchange and independent verification. **Identities** shows the profiles in the selected folder, their public keys and checkpoints. **Advanced** includes plain age encryption, external identity files, paper recovery and the temporary staging limit. A passphrase vault is available during setup or restore.
 
 The desktop launcher accepts a protected file path, `--home` (or `MOOSEOFT_HOME`) and `--identity`. For pipelines, pass `-` as the input and/or `--stdout` for file output. The window handles secrets and sender review. With `--stdout`, exit status 0 means the complete result was written and flushed. Closing the app before that returns a failure status. Archive recovery always saves to a new file. On Linux, GPUI uses X11 or Wayland and Vulkan. Native file dialogs use the desktop portal. The Ubuntu build packages are listed in the [workspace CI workflow](.github/workflows/rust.yml).
 
@@ -49,9 +49,9 @@ The default device store uses macOS Keychain, Windows user-scoped DPAPI or Linux
 
 On macOS and Linux, profiles and contact pins live in `~/.mooseoft/encrypter/`. Windows uses `%LOCALAPPDATA%\Mooseoft\Encrypter\data\`. To use another directory, pass `--home DIR` or set `MOOSEOFT_HOME`. The flag takes precedence over the environment variable. Run `identity show` to see the full profile path, public age keys, and recovery-generation checkpoint. `identity list` shows the installed fingerprints. With multiple profiles, pass `--identity FULL_FINGERPRINT` to select one.
 
-On upgrade, the first command that uses the default profile directory copies existing profiles and contact pins if the new directory is absent or empty. The previous default was `~/Library/Application Support/com.Mooseoft.Encrypter/` on macOS and `$XDG_DATA_HOME/encrypter/` (usually `~/.local/share/encrypter/`) on Linux. The previous directory remains a backup of the state at migration time. Subsequent default operations use the new directory. Explicit overrides select their directory directly.
+On upgrade, the first command that uses the default profile directory copies existing profiles and contact pins once if the new directory is absent. An existing empty folder stays empty. The previous default was `~/Library/Application Support/com.Mooseoft.Encrypter/` on macOS and `$XDG_DATA_HOME/encrypter/` (usually `~/.local/share/encrypter/`) on Linux. The previous directory remains a backup of the state at migration time. Subsequent default operations use the new directory. Explicit overrides select their directory directly.
 
-Profiles created before post-quantum protection appear under **Identity** as **Earlier identity format**. Current profiles in the same folder remain usable. To keep the earlier fingerprint, choose a new, empty profile folder and use **Recover identity** with the original 24 words. Share the new public card with your contacts. Keep the earlier profile and a compatible earlier build for files encrypted with its old keys.
+Profiles created before post-quantum protection appear under **Identities** as **Earlier identity format**. Current profiles in the same folder remain usable. To keep the earlier fingerprint, choose a new, empty profile folder and use **Recover from paper** with the original 24 words. Share the new public card with your contacts. Keep the earlier profile and a compatible earlier build for files encrypted with its old keys.
 
 ## Share a signed file
 

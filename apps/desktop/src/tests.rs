@@ -724,3 +724,124 @@ fn desktop_protects_files_and_folders_dropped_on_the_desk(cx: &mut TestAppContex
     assert_eq!(fs::read(output.join("Letter")).unwrap(), b"hello");
     assert!(output.join("Photos").is_dir());
 }
+
+#[gpui::test]
+fn first_identity_setup_and_external_folder_changes(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("profiles");
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(home.clone()),
+            file: None,
+            identity: None,
+            stdout: false,
+        },
+    );
+    cx.simulate_resize(size(px(570.), px(730.)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("identity-welcome").is_some());
+    click(cx, "create-identity");
+    set_field(&view, cx, "name", "River");
+    cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.vault = true;
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    set_field(&view, cx, "pass", "temporary test vault");
+    set_field(&view, cx, "repeat", "temporary test vault");
+    click(cx, "enrollment-next");
+    let answers = cx.update(|_, cx| {
+        view.read(cx)
+            .enrollment
+            .as_ref()
+            .unwrap()
+            .confirmation_words()
+    });
+    click(cx, "confirm-backup");
+    click(cx, "enroll");
+    cx.update(|_, cx| assert!(view.read(cx).screen == Screen::Confirm));
+    assert!(!home.exists());
+    for (field, word) in ["word1", "word2"].into_iter().zip(answers) {
+        set_field(&view, cx, field, &word);
+    }
+    click(cx, "enroll");
+    assert!(cx.debug_bounds("active-identity").is_some());
+    let path = cx.update(|_, cx| view.read(cx).profile().unwrap().path());
+
+    let tick = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    };
+    tick(cx);
+    let aside = dir.path().join("moved.profile");
+    fs::rename(&path, &aside).unwrap();
+    tick(cx);
+    assert!(cx.debug_bounds("identity-welcome").is_some());
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.active.is_none() && v.people.is_empty() && v.profile_error.is_none());
+    });
+    fs::remove_dir_all(&home).unwrap();
+    tick(cx);
+    assert!(cx.debug_bounds("identity-welcome").is_some());
+    fs::create_dir(&home).unwrap();
+    fs::write(&path, b"incomplete profile").unwrap();
+    tick(cx);
+    cx.update(|_, cx| {
+        assert!(!view.read(cx).empty_profile_folder());
+        assert_eq!(view.read(cx).profiles.unavailable.len(), 1);
+    });
+    fs::copy(aside, path).unwrap();
+    tick(cx);
+    assert!(cx.debug_bounds("active-identity").is_some());
+    cx.update(|_, cx| assert_eq!(view.read(cx).profile().unwrap().card.state().name, "River"));
+}
+
+#[gpui::test]
+fn a_missing_requested_identity_is_never_replaced_by_another_profile(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir().unwrap();
+    let requested = Profile::create(
+        source.path(),
+        "River",
+        &Recovery::derive(&core::new_phrase().unwrap()).unwrap(),
+        Some("fixture vault".into()),
+    )
+    .unwrap();
+    let id = requested.card.fingerprint();
+    Profile::create(
+        dir.path(),
+        "Other",
+        &Recovery::derive(&core::new_phrase().unwrap()).unwrap(),
+        Some("fixture vault".into()),
+    )
+    .unwrap();
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(dir.path().into()),
+            file: Some(dir.path().join("draft.age")),
+            identity: Some(id.to_owned()),
+            stdout: false,
+        },
+    );
+    let missing = |v: &Desktop| {
+        assert!(v.screen == Screen::File(Mode::Open));
+        assert!(v.active.is_none() && v.profile_error.is_some());
+        assert_eq!(v.expected_paper_identity.as_deref(), Some(id));
+    };
+    cx.update(|_, cx| missing(view.read(cx)));
+    let installed = dir.path().join(requested.path().file_name().unwrap());
+    fs::copy(requested.path(), &installed).unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.update(|_, cx| assert_eq!(view.read(cx).active.as_deref(), Some(id)));
+    fs::remove_file(installed).unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.update(|_, cx| missing(view.read(cx)));
+}

@@ -4,7 +4,11 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
-use gpui_component::{Disableable, button::ButtonVariants, h_flex, v_flex};
+use gpui_component::{
+    IconName,
+    button::{Button, ButtonCustomVariant, ButtonVariants},
+    h_flex, v_flex,
+};
 use mooseoft_app::{self as core, Profile, Recovery, SecretString};
 use rand::{rngs::OsRng, seq::index};
 use zeroize::Zeroizing;
@@ -16,6 +20,15 @@ pub struct Enrollment {
     words: Option<bip39::Mnemonic>,
     positions: [usize; 2],
 }
+#[cfg(test)]
+impl Enrollment {
+    pub(crate) fn confirmation_words(&self) -> [String; 2] {
+        let phrase = self.words.as_ref().unwrap();
+        self.positions
+            .map(|i| phrase.words().nth(i).unwrap().to_owned())
+    }
+}
+
 impl Desktop {
     pub fn vault_input(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         if self.restored.is_none() && self.profile().is_some_and(|p| p.is_vault()) {
@@ -68,7 +81,8 @@ impl Desktop {
                 if !create && let Some(id) = expected {
                     ensure!(id == owner.fingerprint(), "These recovery words belong to a different identity. Check the paper backup.");
                 }
-                let positions = index::sample(&mut OsRng, 24, 2).into_vec();
+                let mut positions = index::sample(&mut OsRng, 24, 2).into_vec();
+                positions.sort_unstable();
                 Ok(Enrollment {
                     name,
                     pass,
@@ -147,18 +161,44 @@ impl Desktop {
                     }.into());
                 }
             } else {
-                v.navigate(Screen::Home, w, cx);
+                v.navigate(Screen::Identity, w, cx);
                 v.info = Some("Your identity is ready.".into());
             }
         });
     }
+    fn cancel_setup(&self, cx: &Context<Self>) -> Button {
+        button("cancel-setup", "Cancel")
+            .ghost()
+            .on_click(cx.listener(|v, _, w, cx| {
+                if let Some(mode) = v.return_to.take() {
+                    v.fields.clear();
+                    v.enrollment = None;
+                    v.vault = false;
+                    v.error = None;
+                    v.screen = Screen::File(mode);
+                    w.focus(&v.focus);
+                    cx.notify();
+                } else {
+                    v.navigate(Screen::Identity, w, cx);
+                }
+            }))
+    }
+
     pub fn setup_view(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
-        let mut body = v_flex().gap_4();
+        let creating = self.screen == Screen::Create
+            || self.enrollment.as_ref().is_some_and(|e| e.words.is_some());
+        let step = match self.screen {
+            Screen::Backup => 1,
+            Screen::Confirm if creating => 2,
+            Screen::Confirm => 1,
+            _ => 0,
+        };
+        let mut body = v_flex().gap_4().child(setup_progress(creating, step));
         if matches!(self.screen, Screen::Create | Screen::Restore) {
             let create = self.screen == Screen::Create;
             body = body.child(heading(
                 if create {
-                    "Set up Mooseoft"
+                    "Name your identity"
                 } else {
                     "Restore your identity"
                 },
@@ -230,15 +270,12 @@ impl Desktop {
                     ));
             }
             return body.child(form).child(
-                actions()
-                    .child(self.nav_button("cancel-enroll", "Cancel", Screen::Home, cx))
-                    .child(
-                        div().debug_selector(|| "enrollment-next".into()).child(
-                            button("setup-next", "Continue")
-                                .primary()
-                                .on_click(cx.listener(|v, _, w, cx| v.start_enrollment(w, cx))),
-                        ),
+                actions().child(self.cancel_setup(cx)).child(
+                    div().debug_selector(|| "enrollment-next".into()).child(
+                        primary_action(button("setup-next", "Continue"), IconName::ArrowRight, cx)
+                            .on_click(cx.listener(|v, _, w, cx| v.start_enrollment(w, cx))),
                     ),
+                ),
             );
         }
         let Some(enrollment) = &self.enrollment else {
@@ -251,7 +288,12 @@ impl Desktop {
             };
             let words: Vec<_> = words.words().collect();
             let mut grid = v_flex().gap_1();
-            for (r, row) in words.chunks(4).enumerate() {
+            let columns = if w.viewport_size().width < px(740.) {
+                3
+            } else {
+                4
+            };
+            for (r, row) in words.chunks(columns).enumerate() {
                 grid = grid.child(h_flex().gap_2().children(row.iter().enumerate().map(
                     |(i, word)| {
                         h_flex()
@@ -261,7 +303,7 @@ impl Desktop {
                             .py_1()
                             .bg(rgb(CREAM))
                             .rounded_md()
-                            .child(note(format!("{:02}", r * 4 + i + 1)))
+                            .child(note(format!("{:02}", r * columns + i + 1)))
                             .child(ink(word.to_string()))
                     },
                 )));
@@ -270,12 +312,16 @@ impl Desktop {
                 "Write down your recovery words",
                 "Anyone with these words controls this identity and can open its recoverable files. Keep the paper private.",
             );
-            let next = button("recorded", "I’ve written them down")
-                .primary()
-                .on_click(cx.listener(|v, _, _, cx| {
-                    v.screen = Screen::Confirm;
-                    cx.notify();
-                }));
+            let next = primary_action(
+                button("recorded", "I’ve written them down"),
+                IconName::Check,
+                cx,
+            )
+            .debug_selector(|| "confirm-backup".into())
+            .on_click(cx.listener(|v, _, _, cx| {
+                v.screen = Screen::Confirm;
+                cx.notify();
+            }));
             return body
                 .child(backup)
                 .child(section().child(grid).child(self.fingerprint_value(
@@ -283,11 +329,7 @@ impl Desktop {
                     &fingerprint,
                     cx,
                 )))
-                .child(
-                    actions()
-                        .child(self.nav_button("cancel-backup", "Cancel setup", Screen::Home, cx))
-                        .child(next),
-                );
+                .child(actions().child(self.cancel_setup(cx)).child(next));
         }
         let positions = enrollment.positions;
         let create = enrollment.words.is_some();
@@ -316,13 +358,12 @@ impl Desktop {
             )
         };
         let confirm = div().debug_selector(|| "enroll".into()).child(
-            button("enroll", action)
-                .primary()
+            primary_action(button("enroll", action), IconName::Check, cx)
                 .on_click(cx.listener(|v, _, w, cx| v.enroll(w, cx))),
         );
         body.child(heading(title, help)).child(form).child(
             actions()
-                .child(self.nav_button("cancel-confirm", "Cancel", Screen::Home, cx))
+                .child(self.cancel_setup(cx))
                 .when(create, |row| {
                     row.child(button("review-words", "Review recovery words").on_click(
                         cx.listener(|v, _, _, cx| {
@@ -338,180 +379,383 @@ impl Desktop {
     }
 }
 
+fn primary_action(control: Button, icon: IconName, cx: &App) -> Button {
+    control.icon(icon).h(px(38.)).px_4().rounded(px(9.)).custom(
+        ButtonCustomVariant::new(cx)
+            .color(rgb(ORANGE).into())
+            .foreground(rgb(PAPER).into())
+            .border(rgb(0x913a15).into())
+            .hover(rgb(0x953911).into())
+            .active(rgb(0x80310f).into())
+            .shadow(true),
+    )
+}
+
+fn card_header() -> Div {
+    h_flex().gap_4().rounded_t_xl().bg(linear_gradient(
+        105.,
+        linear_color_stop(rgb(0x1d352d), 0.),
+        linear_color_stop(rgb(0x426151), 1.),
+    ))
+}
+
+fn setup_progress(create: bool, current: usize) -> Div {
+    let labels: &[&str] = if create {
+        &["Identity details", "Paper backup", "Confirm backup"]
+    } else {
+        &["Recovery details", "Confirm identity"]
+    };
+    let mut steps = h_flex().gap_2().flex_wrap();
+    for (i, &label) in labels.iter().enumerate() {
+        let color = if i == current { ORANGE } else { MUTED };
+        let marker = div()
+            .size(px(22.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .bg(rgb(if i == current {
+                ORANGE
+            } else if i < current {
+                SAGE
+            } else {
+                CREAM
+            }))
+            .text_color(rgb(if i == current { PAPER } else { MUTED }));
+        steps = steps
+            .when(i > 0, |row| {
+                row.child(div().w(px(16.)).h_px().bg(rgb(LINE)))
+            })
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .child(if i < current {
+                        marker.child(symbol(IconName::Check, GREEN).size(px(14.)))
+                    } else {
+                        marker.child((i + 1).to_string())
+                    })
+                    .child(note(label).text_xs().text_color(rgb(color))),
+            );
+    }
+    steps
+}
+
 impl Desktop {
-    pub(crate) fn identity_card(&self, profile: &Profile, cx: &Context<Self>) -> Div {
-        let header = h_flex()
+    fn enrollment_actions(&self, cx: &Context<Self>) -> Div {
+        h_flex()
+            .gap_2()
+            .flex_wrap()
+            .child(
+                primary_action(
+                    self.nav_button("new-id", "Create identity", Screen::Create, cx),
+                    IconName::Plus,
+                    cx,
+                )
+                .debug_selector(|| "create-identity".into()),
+            )
+            .child(
+                self.nav_button("restore", "Recover from paper", Screen::Restore, cx)
+                    .icon(IconName::BookOpen)
+                    .h(px(38.))
+                    .rounded(px(9.))
+                    .px_4(),
+            )
+    }
+
+    fn welcome_identity(&self, cx: &Context<Self>) -> Div {
+        let title = ink("Create your first identity")
+            .text_size(px(26.))
+            .line_height(px(32.))
+            .text_color(rgb(0xfff9ec));
+        let intro = note(
+            "Your identity lets you sign files in your name and open protected copies sent to you.",
+        )
+        .max_w(px(400.))
+        .text_color(rgb(0xd3e0d5));
+        let header = card_header()
+            .p_6()
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .gap_2()
+                    .child(title)
+                    .child(intro),
+            )
+            .child(
+                embedded_art("moose.webp")
+                    .flex_none()
+                    .w(px(68.))
+                    .h(px(62.))
+                    .object_fit(ObjectFit::Contain),
+            );
+        let instructions = v_flex().flex_1().min_w_0().gap_1()
+            .child(ink("Have a pen and paper ready"))
+            .child(note("You’ll write down 24 recovery words, then confirm two of them. The paper lets you restore your identity on another computer."));
+        let backup = h_flex()
             .gap_3()
-            .px_4()
-            .py_3()
-            .bg(rgb(PINE))
+            .child(tile(IconName::BookOpen, ORANGE, PEACH))
+            .child(instructions);
+        section()
+            .p_0()
+            .gap_0()
+            .rounded_xl()
+            .overflow_hidden()
+            .debug_selector(|| "identity-welcome".into())
+            .child(header)
+            .child(
+                v_flex()
+                    .p_5()
+                    .gap_4()
+                    .child(backup)
+                    .child(self.enrollment_actions(cx)),
+            )
+    }
+
+    pub(crate) fn identity_card(&self, profile: &Profile, cx: &Context<Self>) -> Div {
+        let id = profile.card.fingerprint();
+        let storage = if profile.is_vault() {
+            "Passphrase vault"
+        } else if cfg!(target_os = "macos") {
+            "macOS Keychain"
+        } else {
+            "System secure store"
+        };
+        let header = card_header()
+            .p_5()
+            .child(identicon(id).size(px(56.)).rounded_lg())
             .child(
                 v_flex()
                     .min_w_0()
                     .flex_1()
                     .gap_1()
                     .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(0xc8d7c9))
-                            .child("Public identity"),
+                        h_flex()
+                            .gap_1()
+                            .child(symbol(IconName::CircleCheck, 0xc3dbc8).size(px(14.)))
+                            .child(note("Active identity").text_xs().text_color(rgb(0xc3dbc8))),
                     )
                     .child(
                         ink(profile.card.state().name.clone())
-                            .text_size(px(23.))
+                            .text_size(px(25.))
+                            .line_height(px(30.))
                             .text_color(rgb(0xfff9ec)),
-                    ),
+                    )
+                    .child(note(storage).text_color(rgb(0xd3e0d5))),
             )
-            .child(embedded_art("moose.webp").w(px(49.)).h(px(41.)));
+            .child(
+                embedded_art("moose.webp")
+                    .flex_none()
+                    .w(px(56.))
+                    .h(px(49.))
+                    .object_fit(ObjectFit::Contain),
+            );
         section()
             .p_0()
             .gap_0()
+            .rounded_xl()
             .overflow_hidden()
             .child(header)
-            .child(div().px_4().py_2().child(self.fingerprint_value(
-                "Public fingerprint",
-                profile.card.fingerprint(),
-                cx,
-            )))
+            .child(
+                div()
+                    .px_5()
+                    .py_3()
+                    .child(self.public_value("Public fingerprint", id, cx)),
+            )
     }
 
-    pub fn identity_view(&self, cx: &Context<Self>) -> Div {
-        let mut body = v_flex().gap_4().child(heading(
-            "Identity",
-            "Manage the identity you use to sign and open files on this computer.",
-        ));
-        let mut profiles = section().child(ink("Installed identities"));
-        if self.profiles.available.is_empty() && self.profiles.unavailable.is_empty() {
-            profiles = profiles.child(note(
-                "Set up your first identity or recover one from paper.",
-            ));
-        }
-        for p in &self.profiles.available {
-            let id = p.card.fingerprint().to_string();
-            let selected = self.active.as_ref() == Some(&id);
-            profiles = profiles.child(
+    fn active_identity_panel(&self, profile: &Profile, cx: &Context<Self>) -> Div {
+        let mut card = self
+            .identity_card(profile, cx)
+            .debug_selector(|| "active-identity".into())
+            .child(
                 h_flex()
-                    .gap_3()
-                    .px_2()
-                    .py_2()
-                    .rounded_md()
-                    .when(selected, |r| r.bg(rgb(SAGE)))
-                    .child(identicon(&id))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .child(ink(p.card.state().name.clone()))
-                            .child(note(format!(
-                                "{} · {}",
-                                if p.is_vault() {
-                                    "Passphrase vault"
-                                } else {
-                                    "System secure store"
-                                },
-                                &id[..12]
-                            ))),
-                    )
+                    .border_t_1()
+                    .border_color(rgb(LINE))
+                    .px_3()
+                    .py_1()
                     .child(
                         button(
-                            SharedString::from(format!("use-{id}")),
-                            if selected { "In use" } else { "Use identity" },
+                            "id-details",
+                            if self.public_details {
+                                "Hide public keys and device record"
+                            } else {
+                                "Public keys and device record"
+                            },
                         )
-                        .disabled(selected)
-                        .on_click(cx.listener(move |v, _, _, cx| {
-                            v.active = Some(id.clone());
-                            v.expected_paper_identity = None;
-                            v.error = None;
-                            v.fields.clear();
-                            v.refresh();
+                        .ghost()
+                        .icon(if self.public_details {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.public_details = !v.public_details;
                             cx.notify();
                         })),
                     ),
             );
-        }
-        for issue in &self.profiles.unavailable {
-            let row = v_flex().gap_1().px_2().py_2();
-            profiles = profiles.child(if let Some(old) = issue.legacy() {
-                row.child(ink(format!("{} · Earlier identity format", old.name)))
-                    .child(note(format!(
-                        "{} · Created before post-quantum protection.",
-                        &old.fingerprint[..12]
-                    )))
-            } else {
-                row.child(ink("Profile could not be opened"))
-                    .child(note(format!(
-                        "{} · {:#}",
-                        issue.path.display(),
-                        issue.error
-                    )))
-            });
-        }
-        if self
-            .profiles
-            .unavailable
-            .iter()
-            .any(|issue| issue.legacy().is_some())
-        {
-            profiles = profiles.child(note(
-                "Keep the original profile and its earlier app to open older files. To use the same fingerprint with post-quantum protection, choose a new, empty profile folder below, then recover the identity there with its 24 words.",
-            ));
-        }
-        body = body.child(
-            profiles.child(
-                actions()
-                    .child(self.nav_button("restore", "Recover identity…", Screen::Restore, cx))
-                    .child(
-                        self.nav_button("new-id", "Set up identity…", Screen::Create, cx)
-                            .primary(),
-                    ),
-            ),
-        );
-        if let Some(p) = self.profile() {
-            let mut panel = v_flex().gap_2().child(self.identity_card(p, cx)).child(
-                button(
-                    "id-details",
-                    if self.public_details {
-                        "Hide public details"
-                    } else {
-                        "View public keys and device record"
-                    },
-                )
-                .ghost()
-                .on_click(cx.listener(|v, _, _, cx| {
-                    v.public_details = !v.public_details;
-                    cx.notify();
-                })),
-            );
-            if self.public_details {
-                panel = panel
-                    .child(self.public_value("Recovery generation", &p.card.state().generation, cx))
-                    .child(self.public_value("Device record", p.card.head(), cx))
-                    .child(self.public_value("Reading key", &p.card.state().reading, cx))
-                    .child(self.public_value("Recovery key", &p.card.state().recovery, cx))
-                    .child(note(p.path().display().to_string()));
+        if self.public_details {
+            let state = profile.card.state();
+            let mut details = v_flex()
+                .px_5()
+                .py_3()
+                .gap_3()
+                .border_t_1()
+                .border_color(rgb(LINE));
+            for (label, value) in [
+                ("Recovery generation", state.generation.as_str()),
+                ("Device record", profile.card.head()),
+                ("Reading key", state.reading.as_str()),
+                ("Recovery key", state.recovery.as_str()),
+            ] {
+                details = details.child(self.public_value(label, value, cx));
             }
-            body = body.child(panel);
+            card = card.child(details.child(note(profile.path().display().to_string())));
         }
-        body.child(
-            section()
-                .child(ink("Profile folder"))
-                .child(note(
-                    self.home
-                        .as_ref()
-                        .map(|h| h.display().to_string())
-                        .unwrap_or_else(|| "Choose a folder for local profiles.".into()),
-                ))
-                .child(
-                    button("folder", "Choose profile folder…").on_click(cx.listener(
-                        |v, _, w, cx| {
-                            v.pick(true, "Use profile folder", w, cx, |v, p, w, cx| {
-                                v.home = Some(p);
-                                v.active = None;
-                                v.expected_paper_identity = None;
-                                v.navigate(Screen::Identity, w, cx);
-                            })
-                        },
-                    )),
-                ),
-        )
+        card
+    }
+
+    fn profile_folder(&self, cx: &Context<Self>) -> Div {
+        section()
+            .flex_row()
+            .items_center()
+            .flex_wrap()
+            .gap_3()
+            .child(tile(IconName::Folder, PINE, SAGE))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w(px(140.))
+                    .gap_1()
+                    .child(ink("Profile folder").text_sm())
+                    .child(
+                        note(
+                            self.home
+                                .as_ref()
+                                .map(|h| h.display().to_string())
+                                .unwrap_or_else(|| "Choose a folder for local profiles.".into()),
+                        )
+                        .text_xs(),
+                    ),
+            )
+            .child(
+                button("folder", "Change folder…")
+                    .rounded(px(8.))
+                    .icon(IconName::FolderOpen)
+                    .on_click(cx.listener(|v, _, w, cx| {
+                        v.pick(true, "Use profile folder", w, cx, |v, p, w, cx| {
+                            v.home = Some(p);
+                            v.active = None;
+                            v.expected_paper_identity = None;
+                            v.navigate(Screen::Identity, w, cx);
+                        })
+                    })),
+            )
+    }
+
+    pub fn identity_view(&self, cx: &Context<Self>) -> Div {
+        let mut body = v_flex().gap_4().child(heading(
+            "Identities",
+            "Manage the identities you use on this computer.",
+        ));
+        if self.empty_profile_folder() {
+            return body
+                .child(self.welcome_identity(cx))
+                .child(self.profile_folder(cx));
+        }
+        if let Some(profile) = self.profile() {
+            body = body.child(self.active_identity_panel(profile, cx));
+        }
+        let mut others = self
+            .profiles
+            .available
+            .iter()
+            .filter(|p| Some(p.card.fingerprint()) != self.active.as_deref())
+            .peekable();
+        if others.peek().is_some() {
+            let mut list = section().gap_0().p_0().child(
+                ink(if self.profile().is_some() {
+                    "Other identities"
+                } else {
+                    "Choose an identity"
+                })
+                .px_4()
+                .py_3(),
+            );
+            for p in others {
+                let id = p.card.fingerprint().to_string();
+                list = list.child(
+                    h_flex()
+                        .gap_3()
+                        .px_4()
+                        .py_3()
+                        .border_t_1()
+                        .border_color(rgb(LINE))
+                        .child(identicon(&id).size(px(36.)))
+                        .child(
+                            v_flex()
+                                .min_w_0()
+                                .flex_1()
+                                .child(ink(p.card.state().name.clone()))
+                                .child(note(grouped(&id[..12])).text_xs()),
+                        )
+                        .child(
+                            button(SharedString::from(format!("use-{id}")), "Use identity")
+                                .rounded(px(8.))
+                                .icon(IconName::ArrowRight)
+                                .on_click(cx.listener(move |v, _, _, cx| {
+                                    v.active = Some(id.clone());
+                                    v.expected_paper_identity = None;
+                                    v.public_details = false;
+                                    v.error = None;
+                                    v.info = None;
+                                    v.fields.clear();
+                                    v.refresh();
+                                    cx.notify();
+                                })),
+                        ),
+                );
+            }
+            body = body.child(list);
+        }
+        if !self.profiles.unavailable.is_empty() {
+            let mut issues = section().gap_3().child(
+                h_flex()
+                    .gap_2()
+                    .child(symbol(IconName::TriangleAlert, ORANGE))
+                    .child(ink("Unavailable identities")),
+            );
+            for issue in &self.profiles.unavailable {
+                let row = v_flex().gap_1();
+                issues = issues.child(if let Some(old) = issue.legacy() {
+                    row.child(ink(format!("{} · Earlier identity format", old.name)))
+                        .child(note(format!(
+                            "{} · Created before post-quantum protection.",
+                            grouped(&old.fingerprint[..12])
+                        )))
+                } else {
+                    row.child(ink("Profile could not be opened"))
+                        .child(note(format!(
+                            "{} · {:#}",
+                            issue.path.display(),
+                            issue.error
+                        )))
+                });
+            }
+            if self
+                .profiles
+                .unavailable
+                .iter()
+                .any(|issue| issue.legacy().is_some())
+            {
+                issues = issues.child(note("Keep the original profile and its earlier app to open older files. To use the same fingerprint with post-quantum protection, change to a new, empty profile folder and recover with your 24 words."));
+            }
+            body = body.child(issues);
+        }
+        body.child(self.enrollment_actions(cx))
+            .child(self.profile_folder(cx))
     }
 }

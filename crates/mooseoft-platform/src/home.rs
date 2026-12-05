@@ -23,6 +23,7 @@ mod unix {
     use super::*;
     use crate::{create_private_dir, lock_home, sync_parent};
     use anyhow::ensure;
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
     use std::{
         fs::{self, File, OpenOptions},
         io::{self, ErrorKind},
@@ -55,16 +56,19 @@ mod unix {
         })
     }
 
-    fn populated(path: &Path) -> io::Result<bool> {
-        match fs::read_dir(path) {
-            Ok(mut entries) => Ok(entries.next().transpose()?.is_some()),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(e),
-        }
-    }
-
     fn migrate_home(legacy: &Path, home: &Path) -> Result<()> {
-        if home == legacy || populated(home)? {
+        // An existing destination is authoritative, including a deliberately empty one.
+        let parent = home.parent().context("missing profile directory parent")?;
+        let completed = parent.join(".encrypter-migration-complete");
+        if home == legacy || completed.try_exists()? {
+            return Ok(());
+        }
+        if home.try_exists()? {
+            // Older versions copied the profiles without recording the migration.
+            // Remember that choice when possible, while keeping read-only stores usable.
+            if legacy.is_dir() {
+                let _ = record_migration(&completed);
+            }
             return Ok(());
         }
         let entries = match fs::read_dir(legacy) {
@@ -76,13 +80,30 @@ mod unix {
             if is_state_file(&entry?.path()) {
                 let _lock = lock_home(legacy)?;
                 // A concurrent migration may have finished while we waited.
-                if !populated(home)? {
+                if !home.try_exists()? && !completed.try_exists()? {
                     copy_state(legacy, home)?;
+                    record_migration(&completed)?;
                 }
                 break;
             }
         }
         Ok(())
+    }
+
+    fn record_migration(path: &Path) -> Result<()> {
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+        {
+            Ok(marker) => {
+                marker.sync_all()?;
+                sync_parent(path)
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
+            Err(e) => Err(e.into()),
+        }
     }
 
     fn copy_state(legacy: &Path, home: &Path) -> Result<()> {
@@ -112,9 +133,11 @@ mod unix {
             output.sync_all()?;
         }
         File::open(staging.path())?.sync_all()?;
-        // Only an absent or empty destination can be replaced by a directory
-        // rename. Staging on the destination volume also handles separate mounts.
-        fs::rename(staging.path(), home)?;
-        sync_parent(home)
+        // Staging on the destination volume also handles separate mounts.
+        match renameat_with(CWD, staging.path(), CWD, home, RenameFlags::NOREPLACE) {
+            Ok(()) => sync_parent(home),
+            Err(rustix::io::Errno::EXIST) => Ok(()),
+            Err(e) => Err(e.into()),
+        }
     }
 }

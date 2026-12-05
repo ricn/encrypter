@@ -35,7 +35,7 @@ impl Desktop {
                             ),
                         ))
                         .child(
-                            self.flow_setup("need-create", "Set up Mooseoft", Screen::Create, cx)
+                            self.flow_setup("need-create", "Create identity", Screen::Create, cx)
                                 .primary(),
                         ),
                 );
@@ -315,7 +315,7 @@ impl Render for Desktop {
             .py_6()
             .when(compact, |p| p.p_4())
             .gap_3();
-        if let Some(error) = &self.error {
+        for error in self.profile_error.iter().chain(&self.error) {
             page = page.child(
                 h_flex()
                     .gap_2()

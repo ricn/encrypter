@@ -122,7 +122,9 @@ impl Desktop {
                 owner: self.restored.as_ref().map(|(owner, _)| owner.clone()),
                 home: self.home.clone(),
                 expected: if self.mode == Mode::Archive {
-                    self.active.clone()
+                    self.active
+                        .clone()
+                        .or_else(|| self.expected_paper_identity.clone())
                 } else {
                     self.expected_paper_identity.clone()
                 },

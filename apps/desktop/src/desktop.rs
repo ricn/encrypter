@@ -87,6 +87,7 @@ pub struct Desktop {
     pub screen: Screen,
     pub home: Option<PathBuf>,
     pub profiles: core::ProfileInventory,
+    pub profile_error: Option<String>,
     pub active: Option<String>,
     pub people: Vec<Person>,
     pub selected_person: Option<String>,
@@ -142,7 +143,8 @@ impl Desktop {
             },
             fields: BTreeMap::new(),
             focus: cx.focus_handle(),
-            error,
+            profile_error: error,
+            error: None,
             info: None,
             busy: None,
             progress: None,
@@ -160,13 +162,17 @@ impl Desktop {
             public_details: false,
         };
         app.refresh();
+        if !open && !stdin && app.empty_profile_folder() {
+            app.screen = Screen::Identity;
+        }
+        Self::watch_profiles(w, cx);
         w.focus(&app.focus);
         app
     }
     pub fn home_path(&self) -> Result<PathBuf> {
         self.home
             .clone()
-            .context("Choose your profile folder in Identity.")
+            .context("Choose your profile folder in Identities.")
     }
     pub fn profile(&self) -> Option<&Profile> {
         self.profiles
@@ -181,17 +187,53 @@ impl Desktop {
             .context("Choose or set up an identity first.")?;
         Profile::load(&self.home_path()?, id)
     }
+    pub fn empty_profile_folder(&self) -> bool {
+        self.home.is_some()
+            && self.profile_error.is_none()
+            && self.profiles.available.is_empty()
+            && self.profiles.unavailable.is_empty()
+    }
+
     pub fn refresh(&mut self) {
+        self.reload_profiles(true);
+    }
+
+    fn reload_profiles(&mut self, auto_select: bool) {
+        let Some(home) = &self.home else { return };
+        self.profile_error = None;
         self.people.clear();
-        match self.home_path().and_then(|home| Profile::discover(&home)) {
-            Ok(list) => self.profiles = list,
-            Err(e) => {
-                self.profiles = Default::default();
-                self.error = Some(format!("{e:#}"));
-                return;
+        self.profiles = Profile::discover(home).unwrap_or_else(|e| {
+            self.profile_error = Some(format!("Couldn’t read {}. {e:#}", home.display()));
+            Default::default()
+        });
+        if self.active.is_some() && self.profile().is_none() {
+            self.active = None;
+            self.selected_person = None;
+            self.public_details = false;
+            self.draft.recipients.clear();
+            self.restored = None;
+            self.info = None;
+            if !matches!(
+                self.screen,
+                Screen::Create | Screen::Restore | Screen::Backup | Screen::Confirm
+            ) {
+                self.fields.remove("pass");
+                self.fields.remove("card-pass");
             }
         }
-        if self.active.is_none()
+        if let Some(id) = &self.expected_paper_identity {
+            if self
+                .profiles
+                .available
+                .iter()
+                .any(|p| p.card.fingerprint() == id)
+            {
+                self.active = Some(id.clone());
+            } else if self.profile_error.is_none() {
+                self.profile_error = Some("The requested identity is unavailable in this folder. Choose an identity or recover it from paper.".into());
+            }
+        } else if auto_select
+            && self.active.is_none()
             && let [only] = self.profiles.available.as_slice()
             && self
                 .profiles
@@ -201,20 +243,61 @@ impl Desktop {
         {
             self.active = Some(only.card.fingerprint().into());
         }
-        if self.active.is_some() && self.profile().is_none() {
-            self.error = Some(
-                "That identity is unavailable in this folder. Choose an identity to continue."
-                    .into(),
-            );
-            // Keep an explicit choice until the user selects a different profile.
-        }
         if let Some(p) = self.profile() {
             match Person::load(p) {
                 Ok(people) => self.people = people,
-                Err(e) => self.error = Some(format!("{e:#}")),
+                Err(e) => self.profile_error = Some(format!("{e:#}")),
             }
         }
     }
+
+    fn watch_profiles(w: &mut Window, cx: &mut Context<Self>) {
+        cx.observe_window_activation(w, |v, w, cx| {
+            if w.is_window_active()
+                && v.busy.is_none()
+                && matches!(v.screen, Screen::Identity | Screen::Home)
+            {
+                v.refresh();
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.spawn(async move |view, cx| {
+            let mut last = None;
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                let Ok(home) = view.read_with(cx, |v, _| v.home.clone()) else {
+                    break;
+                };
+                let Some(path) = home else { continue };
+                let snapshot = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let state = folder_state(&path).map_err(|e| e.kind());
+                        (path, state)
+                    })
+                    .await;
+                if last.as_ref() == Some(&snapshot) {
+                    continue;
+                }
+                let applied = view.update(cx, |v, cx| {
+                    if v.home.as_ref() != Some(&snapshot.0) || v.busy.is_some() {
+                        return false;
+                    }
+                    v.reload_profiles(matches!(v.screen, Screen::Home | Screen::Identity));
+                    cx.notify();
+                    true
+                });
+                if matches!(applied, Ok(true)) {
+                    last = Some(snapshot);
+                }
+            }
+        })
+        .detach();
+    }
+
     pub fn navigate(&mut self, to: Screen, w: &mut Window, cx: &mut Context<Self>) {
         if self.busy.is_some() {
             return;
@@ -549,3 +632,25 @@ impl Desktop {
         })
     }
 }
+
+// Check directory membership and file revisions without reopening keys or verifying
+// every profile on each tick. A missing folder can appear later during CLI setup.
+fn folder_state(path: &Path) -> std::io::Result<BTreeMap<std::ffi::OsString, FileRevision>> {
+    let mut files = BTreeMap::new();
+    for entry in std::fs::read_dir(path)? {
+        let path = entry?.path();
+        if matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("profile" | "contacts")
+        ) {
+            let revision = path
+                .metadata()
+                .and_then(|meta| Ok((meta.len(), meta.modified()?)))
+                .map_err(|e| e.kind());
+            files.insert(path.into_os_string(), revision);
+        }
+    }
+    Ok(files)
+}
+
+type FileRevision = Result<(u64, std::time::SystemTime), std::io::ErrorKind>;
