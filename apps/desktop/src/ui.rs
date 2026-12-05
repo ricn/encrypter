@@ -28,7 +28,6 @@ impl AssetSource for Art {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
         match path {
             "moose.webp" => Ok(Some(Cow::Borrowed(include_bytes!("../assets/moose.webp")))),
-            "forest.png" => Ok(Some(Cow::Borrowed(include_bytes!("../assets/forest.png")))),
             _ => Assets.load(path),
         }
     }

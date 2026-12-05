@@ -6,7 +6,7 @@ This is the design for the Rust GPUI client on macOS, Windows and Linux. Start w
 
 ## What makes it look like Mooseoft
 
-Keep the moose, the amber forest illustration, DM Sans and the warm paper surface from Mooseoft. The password generator’s legible rows and explicit selection work well for contacts. The desktop client uses a split window with a persistent sidebar, a document workspace and a native destination picker. [Interactive password generator](https://mooseoft.com/essays/generate-passwords/) · [Mooseoft homepage](https://mooseoft.com/)
+Use DM Sans, a text wordmark in the sidebar and the warm paper surface from Mooseoft. The password generator’s legible rows and explicit selection work well for contacts. The desktop client uses a split window with a persistent sidebar, a document workspace and a native destination picker. [Interactive password generator](https://mooseoft.com/essays/generate-passwords/) · [Mooseoft homepage](https://mooseoft.com/)
 
 ### Desktop palette
 
@@ -18,7 +18,7 @@ Keep the moose, the amber forest illustration, DM Sans and the warm paper surfac
 | Action | Burnt orange `#A94316`, peach `#FFEAD4` | Use orange for the action that finishes a task. Use peach for the document tile. |
 | Selection and trust | Sage `#E4EDE5`, green `#345B41`, amber `#FFEFD7`, red `#962D20` | Pair selection with a check. Pair every trust result with an icon and a written finding. Keep keyboard focus distinct in blue. |
 
-Use the bundled DM Sans for controls, names and prose. Give document titles a 29 px heading. Use compact 32 px buttons and put key equivalents at the trailing edge of file actions. Use the landscape on the file desk, where it identifies the drop area. Keep verification and recovery screens quiet so names, warnings and backup words are easy to read.
+Use the bundled DM Sans for controls, names and prose. Give document titles a 29 px heading. Use compact 32 px buttons and put key equivalents at the trailing edge of file actions. Give Protect, Share and Open their own drop targets. A separate outlined drop area accepts files before a task is chosen. Keep verification and recovery screens quiet so names, warnings and backup words are easy to read.
 
 ## Window and navigation
 

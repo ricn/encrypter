@@ -134,7 +134,7 @@ This offline operation writes a newly signed encrypted archive directly. The new
 
 ## Protect files and folders together
 
-Drop files or folders onto the desktop File desk, or choose **Protect files and folders** and add them to the selection. Protect or share the whole selection as one signed `parcel.moose`. The recipient can review the sender, inspect the contents, and choose **Save unencrypted folder…**.
+Drop files or folders onto **Protect** or **Share** in the File desk, or browse for them. Drop a protected file onto **Open** to review its sender. Protect or share the whole selection as one signed `parcel.moose`. The recipient can review the sender, inspect the contents, and choose **Save unencrypted folder…**.
 
 ```sh
 mooseoft encrypt Letter.txt Photos/ --to Bob --out parcel.moose

@@ -1382,3 +1382,87 @@ fn a_missing_requested_identity_is_never_replaced_by_another_profile(cx: &mut Te
         .advance_clock(std::time::Duration::from_secs(2));
     cx.update(|_, cx| missing(view.read(cx)));
 }
+
+#[gpui::test]
+fn file_desk_tasks_fit_both_layouts_and_accept_standard_input(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(dir.path().into()),
+            file: Some("-".into()),
+            identity: None,
+            stdout: false,
+        },
+    );
+    let home = |cx: &mut VisualTestContext| {
+        cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::Home, w, cx)));
+        cx.run_until_parked();
+    };
+    cx.simulate_resize(size(px(1010.), px(730.)));
+    cx.run_until_parked();
+    let protect = cx.debug_bounds("desk-protect").unwrap();
+    let share = cx.debug_bounds("desk-share").unwrap();
+    let open = cx.debug_bounds("desk-open").unwrap();
+    assert!(protect.right() < share.left() && share.right() < open.left());
+    assert_eq!(protect.top(), open.top());
+    assert!(open.bottom() <= cx.debug_bounds("desk-drop").unwrap().top());
+
+    cx.simulate_resize(size(px(570.), px(440.)));
+    cx.run_until_parked();
+    let protect = cx.debug_bounds("desk-protect").unwrap();
+    let share = cx.debug_bounds("desk-share").unwrap();
+    let open = cx.debug_bounds("desk-open").unwrap();
+    assert!(protect.bottom() < share.top() && share.bottom() < open.top());
+    assert_eq!(protect.left(), open.left());
+    assert!(open.right() <= px(570.));
+    assert!(cx.debug_bounds("desk-browse").unwrap().bottom() <= px(440.));
+    for (selector, mode) in [
+        ("desk-protect", Mode::Protect),
+        ("desk-share", Mode::Share),
+        ("desk-open", Mode::Open),
+    ] {
+        click(cx, selector);
+        cx.update(|_, cx| {
+            let v = view.read(cx);
+            assert!(
+                v.screen == Screen::File(mode),
+                "{selector} failed, card bounds {protect:?} {share:?} {open:?}"
+            );
+            assert!(v.has_piped_input() && v.draft.paths.is_empty() && v.busy.is_none());
+        });
+        home(cx);
+    }
+}
+
+#[gpui::test]
+fn file_desk_routes_targeted_and_automatic_drops(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("archive.moose");
+    fs::write(&file, b"example").unwrap();
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(dir.path().into()),
+            file: None,
+            identity: None,
+            stdout: false,
+        },
+    );
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(Screen::Home, w, cx);
+            v.start_desk_selection(Mode::Open, &[dir.path().to_owned()], w, cx);
+            assert!(v.screen == Screen::Home && v.error.is_some() && v.draft.paths.is_empty());
+            for mode in [Mode::Protect, Mode::Share, Mode::Open] {
+                v.start_desk_selection(mode, std::slice::from_ref(&file), w, cx);
+                assert!(v.screen == Screen::File(mode));
+                assert_eq!(v.draft.paths.as_slice(), std::slice::from_ref(&file));
+                assert!(v.draft.file.is_some() && v.error.is_none());
+                v.navigate(Screen::Home, w, cx);
+            }
+            v.drop_paths(std::slice::from_ref(&file), w, cx);
+            assert!(v.screen == Screen::File(Mode::Open));
+        })
+    });
+}

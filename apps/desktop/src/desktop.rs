@@ -571,15 +571,67 @@ impl Desktop {
         }
     }
 
+    pub(crate) fn start_file_task(&mut self, mode: Mode, w: &mut Window, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        let piped = self.has_piped_input();
+        if self.screen == Screen::Home
+            && !piped
+            && (mode == Mode::Open || cx.can_select_mixed_files_and_dirs())
+        {
+            self.choose_inputs(Some(mode), false, w, cx);
+        } else {
+            self.navigate(Screen::File(mode), w, cx);
+            if mode == Mode::Open && !piped {
+                self.pick_source(w, cx);
+            }
+        }
+    }
+
+    pub(crate) fn start_desk_selection(
+        &mut self,
+        mode: Mode,
+        paths: &[PathBuf],
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.screen != Screen::Home || self.busy.is_some() || paths.is_empty() {
+            return;
+        }
+        if mode == Mode::Open && !matches!(paths, [path] if path.is_file()) {
+            self.error = Some("Drop one protected file onto Open.".into());
+            cx.notify();
+            return;
+        }
+        self.navigate(Screen::File(mode), w, cx);
+        self.drop_paths(paths, w, cx);
+    }
+
     pub fn pick_inputs(&mut self, folders_only: bool, w: &mut Window, cx: &mut Context<Self>) {
+        self.choose_inputs(None, folders_only, w, cx);
+    }
+
+    fn choose_inputs(
+        &mut self,
+        task: Option<Mode>,
+        folders_only: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let single = task == Some(Mode::Open);
         let options = PathPromptOptions {
             files: !folders_only,
-            directories: folders_only || cx.can_select_mixed_files_and_dirs(),
-            multiple: true,
+            directories: !single && (folders_only || cx.can_select_mixed_files_and_dirs()),
+            multiple: !single,
             prompt: Some("Choose".into()),
         };
-        self.pick_paths(options, w, cx, |v, paths, w, cx| {
-            v.drop_paths(&paths, w, cx)
+        self.pick_paths(options, w, cx, move |v, paths, w, cx| {
+            if let Some(mode) = task {
+                v.start_desk_selection(mode, &paths, w, cx);
+            } else {
+                v.drop_paths(&paths, w, cx);
+            }
         });
     }
 

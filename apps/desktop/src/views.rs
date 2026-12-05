@@ -270,11 +270,15 @@ impl Desktop {
 }
 impl Render for Desktop {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let compact = w.viewport_size().width < px(790.);
         let content = if let Some(status) = self.busy {
             section().child(h_flex().gap_3().child(Spinner::new()).child(ink(status)))
         } else {
             match self.screen {
-                Screen::Home => self.home_view(cx),
+                Screen::Home => self.home_view(
+                    w.viewport_size().width - crate::workspace::sidebar_width(compact) < px(710.),
+                    cx,
+                ),
                 Screen::File(_) => self.file_view(w, cx),
                 Screen::Review => self.review_view(cx),
                 Screen::ProtectCopy => self.protect_copy_view(w, cx),
@@ -320,7 +324,6 @@ impl Render for Desktop {
                 );
             }
         }
-        let compact = w.viewport_size().width < px(790.);
         let mut page = v_flex()
             .w_full()
             .max_w(px(950.))
@@ -374,18 +377,15 @@ impl Render for Desktop {
                     shell.on_action(cx.listener(|v, _: &SenderReport, w, cx| v.read_report(w, cx)))
                 },
             )
-            .on_action(cx.listener(|v, _: &OpenProtected, w, cx| {
-                if v.busy.is_none() {
-                    v.navigate(Screen::File(Mode::Open), w, cx);
-                    v.pick_source(w, cx);
-                }
-            }))
-            .on_action(cx.listener(|v, _: &ProtectFile, w, cx| {
-                v.navigate(Screen::File(Mode::Protect), w, cx)
-            }))
-            .on_action(cx.listener(|v, _: &PrepareShare, w, cx| {
-                v.navigate(Screen::File(Mode::Share), w, cx)
-            }))
+            .on_action(
+                cx.listener(|v, _: &OpenProtected, w, cx| v.start_file_task(Mode::Open, w, cx)),
+            )
+            .on_action(
+                cx.listener(|v, _: &ProtectFile, w, cx| v.start_file_task(Mode::Protect, w, cx)),
+            )
+            .on_action(
+                cx.listener(|v, _: &PrepareShare, w, cx| v.start_file_task(Mode::Share, w, cx)),
+            )
             .child(self.sidebar(compact, cx));
         let document = v_flex().h_full().min_w_0().flex_1().child(
             div()

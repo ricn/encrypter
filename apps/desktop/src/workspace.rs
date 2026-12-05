@@ -23,20 +23,16 @@ impl Desktop {
             .py_3()
             .bg(rgb(PINE));
         let brand = h_flex()
-            .gap_2()
             .h(px(49.))
-            .px_1()
-            .when(compact, |b| b.justify_center())
-            .child(embedded_art("moose.webp").flex_none().w(px(39.)).h(px(36.)))
-            .when(!compact, |b| {
-                b.child(
-                    div()
-                        .text_size(px(22.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(0xfff5df))
-                        .child("Mooseoft"),
-                )
-            });
+            .px_3()
+            .when(compact, |b| b.px_0().justify_center())
+            .child(
+                div()
+                    .text_size(px(23.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(0xfff5df))
+                    .child(if compact { "M" } else { "Mooseoft" }),
+            );
         sidebar = sidebar.child(brand);
         let mut library = v_flex().pt_5().gap_1();
         for (id, label, icon, to, selected) in [
@@ -156,207 +152,256 @@ impl Desktop {
         .child(account)
     }
 
-    pub(crate) fn home_view(&self, cx: &Context<Self>) -> Div {
+    pub(crate) fn home_view(&self, narrow: bool, cx: &Context<Self>) -> Div {
         let piped = self.has_piped_input();
-        let well = v_flex()
-            .id("desk-drop")
-            .relative()
-            .overflow_hidden()
-            .justify_center()
-            .h(px(180.))
-            .px_6()
-            .gap_2()
-            .rounded_lg()
-            .bg(rgb(0x264137))
-            .drag_over::<ExternalPaths>(|s, _, _, _| s.border_2().border_color(rgb(0xf3b171)))
-            .child(
-                embedded_art("forest.png")
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .w_full()
-                    .h(px(81.))
-                    .object_fit(ObjectFit::Fill),
-            )
-            .child(
-                v_flex()
-                    .relative()
-                    .items_start()
-                    .gap_2()
-                    .mb_5()
+        let mut desk = v_flex().gap_4().when(narrow, |d| d.gap_3()).child(heading(
+            "File desk",
+            if piped {
+                "Choose how to use the incoming data."
+            } else {
+                "Choose a task, or drop files directly onto one."
+            },
+        ));
+        desk = desk
+            .child(self.desk_tasks(narrow, cx))
+            .child(self.desk_input(narrow, cx));
+        if self.profile().is_none() {
+            let (message, action) = if self.empty_profile_folder() {
+                (
+                    "Create or recover an identity to protect and share files.",
+                    "Set up identity",
+                )
+            } else if self.profiles.available.is_empty() {
+                (
+                    "Review your local profiles to choose a usable identity.",
+                    "Review profiles",
+                )
+            } else {
+                (
+                    "Choose the identity you want to use for these files.",
+                    "Choose identity",
+                )
+            };
+            desk = desk.child(
+                section()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .child(symbol(IconName::CircleUser, GREEN))
+                    .child(note(message).min_w_0().flex_1())
                     .child(
-                        div()
-                            .text_size(px(23.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(0xfff7e9))
-                            .child(if piped {
-                                "Standard input is ready"
-                            } else {
-                                "Drop files or folders here"
-                            }),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .child(
-                                button(
-                                    "choose-desk-file",
-                                    if piped {
-                                        "Use standard input"
-                                    } else if cx.can_select_mixed_files_and_dirs() {
-                                        "Choose files or folders…"
-                                    } else {
-                                        "Choose files…"
-                                    },
-                                )
-                                .icon(if piped {
-                                    IconName::SquareTerminal
-                                } else {
-                                    IconName::FolderOpen
-                                })
-                                .on_click(cx.listener(
-                                    move |v, _, w, cx| {
-                                        if piped {
-                                            v.navigate(Screen::File(Mode::Open), w, cx);
-                                        } else {
-                                            v.pick_inputs(false, w, cx);
-                                        }
-                                    },
-                                )),
-                            )
-                            .when(!piped && !cx.can_select_mixed_files_and_dirs(), |row| {
-                                row.child(button("choose-desk-folder", "Choose folders…").on_click(
-                                    cx.listener(|v, _, w, cx| v.pick_inputs(true, w, cx)),
-                                ))
-                            }),
+                        self.nav_button("desk-identity", action, Screen::Identity, cx)
+                            .rounded(px(8.)),
                     ),
             );
-        let mut rows = v_flex()
-            .w_full()
-            .rounded_lg()
-            .border_1()
-            .border_color(rgb(LINE))
-            .bg(rgb(PAPER))
-            .overflow_hidden();
-        let mac = cfg!(target_os = "macos");
-        for (id, title, detail, key, icon, fg, bg, mode) in [
+        }
+        desk
+    }
+
+    fn desk_tasks(&self, narrow: bool, cx: &Context<Self>) -> Div {
+        let mut tasks = div().flex().gap_3().when(narrow, |d| d.flex_col().gap_2());
+        for (id, mode, title, summary, keys, icon, accent, tint) in [
             (
-                "protect",
-                "Protect files and folders",
+                "desk-protect",
+                Mode::Protect,
+                "Protect",
                 "Save an encrypted copy for yourself.",
-                if mac { "⌘N" } else { "Ctrl+N" },
+                if cfg!(target_os = "macos") {
+                    "⌘N"
+                } else {
+                    "Ctrl+N"
+                },
                 IconName::File,
                 ORANGE,
                 PEACH,
-                Mode::Protect,
             ),
             (
-                "share",
-                "Share with colleagues",
-                "Choose the people who can open your copy.",
-                if mac { "⇧⌘N" } else { "Ctrl+Shift+N" },
-                IconName::BookOpen,
-                PINE,
-                SAGE,
+                "desk-share",
                 Mode::Share,
+                "Share",
+                "Choose which contacts can open a copy.",
+                if cfg!(target_os = "macos") {
+                    "⇧⌘N"
+                } else {
+                    "Ctrl+Shift+N"
+                },
+                IconName::BookOpen,
+                GREEN,
+                SAGE,
             ),
             (
-                "open",
-                "Open a protected file",
-                "Check who signed it before saving a copy.",
-                if mac { "⌘O" } else { "Ctrl+O" },
+                "desk-open",
+                Mode::Open,
+                "Open",
+                "Check the sender before saving a copy.",
+                if cfg!(target_os = "macos") {
+                    "⌘O"
+                } else {
+                    "Ctrl+O"
+                },
                 IconName::FolderOpen,
                 0x405978,
                 0xe6edf5,
-                Mode::Open,
             ),
         ] {
-            let action = Button::new(id)
-                .ghost()
-                .w_full()
-                .h(px(64.))
-                .px_4()
-                .justify_start()
-                .child(tile(icon, fg, bg))
-                .child(
-                    v_flex()
-                        .min_w_0()
-                        .items_start()
-                        .pl_1()
-                        .child(ink(title).text_base())
-                        .child(note(detail)),
-                )
-                .on_click(cx.listener(move |v, _, w, cx| {
-                    v.navigate(Screen::File(mode), w, cx);
-                    if mode == Mode::Open && !v.has_piped_input() {
-                        v.pick_source(w, cx);
-                    }
+            let shortcut = note(keys)
+                .text_xs()
+                .px_1p5()
+                .py_0p5()
+                .rounded_md()
+                .bg(rgb(CANVAS))
+                .border_1()
+                .border_color(rgb(LINE));
+            let icon = tile(icon, accent, tint);
+            let name = ink(title)
+                .text_size(px(if narrow { 17. } else { 23. }))
+                .when(narrow, |d| d.line_height(px(20.)));
+            let copy = v_flex()
+                .min_w_0()
+                .gap_1()
+                .child(name)
+                .child(note(summary).when(narrow, |d| d.line_height(px(18.))));
+            let card = div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .focusable()
+                .tab_index(0)
+                .cursor_pointer()
+                .flex()
+                .min_w_0()
+                .gap_3()
+                .rounded_xl()
+                .border_1()
+                .border_color(rgb(LINE))
+                .bg(rgb(PAPER))
+                .shadow_xs()
+                .hover(move |d| d.border_color(rgb(accent)).bg(rgb(0xfafaf5)))
+                .active(move |d| d.bg(rgb(tint)))
+                .focus(|d| d.border_color(rgb(0x1b64b0)).border_2())
+                .drag_over::<ExternalPaths>(move |d, _, _, _| {
+                    d.bg(rgb(tint)).border_color(rgb(accent)).border_2()
+                })
+                .on_click(cx.listener(move |v, _, w, cx| v.start_file_task(mode, w, cx)))
+                .on_drop(cx.listener(move |v, paths: &ExternalPaths, w, cx| {
+                    v.start_desk_selection(mode, paths.paths(), w, cx);
                 }));
-            rows = rows.child(
-                div()
-                    .relative()
-                    .when(mode != Mode::Protect, |d| {
-                        d.border_t_1().border_color(rgb(LINE))
-                    })
-                    .child(action)
-                    .child(
-                        div()
-                            .absolute()
-                            .right_3()
-                            .top(px(23.))
-                            .child(note(key).text_xs()),
-                    ),
-            );
+            tasks = tasks.child(if narrow {
+                card.items_center()
+                    .px_4()
+                    .py_2()
+                    .child(icon)
+                    .child(copy.flex_1())
+                    .child(shortcut)
+            } else {
+                card.flex_1()
+                    .flex_col()
+                    .justify_between()
+                    .p_4()
+                    .min_h(px(155.))
+                    .child(h_flex().justify_between().child(icon).child(shortcut))
+                    .child(copy)
+            });
         }
-        let mut home = v_flex()
-            .gap_4()
-            .child(heading(
-                "File desk",
-                "Protect a document, prepare a copy to share, or open a delivery.",
-            ))
-            .child(well)
-            .child(rows);
-        if self.profile().is_none() {
-            let has_profiles =
-                !self.profiles.available.is_empty() || !self.profiles.unavailable.is_empty();
-            if self.profiles.available.is_empty() && !self.profiles.unavailable.is_empty() {
-                home = home.child(note("This folder contains identities this version couldn’t open. See Identities for details and recovery options."));
+        tasks
+    }
+
+    fn desk_input(&self, narrow: bool, cx: &Context<Self>) -> Stateful<Div> {
+        let piped = self.has_piped_input();
+        let (icon, title, detail) = if piped {
+            (
+                IconName::SquareTerminal,
+                "Standard input is ready",
+                "Open the protected file supplied by the calling program.",
+            )
+        } else {
+            (
+                IconName::Inbox,
+                "Drop files or folders here",
+                "A protected file opens for review. Other files start a personal copy.",
+            )
+        };
+        let choose = button(
+            "choose-desk-file",
+            if piped && narrow {
+                "Open input"
+            } else if piped {
+                "Open standard input"
+            } else if narrow && cx.can_select_mixed_files_and_dirs() {
+                "Browse…"
+            } else if cx.can_select_mixed_files_and_dirs() {
+                "Browse files and folders…"
+            } else {
+                "Browse files…"
+            },
+        )
+        .debug_selector(|| "desk-browse".into())
+        .icon(if piped {
+            IconName::ArrowRight
+        } else {
+            IconName::FolderOpen
+        })
+        .primary()
+        .h(px(36.))
+        .rounded(px(8.))
+        .px_4()
+        .on_click(cx.listener(move |v, _, w, cx| {
+            if piped {
+                v.start_file_task(Mode::Open, w, cx);
+            } else {
+                v.pick_inputs(false, w, cx);
             }
-            home = home.child(
-                h_flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .child(
-                        self.nav_button(
-                            "desk-identity",
-                            if has_profiles {
-                                "Choose an identity…"
-                            } else {
-                                "Create identity"
-                            },
-                            if has_profiles {
-                                Screen::Identity
-                            } else {
-                                Screen::Create
-                            },
-                            cx,
-                        )
-                        .icon(IconName::CircleUser),
-                    )
-                    .when(!has_profiles, |r| {
-                        r.child(
-                            self.nav_button(
-                                "lost-devices",
-                                "Restore from paper…",
-                                Screen::Restore,
-                                cx,
-                            )
-                            .ghost(),
-                        )
-                    }),
-            );
+        }));
+        let browse = h_flex()
+            .gap_2()
+            .flex_wrap()
+            .justify_center()
+            .child(choose)
+            .when(!piped && !cx.can_select_mixed_files_and_dirs(), |row| {
+                row.child(
+                    button("choose-desk-folder", "Browse folders…")
+                        .h(px(36.))
+                        .rounded(px(8.))
+                        .on_click(cx.listener(|v, _, w, cx| v.pick_inputs(true, w, cx))),
+                )
+            });
+        let text = v_flex()
+            .min_w_0()
+            .gap_1()
+            .child(
+                ink(title)
+                    .text_lg()
+                    .when(narrow, |d| d.line_height(px(22.))),
+            )
+            .child(note(detail).when(narrow, |d| d.line_height(px(18.))));
+        let drop = div()
+            .id("desk-drop")
+            .debug_selector(|| "desk-drop".into())
+            .flex()
+            .items_center()
+            .gap_3()
+            .rounded_xl()
+            .border_1()
+            .border_dashed()
+            .border_color(rgb(0x9aaa9e))
+            .bg(rgb(0xf1f5ef))
+            .drag_over::<ExternalPaths>(|d, _, _, _| {
+                d.bg(rgb(SAGE)).border_color(rgb(GREEN)).border_2()
+            });
+        let drop_icon = symbol(icon, GREEN).size(px(26.));
+        if narrow {
+            drop.p_3()
+                .flex_wrap()
+                .child(drop_icon)
+                .child(text.flex_1().min_w(px(190.)))
+                .child(browse)
+        } else {
+            drop.flex_col()
+                .justify_center()
+                .px_4()
+                .py_5()
+                .child(drop_icon)
+                .child(text.items_center().text_center())
+                .child(browse)
         }
-        home
     }
 }
