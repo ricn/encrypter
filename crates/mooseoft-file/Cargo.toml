@@ -10,14 +10,12 @@ aws-lc-rs.workspace = true
 hkdf.workspace = true
 zeroize.workspace = true
 thiserror.workspace = true
-age.workspace = true
 anyhow.workspace = true
 mooseoft-identity.workspace = true
 rand.workspace = true
 serde.workspace = true
 serde_tuple.workspace = true
 sha2.workspace = true
-age-core = "0.11"
 hex.workspace = true
 tar = { version = "0.4.46", default-features = false }
 cap-std = "3"

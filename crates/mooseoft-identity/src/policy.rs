@@ -35,7 +35,7 @@ impl Recovery {
                 issuer_key: self.root.public_key().as_ref().into(),
                 revision,
                 recipient: recipient.fingerprint().into(),
-                recovery_digest: digest(&recipient.signed_keys()?[1].bytes()),
+                recovery_digest: digest(&recipient.signed_keys()[1].bytes()),
                 name: recipient.state().name.clone(),
             },
             &self.root,
@@ -64,7 +64,7 @@ impl CompanyPolicy {
     pub fn check_recipient(&self, card: &Card) -> Result<()> {
         ensure!(
             card.fingerprint() == self.recipient
-                && digest(&card.signed_keys()?[1].bytes()) == self.recovery_digest,
+                && digest(&card.signed_keys()[1].bytes()) == self.recovery_digest,
             "company recovery credentials differ from the signed policy"
         );
         Ok(())

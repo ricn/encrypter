@@ -18,12 +18,12 @@ fn about_works_without_a_profile_and_reports_locked_libraries() {
         mooseoft_app::about::report("CLI", env!("CARGO_PKG_VERSION"))
     );
     assert!(report.contains("mooseoft-identity"));
-    let age = report
+    let hpke = report
         .lines()
         .map(str::split_whitespace)
-        .find(|fields| fields.clone().next() == Some("age"))
+        .find(|fields| fields.clone().next() == Some("hpke"))
         .unwrap()
         .collect::<Vec<_>>();
-    assert_eq!(age.len(), 3);
-    assert!(age[2].len() == 64 && age[2].bytes().all(|b| b.is_ascii_hexdigit()));
+    assert_eq!(hpke.len(), 3);
+    assert!(hpke[2].len() == 64 && hpke[2].bytes().all(|b| b.is_ascii_hexdigit()));
 }

@@ -60,7 +60,6 @@ impl Location {
 pub enum FileOperation {
     Protect,
     Decrypt,
-    EncryptAge,
 }
 
 impl FileOperation {
@@ -68,14 +67,9 @@ impl FileOperation {
         let bytes = match self {
             Self::Protect => mooseoft_file::signed_content_size(input_bytes),
             // Encrypted input length is an estimate until the contents have been verified.
-            Self::Decrypt | Self::EncryptAge => input_bytes,
+            Self::Decrypt => input_bytes,
         };
-        let stage = if matches!(self, Self::EncryptAge) {
-            0
-        } else {
-            bytes
-        };
-        check_file_space(stage, destination.map(|p| (p, bytes)))
+        check_file_space(bytes, destination.map(|p| (p, bytes)))
     }
 }
 

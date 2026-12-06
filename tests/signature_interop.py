@@ -1,4 +1,4 @@
-"""Check signed archives and company recovery with OpenSSL and Tink, and age-wrapped fixtures with Go age."""
+"""Check signed archives and company recovery with OpenSSL and Tink."""
 import argparse
 from hashlib import pbkdf2_hmac, sha256, sha3_256, shake_256
 import hmac
@@ -8,7 +8,6 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-import bech32
 import cbor2
 from tink import proto_keyset_format, secret_key_access, streaming_aead
 from tink.proto import aes_gcm_hkdf_streaming_pb2, common_pb2, tink_pb2
@@ -36,14 +35,13 @@ def record(encoded):
 
 def membership(encoded):
     state, message, signature = record(encoded)
-    if state[0] == "mooseoft.membership.mlkem1024.v1":
-        assert len(state) == 4 and len(state[2]) == len(state[3]) == 1665
-        assert state[2] != state[3]
-        state = state[1]
-    assert state[0] == "mooseoft.membership.v1"
-    assert all(len(state[n]) == 2592 for n in (2, 6, 7, 9))
-    MLDSA87PublicKey.from_public_bytes(state[2]).verify(signature, message)
-    return state
+    kind, base, daily, paper = state
+    assert len(daily) == len(paper) == 1665 and daily != paper
+    assert kind == "mooseoft.membership.mlkem1024.v2"
+    name, root, generation, signing, management, endpoint = base
+    assert all(len(key) == 2592 for key in (root, signing, management, endpoint))
+    MLDSA87PublicKey.from_public_bytes(root).verify(signature, message)
+    return root, signing
 
 
 def block(stream):
@@ -150,11 +148,11 @@ def check_company_recovery(binary, directory, card, vector, recovery_keys, sourc
     assert content == source.read_bytes()
     manifest, message, signature = record(block(stream))
     sender_evidence = block(stream)
-    sender = membership(sender_evidence)
-    MLDSA87PublicKey.from_public_bytes(sender[6]).verify(signature, message)
+    sender_root, sender_key = membership(sender_evidence)
+    MLDSA87PublicKey.from_public_bytes(sender_key).verify(signature, message)
     assert manifest[0] == "mooseoft.file.mlkem1024.v1"
-    assert manifest[2] == fingerprint(sender[2]) == employee_id
-    assert manifest[3:5] == [sha256(sender[6]).hexdigest(), sha256(sender_evidence).hexdigest()]
+    assert manifest[2] == fingerprint(sender_root) == employee_id
+    assert manifest[3:5] == [sha256(sender_key).hexdigest(), sha256(sender_evidence).hexdigest()]
     roles = manifest[5]
     assert len(roles) == 2 and {role[0] for role in roles} == {employee_id, vector["fingerprint"]}
     company_role = [vector["fingerprint"], company_head, sha256(daily_key).hexdigest(),
@@ -183,30 +181,8 @@ def main():
     signed_public = keys[0].public_key().public_bytes_raw() + keys[2]
     assert sha256(signed_public).hexdigest() == vector["signed_recovery_recipient_sha256"]
 
-    recovery_seed = hmac.digest(prk, b"recovery-age-mlkem768x25519\x01", "sha256")
-    address = bech32.bech32_encode("age-secret-key-pq-", bech32.convertbits(recovery_seed, 8, 5))
     with tempfile.TemporaryDirectory() as temp:
         directory = Path(temp)
-        identity = directory / "public-fixture-identity.txt"
-        identity.write_text(address.upper() + "\n")
-        recipient = subprocess.check_output(["age-keygen", "-y", identity]).decode().strip()
-        assert recipient == vector["recovery_recipient"]
-
-        # Upgrade an actual previous release's portable profile with the original
-        # paper and existing vault. The CLI infers the store without --vault.
-        upgrade_home = directory / "upgrade"
-        upgrade_home.mkdir()
-        upgrade_file = upgrade_home / (vector["fingerprint"] + ".profile")
-        upgrade_file.write_bytes((fixtures / "identity/legacy-v1.profile").read_bytes())
-        previous = membership(bytes.fromhex(json.loads(upgrade_file.read_bytes())["data"]["evidence"]))
-        run_prompted([binary, "--home", upgrade_home, "identity", "recover", "--name", "Upgraded"], [
-            (b"24 English recovery words: ", words), (b"Type yes to upgrade this installation: ", b"yes"),
-            (b"Vault passphrase: ", b"public fixture"),
-        ])
-        updated = bytes.fromhex(json.loads(upgrade_file.read_bytes())["data"]["evidence"])
-        assert membership(updated)[4:6] == previous[4:6]
-        assert record(updated)[0][3] == signed_public
-
         cli = [binary, "--home", directory / "profile"]
         run_prompted(cli + ["identity", "recover", "--name", "Interop", "--vault"], [
             (b"24 English recovery words: ", words), (b"Type yes to enroll a replacement: ", b"yes"),
@@ -214,15 +190,17 @@ def main():
         ])
         profile = json.loads((directory / "profile" / (fingerprint(root) + ".profile")).read_bytes())
         assert (profile["format"], profile["version"]) == ("mooseoft.profile", 1)
-        assert membership(bytes.fromhex(profile["data"]["evidence"]))[2] == root
+        assert set(profile["data"]) == {"evidence", "credentials"}
+        assert membership(bytes.fromhex(profile["data"]["evidence"]))[0] == root
         evidence = bytes.fromhex(profile["data"]["evidence"])
+        assert record(evidence)[0][0] == "mooseoft.membership.mlkem1024.v2"
         assert record(evidence)[0][3] == signed_public
         card = directory / "card"
         run_prompted(cli + ["contact", "export", "--out", card], [(b"Vault passphrase: ", b"test vault")])
         intro, message, signature = record(card.read_bytes())
-        state = membership(intro[3])
-        assert intro[0] == "mooseoft.contact.v1" and state[2] == root
-        MLDSA87PublicKey.from_public_bytes(state[6]).verify(signature, message)
+        card_root, card_key = membership(intro[3])
+        assert intro[0] == "mooseoft.contact.v1" and card_root == root
+        MLDSA87PublicKey.from_public_bytes(card_key).verify(signature, message)
 
         old_head = sha256(intro[3]).hexdigest()
         replacement = [binary, "--home", directory / "replacement"]
@@ -233,15 +211,15 @@ def main():
         replacement_card = directory / "replacement.contact"
         run_prompted(replacement + ["contact", "export", "--out", replacement_card], [(b"Vault passphrase: ", b"test vault")])
         new, message, signature = record(replacement_card.read_bytes())
-        branch = membership(new[3])
-        assert new[0] == "mooseoft.contact.replacement.v1" and branch[2] == root
-        MLDSA87PublicKey.from_public_bytes(branch[6]).verify(signature, message)
+        branch_root, branch_key = membership(new[3])
+        assert new[0] == "mooseoft.contact.replacement.v1" and branch_root == root
+        MLDSA87PublicKey.from_public_bytes(branch_key).verify(signature, message)
         notice, message, signature = record(new[4])
         assert notice == ["mooseoft.device-replacement.v1", old_head, sha256(new[3]).hexdigest()]
         MLDSA87PublicKey.from_public_bytes(root).verify(signature, message)
 
-        # Test current writes as well as immutable earlier age-wrapped archives.
-        message_file = fixtures / "age/message.txt"
+        # Verify both membership encodings inside signed archives.
+        message_file = fixtures / "packages/message.txt"
         fresh = directory / "signed.moose"
         run_prompted(cli + ["encrypt", message_file, "--out", fresh], [(b"Vault passphrase: ", b"test vault")])
         # Exercise the reverse direction with a payload emitted by Tink.
@@ -255,33 +233,29 @@ def main():
         run_prompted(cli + ["decrypt", translated, "--out", reopened], [(b"Vault passphrase: ", b"test vault")])
         assert reopened.read_bytes() == message_file.read_bytes()
 
-        for filename, kind in [("current-file", "mooseoft.file.mlkem1024.v1"), ("current-collection", "mooseoft.collection.tar.mlkem1024.v1"), ("fresh", "mooseoft.file.mlkem1024.v1"), ("signed", "mooseoft.file.v1"), ("collection", "mooseoft.collection.tar.v1")]:
-            archive = fixtures / "packages" / f"{filename}-v1.moose.age"
-            if filename.startswith("current-"):
-                current = "signed" if filename == "current-file" else "collection"
-                inner = open_signed((fixtures / "packages" / f"{current}-v1.moose").read_bytes(), keys)
-            elif filename == "fresh":
-                inner = open_signed(fresh.read_bytes(), keys)
-            else:
-                inner = BytesIO(subprocess.check_output(["age", "-d", "-i", identity, archive]))
+        for archive, kind in [
+            (fixtures / "packages/signed-v1.moose", "mooseoft.file.mlkem1024.v1"),
+            (fixtures / "packages/collection-v1.moose", "mooseoft.collection.tar.mlkem1024.v1"),
+            (fresh, "mooseoft.file.mlkem1024.v1"),
+        ]:
+            inner = open_signed(archive.read_bytes(), keys)
             assert inner.read(8) == b"MOOSEPK\x01"
             content = b"".join(iter(lambda: block(inner), b""))
             manifest, message, signature = record(block(inner))
             evidence = block(inner)
-            state = membership(evidence)
-            MLDSA87PublicKey.from_public_bytes(state[6]).verify(signature, message)
-            assert manifest[0] == kind and manifest[2] == fingerprint(state[2])
-            assert manifest[3] == sha256(state[6]).hexdigest()
+            sender_root, sender_key = membership(evidence)
+            MLDSA87PublicKey.from_public_bytes(sender_key).verify(signature, message)
+            assert manifest[0] == kind and manifest[2] == fingerprint(sender_root)
+            assert manifest[3] == sha256(sender_key).hexdigest()
             assert manifest[4] == sha256(evidence).hexdigest()
             assert any(a[0] == vector["fingerprint"] and not a[4] for a in manifest[5])
-            if filename.startswith("current-") or filename == "fresh":
-                daily, recovery = record(evidence)[0][2:]
-                assert manifest[5] == [[fingerprint(state[2]), sha256(evidence).hexdigest(),
-                                        sha256(daily).hexdigest(), sha256(recovery).hexdigest(), False]]
+            daily, recovery = record(evidence)[0][2:]
+            assert manifest[5] == [[fingerprint(sender_root), sha256(evidence).hexdigest(),
+                                    sha256(daily).hexdigest(), sha256(recovery).hexdigest(), False]]
             assert manifest[7:] == [len(content), sha256(content).hexdigest()]
             assert not inner.read()
-            if filename in ("signed", "fresh", "current-file"):
-                assert content == (fixtures / "age/message.txt").read_bytes()
+            if kind == "mooseoft.file.mlkem1024.v1":
+                assert content == (fixtures / "packages/message.txt").read_bytes()
 
         check_company_recovery(binary, directory, card, vector, keys, message_file)
 

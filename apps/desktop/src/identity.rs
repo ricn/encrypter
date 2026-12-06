@@ -16,7 +16,6 @@ pub struct Enrollment {
     words: Option<bip39::Mnemonic>,
     positions: [usize; 2],
     lost_device: Option<String>,
-    upgrading: bool,
 }
 #[cfg(test)]
 impl Enrollment {
@@ -45,12 +44,7 @@ impl Desktop {
     fn start_enrollment(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let name = self.value("name", cx).trim().to_owned();
         let create = self.screen == Screen::Create;
-        let upgrading = self.screen == Screen::Upgrade;
-        let expected = if upgrading {
-            self.active.clone()
-        } else {
-            self.expected_paper_identity.clone()
-        };
+        let expected = self.expected_paper_identity.clone();
         let lost = self.value("lost-device", cx);
         let words = Zeroizing::new(self.value("words", cx));
         let result = || -> Result<Option<SecretString>> {
@@ -62,13 +56,6 @@ impl Desktop {
                 return Ok(None);
             }
             let pass = Zeroizing::new(self.value("pass", cx));
-            if upgrading {
-                ensure!(
-                    !pass.is_empty(),
-                    "Unlock the existing vault to upgrade this identity."
-                );
-                return Ok(Some(SecretString::from(pass.to_string())));
-            }
             ensure!(
                 !pass.is_empty() && *pass == *Zeroizing::new(self.value("repeat", cx)),
                 "Enter the same nonempty vault passphrase twice."
@@ -98,7 +85,6 @@ impl Desktop {
                 let mut positions = index::sample(&mut OsRng, 24, 2).into_vec();
                 positions.sort_unstable();
                 Ok(Enrollment {
-                    upgrading,
                     name,
                     pass,
                     owner,
@@ -140,15 +126,7 @@ impl Desktop {
         let enrollment = self.enrollment.take().unwrap();
         let predecessor = self.exposed_predecessor.clone();
         let save = move || {
-            let profile = if enrollment.upgrading {
-                Profile::load(&home, &enrollment.owner.fingerprint()).and_then(|current| {
-                    current.upgrade_encryption(
-                        &enrollment.name,
-                        &enrollment.owner,
-                        enrollment.pass.clone(),
-                    )
-                })
-            } else if let Some(id) = predecessor {
+            let profile = if let Some(id) = predecessor {
                 Profile::load(&home, &id).and_then(|old| {
                     old.create_after_exposure(
                         &enrollment.name,
@@ -178,11 +156,6 @@ impl Desktop {
             };
             v.active = Some(profile.card.fingerprint().to_string());
             v.expected_paper_identity = None;
-            if enrollment.upgrading {
-                v.navigate(Screen::Identity, w, cx);
-                v.info = Some("Signed encryption upgraded. Share your updated contact card and confirm the new device code with each contact.".into());
-                return;
-            }
             let draft = v.return_to.take();
             v.fields.clear();
             v.refresh();
@@ -190,7 +163,7 @@ impl Desktop {
             if let Some(mode) = draft.or(recovered.then_some(Mode::Archive)) {
                 v.mode = mode;
                 v.screen = Screen::File(mode);
-                if recovered && matches!(mode, Mode::Open | Mode::RawDecrypt | Mode::Archive) {
+                if recovered && matches!(mode, Mode::Open | Mode::Archive) {
                     v.draft.key = KeySource::Paper;
                     v.restored = Some((std::sync::Arc::new(enrollment.owner), enrollment.pass));
                 }
@@ -236,24 +209,16 @@ impl Desktop {
         };
         let body = v_flex().gap_4();
         let progress = setup_progress(creating, step);
-        if matches!(
-            self.screen,
-            Screen::Create | Screen::Restore | Screen::Upgrade
-        ) {
+        if matches!(self.screen, Screen::Create | Screen::Restore) {
             let create = self.screen == Screen::Create;
-            let upgrading = self.screen == Screen::Upgrade;
             let header = illustrated_header(
                 if create {
                     "Name your identity"
-                } else if upgrading {
-                    "Upgrade signed encryption"
                 } else {
                     "Restore your identity"
                 },
                 if create {
                     "Choose the name colleagues will see when you share a file."
-                } else if upgrading {
-                    "Use your existing words to authorize new signed-file keys. This keeps your fingerprint and this device’s plain age address."
                 } else {
                     "Use your paper backup to set up a replacement identity on this computer."
                 },
@@ -280,7 +245,7 @@ impl Desktop {
                     ),
                 ));
             }
-            if !create && !upgrading {
+            if !create {
                 form = form.child(field("Lost device code (optional)", &self.input("lost-device", "From a saved card or a verified contact", false, w, cx)))
                     .child(note("Including the old code lets your next contact card retire that device wherever the card is imported."));
             }
@@ -305,38 +270,29 @@ impl Desktop {
                     }),
                 ));
             }
-            if upgrading {
-                if self.vault {
-                    form = form.child(secret_field(
-                        "Existing vault passphrase",
-                        &self.input("pass", "Passphrase", true, w, cx),
-                    ));
-                }
-            } else {
+            form = form
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .flex_wrap()
+                        .child(ink("Device credentials").w(px(150.)).text_sm())
+                        .child(storage),
+                )
+                .child(note(if self.vault {
+                    "Choose a passphrase to unlock the device keys on this computer."
+                } else {
+                    "Your operating system protects the device keys on this computer."
+                }));
+            if self.vault {
                 form = form
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .flex_wrap()
-                            .child(ink("Device credentials").w(px(150.)).text_sm())
-                            .child(storage),
-                    )
-                    .child(note(if self.vault {
-                        "Choose a passphrase to unlock the device keys on this computer."
-                    } else {
-                        "Your operating system protects the device keys on this computer."
-                    }));
-                if self.vault {
-                    form = form
-                        .child(secret_field(
-                            "New vault passphrase",
-                            &self.input("pass", "Passphrase", true, w, cx),
-                        ))
-                        .child(secret_field(
-                            "Confirm passphrase",
-                            &self.input("repeat", "Enter it again", true, w, cx),
-                        ));
-                }
+                    .child(secret_field(
+                        "New vault passphrase",
+                        &self.input("pass", "Passphrase", true, w, cx),
+                    ))
+                    .child(secret_field(
+                        "Confirm passphrase",
+                        &self.input("repeat", "Enter it again", true, w, cx),
+                    ));
             }
             return body.child(
                 sheet()
@@ -411,7 +367,6 @@ impl Desktop {
                 )
                 .child(actions().child(self.cancel_setup(cx)).child(next));
         }
-        let upgrading = enrollment.upgrading;
         let positions = enrollment.positions;
         let create = enrollment.words.is_some();
         let mut form = section();
@@ -430,12 +385,6 @@ impl Desktop {
                 "Check your paper backup",
                 "Enter the two numbered words from the copy you just made.",
                 "Create identity",
-            )
-        } else if upgrading {
-            (
-                "Confirm your fingerprint",
-                "Compare the fingerprint with your paper backup before upgrading this identity.",
-                "Confirm and upgrade",
             )
         } else {
             (
@@ -650,9 +599,9 @@ impl Desktop {
                         button(
                             "id-details",
                             if self.public_details {
-                                "Hide public keys and device record"
+                                "Hide device record"
                             } else {
-                                "Public keys and device record"
+                                "Device record"
                             },
                         )
                         .ghost()
@@ -669,19 +618,13 @@ impl Desktop {
             );
         if self.public_details {
             let state = profile.card.state();
-            let mut details = v_flex()
+            let details = v_flex()
                 .px_5()
                 .py_3()
                 .gap_3()
                 .border_t_1()
-                .border_color(rgb(LINE));
-            for (label, value) in [
-                ("Recovery generation", state.generation.as_str()),
-                ("Plain age reading address", state.reading.as_str()),
-                ("Plain age recovery address", state.recovery.as_str()),
-            ] {
-                details = details.child(self.public_value(label, value, cx));
-            }
+                .border_color(rgb(LINE))
+                .child(self.public_value("Recovery generation", &state.generation, cx));
             card = card.child(details.child(note(profile.path().display().to_string())));
         }
         card
@@ -762,22 +705,6 @@ impl Desktop {
         }
         if let Some(profile) = self.profile() {
             body = body.child(self.active_identity_panel(profile, cx));
-            if profile.card.needs_encryption_upgrade() {
-                let name = profile.card.state().name.clone();
-                let vault = profile.is_vault();
-                let upgrade = button("upgrade-encryption", "Upgrade signed encryption…")
-                    .icon(art::LOCK)
-                    .primary()
-                    .on_click(cx.listener(move |v, _, w, cx| {
-                        v.navigate(Screen::Upgrade, w, cx);
-                        v.vault = vault;
-                        let input = v.input("name", "Name", false, w, cx);
-                        input.update(cx, |input, cx| input.set_value(name.clone(), w, cx));
-                    }));
-                body = body
-                    .child(note("Upgrade this identity once to protect new signed files. Have your existing 24 words ready."))
-                    .child(div().debug_selector(|| "upgrade-encryption".into()).child(upgrade));
-            }
             if self
                 .people
                 .iter()

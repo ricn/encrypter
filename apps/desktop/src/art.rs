@@ -36,7 +36,6 @@ artwork! {
     ADDRESS_BOOK_ART => "icons/address-book-art.svg",
     RECOVERY_ART => "icons/recovery-art.svg",
     KEYS_ART => "icons/keys-art.svg",
-    TERMINAL_ART => "icons/terminal-art.svg",
     INSPECT_ART => "icons/inspect-art.svg",
     PROTECT_ART => "icons/protect-art.svg",
     SHARE_ART => "icons/share-art.svg",

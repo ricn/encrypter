@@ -1,4 +1,4 @@
-use crate::{hybrid, recipient, signing_key};
+use crate::{recipient, signing_key};
 use anyhow::{Result, ensure};
 use aws_lc_rs::signature::{KeyPair, PqdsaKeyPair};
 use bip39::{Language, Mnemonic};
@@ -24,7 +24,6 @@ impl PaperFormat {
 
 pub struct Recovery {
     pub(crate) root: PqdsaKeyPair,
-    pub reading: hybrid::Identity,
     pub signed_reading: recipient::Identity,
 }
 
@@ -89,15 +88,11 @@ impl Recovery {
         hkdf.expand(b"root-signing-ml-dsa-87", key.as_mut())
             .expect("32-byte output");
         let root = signing_key(&key)?;
-        hkdf.expand(b"recovery-age-mlkem768x25519", key.as_mut())
-            .expect("32-byte output");
-        let reading = hybrid::Identity::from_seed(&key);
         hkdf.expand(b"recovery-mlkem1024-p384", key.as_mut())
             .expect("32-byte output");
         let signed_reading = recipient::Identity::from_seed(&key);
         Ok(Self {
             root,
-            reading,
             signed_reading,
         })
     }
@@ -116,10 +111,8 @@ mod tests {
     struct Vector {
         mnemonic: String,
         root_public_hex: String,
-        recovery_recipient_sha256: String,
         signed_recovery_recipient_sha256: String,
         fingerprint: String,
-        recovery_recipient: String,
     }
 
     #[test]
@@ -146,11 +139,6 @@ mod tests {
                 .contains("version 99")
         );
         assert!(Recovery::from_paper(&format!("v01: {}", v.mnemonic)).is_err());
-        assert_eq!(owner.reading.to_public().to_string(), v.recovery_recipient);
-        assert_eq!(
-            crate::digest(owner.reading.to_public().to_string().as_bytes()),
-            v.recovery_recipient_sha256
-        );
         assert!(parse_phrase(&v.mnemonic.replace("art", "abandon")).is_err());
         assert!(parse_phrase("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about").is_err());
         assert_ne!(

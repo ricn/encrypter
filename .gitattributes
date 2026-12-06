@@ -1,2 +1,2 @@
-*.age binary
-/testdata/age/message.txt text eol=lf
+*.moose binary
+/testdata/packages/message.txt text eol=lf

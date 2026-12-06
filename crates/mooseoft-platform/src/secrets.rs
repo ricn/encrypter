@@ -1,9 +1,8 @@
-use age::secrecy::{ExposeSecret, SecretString};
 use anyhow::{Context, Result, ensure};
 use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use rand::{RngCore, rngs::OsRng};
+use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
-use std::io::Read;
 use zeroize::Zeroizing;
 
 const MAX_SECRET: usize = 8 * 1024;
@@ -11,7 +10,6 @@ const VAULT_COST: u8 = 17;
 
 #[derive(Serialize, Deserialize)]
 pub enum Protected {
-    Vault(Vec<u8>), // Earlier, age-protected v1 profiles.
     Aes256VaultV1(Vec<u8>),
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     System,
@@ -88,7 +86,6 @@ impl Protected {
         }
     }
 
-    /// A portable profile from an earlier upgrade has no record of its original store.
     pub fn system_entry_exists(id: &str) -> Result<bool> {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         match entry(id)?.get_secret().map(Zeroizing::new) {
@@ -104,7 +101,7 @@ impl Protected {
     }
 
     pub fn is_vault(&self) -> bool {
-        matches!(self, Self::Aes256VaultV1(_) | Self::Vault(_))
+        matches!(self, Self::Aes256VaultV1(_))
     }
 
     pub fn seal(id: &str, secret: &[u8], passphrase: Option<SecretString>) -> Result<Self> {
@@ -154,23 +151,6 @@ impl Protected {
                     .len();
                 body.truncate(len);
                 Ok(body)
-            }
-            Self::Vault(bytes) => {
-                ensure!(bytes.len() <= MAX_SECRET + 1024, "oversized device vault");
-                let decryptor = age::Decryptor::new_buffered(bytes.as_slice())?;
-                ensure!(
-                    decryptor.is_scrypt(),
-                    "expected a passphrase-protected vault"
-                );
-                let mut key = age::scrypt::Identity::new(
-                    passphrase.context("this identity requires a vault passphrase")?,
-                );
-                key.set_max_work_factor(VAULT_COST);
-                let stream = decryptor.decrypt(std::iter::once(&key as &dyn age::Identity))?;
-                let mut data = Zeroizing::new(Vec::new());
-                stream.take(MAX_SECRET as u64 + 1).read_to_end(&mut data)?;
-                ensure!(data.len() <= MAX_SECRET, "oversized device record");
-                Ok(data)
             }
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::System => {

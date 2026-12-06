@@ -13,12 +13,6 @@ use std::{
 use zeroize::Zeroizing;
 
 #[derive(Serialize, Deserialize)]
-enum SystemRetirement {
-    Pending(String), // Root-signed public membership of the previous native-store generation.
-    Complete,
-}
-
-#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EnrollmentPolicy {
     authority: String,
@@ -37,9 +31,6 @@ struct Stored {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     self_retirement: Option<Retirement>,
     credentials: Protected,
-    sealed_reading_key: Vec<u8>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    system_retirement: Option<SystemRetirement>,
 }
 
 impl Stored {
@@ -64,35 +55,6 @@ impl Stored {
             })
             .transpose()
     }
-
-    fn finish_cleanup(
-        &mut self,
-        path: &Path,
-        current: &Card,
-        replacement: Option<&[u8]>,
-        remove: impl FnOnce(&str) -> Result<()>,
-    ) -> Result<()> {
-        let Some(SystemRetirement::Pending(evidence)) = &self.system_retirement else {
-            return Ok(());
-        };
-        let old = Card::verify(&hex::decode(evidence)?)?;
-        let retired =
-            current.replaced_device(replacement.context("Missing device retirement notice")?)?;
-        ensure!(
-            old.fingerprint() == current.fingerprint()
-                && old.head() == retired
-                && old.state().generation != current.state().generation,
-            "Invalid system credential retirement"
-        );
-        mooseoft_platform::sync_parent(path)?;
-        #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
-        native_tests::interrupt_at("before removal");
-        remove(&store_id(&old))?;
-        #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
-        native_tests::interrupt_at("after removal");
-        self.system_retirement = Some(SystemRetirement::Complete);
-        mooseoft_platform::replace_state(path, &self.encode()?)
-    }
 }
 
 pub struct Profile {
@@ -100,8 +62,6 @@ pub struct Profile {
     company_policy: Option<CompanyPolicy>,
     pub(crate) replacement: Option<Vec<u8>>,
     protected: Protected,
-    sealed_reading_key: Vec<u8>,
-    system_retirement: Option<SystemRetirement>,
     pub(crate) home: PathBuf,
 }
 
@@ -287,6 +247,16 @@ impl Profile {
         Self::create_replacement(home, name, owner, vault, None)
     }
 
+    /// Preflight for interactive recovery. Enrollment repeats this check under the home lock.
+    pub fn ensure_new(home: &Path, id: &str) -> Result<()> {
+        check_hex::<32>(id)?;
+        ensure!(
+            !profile_path(home, id).try_exists()?,
+            "This identity already exists in this folder. Recover in a new profile folder using --home."
+        );
+        Ok(())
+    }
+
     pub fn create_replacement(
         home: &Path,
         name: &str,
@@ -295,15 +265,12 @@ impl Profile {
         lost_device: Option<&str>,
     ) -> Result<Self> {
         let _lock = lock_profile_home(home)?;
-        ensure!(
-            !profile_path(home, &owner.fingerprint()).try_exists()?,
-            "This identity already exists in this folder. For a lost device, recover in a new profile folder using --home."
-        );
+        Self::ensure_new(home, &owner.fingerprint())?;
         let (device, card) = Device::enroll(owner, name)?;
         let replacement = lost_device
             .map(|head| owner.authorize_replacement(head, &card))
             .transpose()?;
-        Self::install(home, device, card, replacement, vault, None, None)
+        Self::install(home, device, card, replacement, vault, None)
     }
 
     /// Company roles whose exposed keys require new policy material before enrollment.
@@ -349,48 +316,7 @@ impl Profile {
             anyhow::bail!("{steps}");
         }
         let (device, card) = Device::enroll(owner, name)?;
-        Self::install(
-            &self.home,
-            device,
-            card,
-            None,
-            vault,
-            None,
-            prior.company_policy,
-        )
-    }
-
-    pub fn upgrade_encryption(
-        &self,
-        name: &str,
-        owner: &Recovery,
-        vault: Option<SecretString>,
-    ) -> Result<Self> {
-        let _lock = lock_profile_home(&self.home)?;
-        let old = Self::load_locked(&self.home, &owner.fingerprint())?;
-        ensure!(
-            old.card.head() == self.card.head(),
-            "The device changed. Reopen its profile to upgrade."
-        );
-        ensure!(
-            old.card.needs_encryption_upgrade(),
-            "This device already uses current signed encryption."
-        );
-        old.signing_contacts()?;
-        let prior = old
-            .open_device(vault.clone())
-            .context("Unlock the existing device to upgrade its signed encryption.")?;
-        let (device, card) = Device::enroll_with_age_key(owner, name, prior.reading())?;
-        let replacement = owner.authorize_replacement(old.card.head(), &card)?;
-        Self::install(
-            &self.home,
-            device,
-            card,
-            Some(replacement),
-            vault,
-            Some(&old),
-            read_stored(&old.path())?.company_policy,
-        )
+        Self::install(&self.home, device, card, None, vault, prior.company_policy)
     }
 
     fn install(
@@ -399,13 +325,11 @@ impl Profile {
         card: Card,
         replacement: Option<Vec<u8>>,
         vault: Option<SecretString>,
-        previous: Option<&Profile>,
         company_policy: Option<EnrollmentPolicy>,
     ) -> Result<Self> {
         let path = profile_path(home, card.fingerprint());
         let bytes = Zeroizing::new(serde_json::to_vec(device.credentials())?);
         // Each enrollment has a fresh random generation, including words-only restores.
-        let sealed_reading_key = device.seal_reading_key()?;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let external = vault.is_none();
         #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -416,28 +340,14 @@ impl Profile {
             let protected = Protected::seal(&store_id(&card), &bytes, vault)?;
             #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
             native_tests::interrupt_at("after native seal");
-            let mut stored = Stored {
+            let stored = Stored {
                 evidence: hex::encode(card.evidence()),
                 replacement: replacement.as_ref().map(hex::encode),
                 company_policy,
                 self_retirement: None,
                 credentials: protected,
-                sealed_reading_key,
-                system_retirement: replacement.as_ref().map(|_| match previous {
-                    Some(old) if old.protected.is_system_entry() => {
-                        SystemRetirement::Pending(hex::encode(old.card.evidence()))
-                    }
-                    _ => SystemRetirement::Complete,
-                }),
             };
-            let bytes = stored.encode()?;
-            if previous.is_some() {
-                mooseoft_platform::replace_state(&path, &bytes)?;
-                stored.finish_cleanup(&path, &card, replacement.as_deref(), Protected::remove_system_entry)
-                .context("The upgrade is saved. Unlock the system secret store and reopen the device to finish retiring its previous credentials.")?;
-            } else {
-                mooseoft_platform::create_state(&path, &bytes)?;
-            }
+            mooseoft_platform::create_state(&path, &stored.encode()?)?;
             Ok(stored)
         };
         let result = publish_profile();
@@ -456,8 +366,6 @@ impl Profile {
             replacement,
             company_policy: stored.policy()?,
             protected: stored.credentials,
-            sealed_reading_key: stored.sealed_reading_key,
-            system_retirement: stored.system_retirement,
             home: home.into(),
         })
     }
@@ -537,8 +445,6 @@ impl Profile {
             replacement,
             company_policy: stored.policy()?,
             protected: stored.credentials,
-            sealed_reading_key: stored.sealed_reading_key,
-            system_retirement: stored.system_retirement,
             home: home.into(),
         };
         // Carry forward retirements recorded by clients that stored them only in the book.
@@ -555,15 +461,12 @@ impl Profile {
         }
     }
 
-    pub fn find(home: &Path, id: &str) -> Result<Option<Self>> {
+    /// A paper reader can work without local trust when the stored profile has
+    /// unsupported credentials. Keep ordinary profile and trust checks strict.
+    pub fn find_for_recovery(home: &Path, id: &str) -> Result<Option<Self>> {
         match Self::load(home, id) {
             Ok(p) => Ok(Some(p)),
-            Err(e)
-                if e.downcast_ref::<std::io::Error>()
-                    .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
-            {
-                Ok(None)
-            }
+            Err(e) if is_missing(&e) || e.is::<UnsupportedCredentials>() => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -586,59 +489,10 @@ impl Profile {
     }
 
     pub fn unlock(&self, passphrase: Option<SecretString>) -> Result<Device> {
-        if matches!(self.system_retirement, Some(SystemRetirement::Pending(_)))
-            || self.may_have_old_system_entry()
-        {
-            let _lock = lock_profile_home(&self.home)?;
-            let path = self.path();
-            let mut stored = read_stored(&path)?;
-            ensure!(
-                stored.evidence == hex::encode(self.card.evidence()),
-                "The active device changed. Reopen its profile."
-            );
-            stored.finish_cleanup(&path, &self.card, self.replacement.as_deref(), Protected::remove_system_entry)
-                .context("Unlock the system secret store to finish retiring the previous device credentials.")?;
-        }
-        self.open_device(passphrase)
-    }
-
-    fn may_have_old_system_entry(&self) -> bool {
-        cfg!(any(target_os = "macos", target_os = "linux"))
-            && self.system_retirement.is_none()
-            && self.replacement.is_some()
-    }
-
-    // Earlier signed-v1 upgrades saved the retired head, but omitted its store generation.
-    // A verified old membership supplies that missing identifier. An in-place upgrade is
-    // distinguishable from a clean replacement by its retained daily age address.
-    pub(crate) fn remember_previous_system_entry(&self, old: &Card, _lock: &File) -> Result<()> {
-        if !self.may_have_old_system_entry()
-            || self.card.state().reading != old.state().reading
-            || !self.is_own_predecessor(old)?
-        {
-            return Ok(());
-        }
-        let path = self.path();
-        let mut stored = read_stored(&path)?;
-        if stored.system_retirement.is_none()
-            && stored.evidence == hex::encode(self.card.evidence())
-        {
-            // Older builds also allowed switching from a system entry to a portable vault.
-            // Queue deletion there only with positive evidence from the original computer.
-            if self.is_vault() && !Protected::system_entry_exists(&store_id(old)).unwrap_or(false) {
-                return Ok(());
-            }
-            stored.system_retirement = Some(SystemRetirement::Pending(hex::encode(old.evidence())));
-            mooseoft_platform::replace_state(&path, &stored.encode()?)?;
-        }
-        Ok(())
-    }
-
-    fn open_device(&self, passphrase: Option<SecretString>) -> Result<Device> {
         let bytes = self.protected.open(&store_id(&self.card), passphrase)?;
         let credentials: Credentials = serde_json::from_slice(&bytes)
             .map_err(|_| anyhow::anyhow!("invalid device credentials"))?;
-        credentials.open(&self.sealed_reading_key, &self.card)
+        credentials.open(&self.card)
     }
 }
 
@@ -648,6 +502,10 @@ pub(crate) fn is_missing(error: &anyhow::Error) -> bool {
         .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("Unsupported device credentials. Use a new profile folder to start over.")]
+struct UnsupportedCredentials;
+
 fn read_stored(path: &Path) -> Result<Stored> {
     let bytes = bounded_read(open_state(path)?, 192 * 1024)?;
     let version = PROFILE_V1.read_version(&bytes)?;
@@ -656,7 +514,23 @@ fn read_stored(path: &Path) -> Result<Stored> {
     } else {
         PROFILE_V1
     };
-    let stored: Stored = format.decode_version(&bytes, version)?;
+    let stored: Stored = match format.decode_version(&bytes, version) {
+        Ok(stored) => stored,
+        Err(error) => {
+            // Only an unrecognized credential store permits paper-only fallback.
+            // A malformed policy or retirement in a current profile must still fail.
+            #[derive(Deserialize)]
+            struct CredentialField {
+                credentials: serde_json::Value,
+            }
+            if let Ok(field) = format.decode_version::<CredentialField>(&bytes, version)
+                && serde_json::from_value::<Protected>(field.credentials).is_err()
+            {
+                return Err(error.context(UnsupportedCredentials));
+            }
+            return Err(error);
+        }
+    };
     ensure!(
         stored.company_policy.is_some() == (version == 2),
         "company policy missing or inconsistent with the profile version"
@@ -674,81 +548,3 @@ fn store_id(card: &Card) -> String {
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod native_tests;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn interrupted_system_cleanup_retries_only_the_signed_predecessor() -> Result<()> {
-        let home = tempfile::tempdir()?;
-        let vector: serde_json::Value = serde_json::from_slice(include_bytes!(
-            "../../../testdata/identity/recovery-v1.json"
-        ))?;
-        let owner = Recovery::from_paper(vector["mnemonic"].as_str().unwrap())?;
-        let path = profile_path(home.path(), &owner.fingerprint());
-        std::fs::write(
-            &path,
-            include_bytes!("../../../testdata/identity/legacy-v1.profile"),
-        )?;
-        let old = Profile::load(home.path(), &owner.fingerprint())?;
-        let pass = || Some(SecretString::from("public fixture"));
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        let old_card = old.introduction(&old.unlock(pass())?)?;
-        let new = old.upgrade_encryption("Upgraded", &owner, pass())?;
-        let proof = new.replacement.as_deref();
-        let mut stored = read_stored(&path)?;
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        {
-            // A previous signed-v1 release saved the notice but no cleanup state.
-            let mut earlier = read_stored(&path)?;
-            earlier.credentials = Protected::System;
-            earlier.system_retirement = None;
-            mooseoft_platform::replace_state(&path, &earlier.encode()?)?;
-            Profile::load(home.path(), &owner.fingerprint())?.import(&old_card, None)?;
-            assert!(matches!(read_stored(&path)?.system_retirement,
-                Some(SystemRetirement::Pending(ref evidence)) if evidence == &hex::encode(old.card.evidence())));
-        }
-        stored.system_retirement =
-            Some(SystemRetirement::Pending(hex::encode(old.card.evidence())));
-        mooseoft_platform::replace_state(&path, &stored.encode()?)?;
-        assert!(
-            stored
-                .finish_cleanup(&path, &new.card, proof, |_| anyhow::bail!("store locked"))
-                .is_err()
-        );
-        assert!(matches!(
-            Profile::load(home.path(), &owner.fingerprint())?.system_retirement,
-            Some(SystemRetirement::Pending(_))
-        ));
-
-        let mut retry = read_stored(&path)?;
-        retry.system_retirement = Some(SystemRetirement::Pending(hex::encode(new.card.evidence())));
-        assert!(
-            retry
-                .finish_cleanup(&path, &new.card, proof, |_| panic!(
-                    "attempted to delete active credential"
-                ))
-                .is_err()
-        );
-
-        let mut retry = read_stored(&path)?;
-        retry.finish_cleanup(&path, &new.card, proof, |id| {
-            assert_eq!(id, store_id(&old.card));
-            let committed = Profile::load(home.path(), &owner.fingerprint())?;
-            assert_eq!(committed.card.head(), new.card.head());
-            assert!(matches!(
-                committed.system_retirement,
-                Some(SystemRetirement::Pending(_))
-            ));
-            Ok(())
-        })?;
-        let reopened = Profile::load(home.path(), &owner.fingerprint())?;
-        assert!(matches!(
-            reopened.system_retirement,
-            Some(SystemRetirement::Complete)
-        ));
-        reopened.unlock(pass())?;
-        Ok(())
-    }
-}

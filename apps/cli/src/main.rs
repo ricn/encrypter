@@ -114,16 +114,6 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
             {
                 println!("Archive-only identity · recovery words were reported exposed");
             }
-            if profile.card.needs_encryption_upgrade() {
-                println!(
-                    "Upgrade signed encryption with your existing 24 words using identity recover."
-                );
-            }
-            println!(
-                "Plain age reading address  {}\nPlain age recovery address {}",
-                profile.card.state().reading,
-                profile.card.state().recovery
-            );
             println!(
                 "Profile file  {}",
                 std::path::absolute(profile.path())?.display()
@@ -192,59 +182,24 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
                     "recovered fingerprint differs from --identity"
                 );
             }
-            let existing = Profile::find(home, &fingerprint)?;
-            let recovered = format!("Recovered fingerprint  {}", terminal::grouped(&fingerprint));
-            let pass = if let Some(old) = &existing {
-                ensure!(
-                    old.card.needs_encryption_upgrade(),
-                    "this identity already exists in this home"
-                );
-                ensure!(
-                    replaces.is_none(),
-                    "For a lost device, recover in a new profile folder."
-                );
-                terminal::confirm_target(
-                    io::stderr(),
-                    &format!(
-                        "{recovered}\nInstalled profile  {}\nCurrent device code  {}",
-                        old.card.state().name,
-                        terminal::grouped(old.card.head())
-                    ),
-                    "This in-place upgrade keeps this device’s plain age address. To replace a lost device, recover in a new folder with --home. Compare with your paper fingerprint. Type yes to upgrade this installation: ",
-                )?;
-                if old.is_vault() {
-                    terminal::vault_passphrase(old)?
-                } else {
-                    terminal::new_vault(enroll.vault)?
-                }
-            } else {
-                terminal::confirm_target(
-                    io::stderr(),
-                    &recovered,
-                    "Compare with your paper fingerprint. Type yes to enroll a replacement: ",
-                )?;
-                terminal::new_vault(enroll.vault)?
-            };
-            let profile = match &existing {
-                Some(old) => old.upgrade_encryption(&enroll.name, &owner, pass.clone())?,
-                None => Profile::create_replacement(
-                    home,
-                    &enroll.name,
-                    &owner,
-                    pass.clone(),
-                    replaces.as_deref(),
-                )?,
-            };
+            Profile::ensure_new(home, &fingerprint)?;
+            terminal::confirm_target(
+                io::stderr(),
+                &format!("Recovered fingerprint  {}", terminal::grouped(&fingerprint)),
+                "Compare with your paper fingerprint. Type yes to enroll a replacement: ",
+            )?;
+            let pass = terminal::new_vault(enroll.vault)?;
+            let profile = Profile::create_replacement(
+                home,
+                &enroll.name,
+                &owner,
+                pass.clone(),
+                replaces.as_deref(),
+            )?;
             show(&profile.card);
-            if existing.is_some() {
-                eprintln!(
-                    "Signed encryption upgraded. Share the updated contact card and confirm its new device code with each contact."
-                );
-            } else {
-                eprintln!(
-                    "Send contacts your replacement card. Have them retire the lost device and confirm this new device code independently."
-                );
-            }
+            eprintln!(
+                "Send contacts your replacement card. Have them retire the lost device and confirm this new device code independently."
+            );
             if let (Some(path), Some(out)) = (file, out) {
                 let device = profile.unlock(pass)?;
                 report_company_access(&profile);
@@ -521,7 +476,7 @@ fn run(cli: Cli) -> Result<()> {
                     active_id.as_ref().is_none_or(|selected| *selected == id),
                     "recovery words differ from --identity"
                 );
-                Profile::find(&folder, &id)?
+                Profile::find_for_recovery(&folder, &id)?
             } else {
                 Some(Profile::select(&folder, active_id.as_deref())?)
             };
@@ -571,44 +526,6 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 save_checked(checked, &dest, directory, review)?;
             }
-        }
-        Command::Raw(Raw::Encrypt { files, recipient }) => {
-            eprintln!(
-                "Plain age encryption uses only the listed age recipients. Company policy applies to signed Mooseoft archives."
-            );
-            app::raw_encrypt(
-                file_input(&files.input, &files.out, app::FileOperation::EncryptAge)?,
-                destination(&files.out, &mut stdout.lock()),
-                &recipient,
-            )?;
-        }
-        Command::Raw(Raw::Decrypt {
-            files,
-            staging,
-            identity_file,
-            recovery,
-        }) => {
-            let key = if let Some(path) = identity_file {
-                app::read_age_identity(&path)?
-            } else if recovery {
-                let owner = terminal::recover_owner()?;
-                ensure!(
-                    active_id
-                        .as_ref()
-                        .is_none_or(|id| id == &owner.fingerprint()),
-                    "recovery words differ from --identity"
-                );
-                Box::new(owner.reading)
-            } else {
-                Box::new(terminal::unlock(&active()?)?.reading())
-            };
-            app::raw_decrypt_with_limit(
-                file_input(&files.input, &files.out, app::FileOperation::Decrypt)?,
-                destination(&files.out, &mut stdout.lock()),
-                key.as_ref(),
-                staging.max_staging_bytes,
-            )?;
-            eprintln!("Raw age decryption complete. Sender unverified.");
         }
     }
     Ok(())

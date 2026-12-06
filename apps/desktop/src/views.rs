@@ -97,17 +97,7 @@ impl Desktop {
     }
     pub fn public_value(&self, label: &'static str, value: &str, cx: &Context<Self>) -> Div {
         let raw = value.to_owned();
-        let display = if value.len() <= 128 {
-            grouped(value)
-        } else {
-            // Long age addresses wrap on screen. Copy always uses the canonical value.
-            value
-                .as_bytes()
-                .chunks(48)
-                .map(String::from_utf8_lossy)
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
+        let display = grouped(value);
         h_flex()
             .gap_2()
             .px_3()
@@ -183,7 +173,7 @@ impl Desktop {
             return;
         }
         if self.screen == Screen::Home {
-            let open = matches!(paths, [p] if p.is_file() && p.extension().is_some_and(|s| s.eq_ignore_ascii_case("moose") || s.eq_ignore_ascii_case("age")));
+            let open = matches!(paths, [p] if p.is_file() && p.extension().is_some_and(|s| s.eq_ignore_ascii_case("moose")));
             self.navigate(
                 Screen::File(if open { Mode::Open } else { Mode::Protect }),
                 w,
@@ -395,7 +385,6 @@ impl Desktop {
             Screen::IssuePolicy => 29,
             Screen::Create => 5,
             Screen::Restore => 6,
-            Screen::Upgrade => 27,
             Screen::Backup => 7,
             Screen::Confirm => 8,
             Screen::RetireContact => 24,

@@ -19,9 +19,8 @@ mooseoft-identity = { path = "crates/mooseoft-identity" }
 mooseoft-file = { path = "crates/mooseoft-file" }
 mooseoft-platform = { path = "crates/mooseoft-platform" }
 mooseoft-app = { path = "crates/mooseoft-app" }
-age = "0.11.5"
+secrecy = "0.10.3"
 anyhow = "1"
-bech32 = "0.11"
 bip39 = { version = "2.2", features = ["zeroize"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 ciborium = "0.2"

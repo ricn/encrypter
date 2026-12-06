@@ -97,7 +97,7 @@ fn write_libraries(root: &Path, out: &Path) {
     code.push_str("];\npub const LIBRARIES: &[Library] = &[\n");
 
     // Follow the parent's lockfile edge. The workspace links several versions
-    // of some primitives, including X25519 and SHA-2.
+    // of some primitives, including SHA-2.
     let dependency = |parent: &Package, name: &str| {
         let dep = parent
             .dependencies
@@ -116,8 +116,6 @@ fn write_libraries(root: &Path, out: &Path) {
         (
             identity,
             &[
-                "age",
-                "age-core",
                 "bip39",
                 "ciborium",
                 "coset",
@@ -125,26 +123,12 @@ fn write_libraries(root: &Path, out: &Path) {
                 "hkdf",
                 "hpke",
                 "sha2",
-                "x25519-dalek",
                 "zeroize",
             ][..],
         ),
         (dependency(identity, "aws-lc-rs"), &["aws-lc-sys"]),
-        (package("mooseoft-platform"), &["scrypt"]),
-        (dependency(identity, "age"), &["chacha20poly1305", "scrypt"]),
-        (
-            hpke,
-            &[
-                "chacha20poly1305",
-                "aes-gcm",
-                "p384",
-                "ml-kem",
-                "x-wing",
-                "x25519-dalek",
-                "hkdf",
-                "sha2",
-            ],
-        ),
+        (package("mooseoft-platform"), &["scrypt", "secrecy"]),
+        (hpke, &["aes-gcm", "p384", "ml-kem", "hkdf", "sha2"]),
         (package("mooseoft-file"), &["tar"]),
     ] {
         libraries.extend(names.iter().map(|name| dependency(parent, name)));

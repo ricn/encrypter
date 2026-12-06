@@ -71,7 +71,7 @@ Start with **Checking file…**. The Rust core checks the complete package in pr
 | No matching key or no eligible signed role | **This identity can’t open this file.** Show the active identity. | Choose another installed identity or ask the sender for a new copy. |
 | Integrity, signature or required proof failed | **File check failed.** “Ask the sender for another protected copy.” | Close or choose another file. |
 
-For review, put every applicable warning above the actions. Give **Go back** initial focus. Require a deliberate **Save this file once…** before the Save dialog and state that this creates an unencrypted copy. That decision applies to this file alone. Keep the technical evidence under **Details**. An invalid signed file ends at the blocked result. **Advanced → Plain age file** is an explicit, separate entry for age interoperability. It accepts supported age recipients or keys and labels the result **Sender identity unavailable**. [Signed-file trust and export rules](ARCHITECTURE.md#opening-and-export)
+For review, put every applicable warning above the actions. Give **Go back** initial focus. Require a deliberate **Save this file once…** before the Save dialog and state that this creates an unencrypted copy. That decision applies to this file alone. Keep the technical evidence under **Details**. An invalid signed file ends at the blocked result. [Signed-file trust and export rules](ARCHITECTURE.md#opening-and-export)
 
 ### Recover after losing every device
 

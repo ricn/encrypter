@@ -204,7 +204,6 @@ impl Contact {
             Self::is_fresh(expires, at),
             "contact needs updating; import a fresh contact card"
         );
-        card.signed_keys()?;
         Ok(card)
     }
 }
@@ -441,13 +440,7 @@ impl Profile {
     /// A signed package can reveal a second root-authorized branch, even if it
     /// carries no freshness assertion suitable for encrypting a new file.
     pub(crate) fn observe_sender_locked(&self, sender: &Card, guard: &File) -> Result<()> {
-        if sender.head() == self.card.head() {
-            return Ok(());
-        }
-        if self.is_own_predecessor(sender)? {
-            if !self.is_vault() {
-                self.remember_previous_system_entry(sender, guard)?;
-            }
+        if sender.head() == self.card.head() || self.is_own_predecessor(sender)? {
             return Ok(());
         }
         match self.contacts()?.by_root(sender.fingerprint()) {
@@ -475,9 +468,8 @@ impl Profile {
         card: &Card,
         import: Option<ImportedCard<'_>>,
         evidence_limit: usize,
-        guard: &File,
+        _guard: &File,
     ) -> Result<bool> {
-        self.remember_previous_system_entry(card, guard)?;
         let mut book = self.contacts()?;
         let id = card.fingerprint();
         let head = card.head();

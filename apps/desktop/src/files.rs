@@ -53,7 +53,6 @@ enum FileKey {
         home: Option<PathBuf>,
         expected: Option<String>,
     },
-    External(PathBuf),
 }
 impl FileKey {
     fn owner(
@@ -90,7 +89,7 @@ impl FileKey {
                 let owner = Self::owner(owner, &words, expected.as_deref())?;
                 let profile = home
                     .as_deref()
-                    .map(|h| Profile::find(h, &owner.fingerprint()))
+                    .map(|h| Profile::find_for_recovery(h, &owner.fingerprint()))
                     .transpose()?
                     .flatten();
                 let reader = ReaderIdentity::recovery(owner, profile.as_ref())?
@@ -104,25 +103,6 @@ impl FileKey {
                     reader.check_file(source.open()?)
                 }
             }
-            Self::External(_) => {
-                anyhow::bail!("An external age key can only open a plain age file.")
-            }
-        }
-    }
-    fn raw_key(self, pass: Option<SecretString>) -> Result<Box<dyn core::AgeIdentity>> {
-        match self {
-            Self::Device(p) => Ok(Box::new(p.unlock(pass)?.reading())),
-            Self::Paper {
-                owner,
-                words,
-                expected,
-                ..
-            } => Ok(Box::new(
-                Self::owner(owner, &words, expected.as_deref())?
-                    .reading
-                    .clone(),
-            )),
-            Self::External(path) => core::read_age_identity(&path),
         }
     }
 }
@@ -143,12 +123,6 @@ impl Desktop {
                     self.expected_paper_identity.clone()
                 },
             }),
-            KeySource::External => Ok(FileKey::External(
-                self.draft
-                    .key_file
-                    .clone()
-                    .context("Choose an age identity file.")?,
-            )),
         }
     }
     pub fn file_action(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -207,15 +181,12 @@ impl Desktop {
             );
             return Ok(());
         }
-        let name = match mode {
-            Mode::RawDecrypt => "opened-file",
-            Mode::RawEncrypt => "parcel.age",
-            _ => "parcel.moose",
-        };
         if self.stdout.is_some() {
             self.write_file(None, w, cx);
         } else {
-            self.save_as(name, w, cx, |v, p, w, cx| v.write_file(Some(p), w, cx));
+            self.save_as("parcel.moose", w, cx, |v, p, w, cx| {
+                v.write_file(Some(p), w, cx)
+            });
         }
         Ok(())
     }
@@ -238,16 +209,12 @@ impl Desktop {
         }
         let mode = self.mode;
         let pass = self.pass(cx);
-        let profile = if matches!(mode, Mode::Protect | Mode::Share) {
-            Some(self.reviewed_profile(self.active.as_deref().context("Choose an identity.")?)?)
-        } else {
-            None
-        };
-        let raw_key = if mode == Mode::RawDecrypt {
-            Some(self.file_key(cx)?)
-        } else {
-            None
-        };
+        ensure!(
+            matches!(mode, Mode::Protect | Mode::Share),
+            "Open and review this signed file first."
+        );
+        let profile =
+            self.reviewed_profile(self.active.as_deref().context("Choose an identity.")?)?;
         let collection = self.draft.collection.clone();
         let mut name = self.value("display", cx);
         if name.trim().is_empty() {
@@ -258,21 +225,12 @@ impl Desktop {
                 .unwrap_or("document")
                 .to_owned();
         }
-        let recipients = if mode == Mode::RawEncrypt {
-            let keys = self
-                .value("recipients", cx)
-                .split_whitespace()
-                .map(str::to_owned)
-                .collect::<Vec<_>>();
-            ensure!(!keys.is_empty(), "Enter at least one public age recipient.");
-            keys
-        } else if mode == Mode::Share {
+        let recipients = if mode == Mode::Share {
             let mut selected: Vec<_> = self.draft.recipients.iter().cloned().collect();
             // The Share picker can contain just its locked company recipient.
-            if let Some(p) = &profile
-                && let Some(policy) = p.company_policy()
+            if let Some(policy) = profile.company_policy()
                 && selected.is_empty()
-                && policy.recipient != p.card.fingerprint()
+                && policy.recipient != profile.card.fingerprint()
             {
                 selected.push(policy.recipient.clone());
             }
@@ -291,72 +249,39 @@ impl Desktop {
         } else {
             None
         };
-        let status = if mode == Mode::RawDecrypt {
-            "Opening the age file…"
-        } else {
-            "Protecting the file…"
-        };
         let pipe = self.stdout.clone();
         let write = move || {
             // Collections carry their exact tar size to the shared encryption path.
             if let Some(size) = source.as_ref().and_then(|s| s.progress.total) {
-                let operation = match mode {
-                    Mode::RawEncrypt => core::FileOperation::EncryptAge,
-                    Mode::RawDecrypt => core::FileOperation::Decrypt,
-                    _ => core::FileOperation::Protect,
-                };
-                operation.check_space(size, path.as_deref())?;
+                core::FileOperation::Protect.check_space(size, path.as_deref())?;
             }
             crate::output::publish(path.as_deref(), pipe.as_deref(), |out| {
-                match mode {
-                    Mode::Protect | Mode::Share => {
-                        let p = profile.context("Choose an identity.")?;
-                        let device = p.unlock(pass)?;
-                        if let Some(plan) = collection {
-                            p.encrypt_collection(
-                                &device,
-                                &plan,
-                                out,
-                                &name,
-                                &recipients,
-                                retained,
-                            )?;
-                        } else {
-                            p.encrypt(
-                                &device,
-                                source.context("Choose a file first.")?.open()?,
-                                out,
-                                &name,
-                                &recipients,
-                                retained,
-                            )?;
-                        }
-                    }
-                    Mode::RawEncrypt => core::raw_encrypt(
+                let device = profile.unlock(pass)?;
+                if let Some(plan) = collection {
+                    profile.encrypt_collection(
+                        &device,
+                        &plan,
+                        out,
+                        &name,
+                        &recipients,
+                        retained,
+                    )?;
+                } else {
+                    profile.encrypt(
+                        &device,
                         source.context("Choose a file first.")?.open()?,
                         out,
+                        &name,
                         &recipients,
-                    )?,
-                    Mode::RawDecrypt => {
-                        let key = raw_key.context("Choose an age key.")?.raw_key(pass)?;
-                        core::raw_decrypt(
-                            source.context("Choose a file first.")?.open()?,
-                            out,
-                            key.as_ref(),
-                        )?;
-                    }
-                    _ => anyhow::bail!("Open and review this signed file first."),
+                        retained,
+                    )?;
                 }
                 Ok(())
             })?;
             Ok(path)
         };
-        self.job(status, w, cx, write, move |v, path, w, _| {
+        self.job("Protecting the file…", w, cx, write, move |v, path, w, _| {
             let (title, description) = match mode {
-                Mode::RawDecrypt => (
-                    "Unencrypted copy saved",
-                    "Plain age files do not identify their sender.",
-                ),
                 Mode::Share => (
                     "Ready to share",
                     "Deliver this protected copy using your usual email, drive or file service.",

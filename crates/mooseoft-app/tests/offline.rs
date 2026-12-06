@@ -156,11 +156,11 @@ fn new_personal_archives_open_only_with_fresh_credentials() -> Result<()> {
     for (name, fixture) in [
         (
             "file",
-            &include_bytes!("../../../testdata/packages/signed-v1.moose.age")[..],
+            &include_bytes!("../../../testdata/packages/signed-v1.moose")[..],
         ),
         (
             "folder",
-            &include_bytes!("../../../testdata/packages/collection-v1.moose.age")[..],
+            &include_bytes!("../../../testdata/packages/collection-v1.moose")[..],
         ),
     ] {
         assert!(archive_reader.check_archive(fixture, &old_device).is_err());
@@ -183,12 +183,17 @@ fn new_personal_archives_open_only_with_fresh_credentials() -> Result<()> {
         if name == "file" {
             let mut plain = Vec::new();
             result.save(Destination::Stream(&mut plain), Report::require_verified)?;
-            assert_eq!(plain, include_bytes!("../../../testdata/age/message.txt"));
+            assert_eq!(
+                plain,
+                include_bytes!("../../../testdata/packages/message.txt")
+            );
         } else {
             let tree = folder.path().join("tree");
             result.save(Destination::Directory(&tree), Report::require_verified)?;
-            assert!(tree.join("Photos/Summer/Empty").is_dir());
-            assert_eq!(fs::read(tree.join("Letter.txt"))?, b"Hello!\n");
+            assert_eq!(
+                fs::read(tree.join("message.txt"))?,
+                include_bytes!("../../../testdata/packages/message.txt")
+            );
         }
     }
     Ok(())
@@ -370,20 +375,10 @@ fn contacts_archives_and_clean_device_recovery() -> Result<()> {
     );
     assert!(pipe.is_empty());
 
-    // Transplanting a current package into age fails even for the intended reader.
     // Adding a valid current wrap for a stranger still grants no signed role.
     let stranger = owner()?;
     let mut inner = Vec::new();
-    mooseoft_file::open_signed(&cipher[..], &b.signed_reading()?)?.read_to_end(&mut inner)?;
-    let weaker = age::encrypt(&b.reading().to_public(), &inner)?;
-    assert!(
-        daily
-            .check_file(&weaker[..])
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("suite mismatch")
-    );
+    mooseoft_file::open_signed(&cipher[..], &b.signed_reading())?.read_to_end(&mut inner)?;
     let mut rewrapped = Vec::new();
     mooseoft_file::encrypt_signed(
         &[stranger.signed_reading.to_public()],
@@ -407,7 +402,7 @@ fn contacts_archives_and_clean_device_recovery() -> Result<()> {
     let restored = Profile::create(replacement_home.path(), "Bob", &bob_owner()?, pass())?;
     assert_ne!(restored.card.head(), bob.card.head());
     let replacement = restored.unlock(pass())?;
-    let archive = tmp.path().join("archive.moose.age");
+    let archive = tmp.path().join("archive.moose");
     ReaderIdentity::recovery(bob_owner()?, Some(&restored))?.recover_archive(
         &cipher[..],
         &archive,
@@ -421,7 +416,7 @@ fn contacts_archives_and_clean_device_recovery() -> Result<()> {
     let reopened = later.unlock(pass())?;
     let saved = fs::read(&archive)?;
     let mut preserved = Vec::new();
-    mooseoft_file::open_signed(&saved[..], &reopened.signed_reading()?)?
+    mooseoft_file::open_signed(&saved[..], &reopened.signed_reading())?
         .read_to_end(&mut preserved)?;
     assert_eq!(preserved, inner);
     ReaderIdentity::daily(&later, &reopened)?.decrypt(
@@ -466,31 +461,15 @@ fn contacts_archives_and_clean_device_recovery() -> Result<()> {
 }
 
 #[test]
-fn opens_retained_go_and_signed_archives_using_only_public_test_words() -> Result<()> {
+fn signed_archive_requires_review_with_only_public_test_words() -> Result<()> {
     let vector: serde_json::Value =
         serde_json::from_str(include_str!("../../../testdata/identity/recovery-v1.json"))?;
     let words = parse_phrase(vector["mnemonic"].as_str().unwrap())?;
     let owner = Recovery::derive(&words)?;
-    let message = include_bytes!("../../../testdata/age/message.txt");
+    let message = include_bytes!("../../../testdata/packages/message.txt");
     let mut out = Vec::new();
-    raw_decrypt(
-        &include_bytes!("../../../testdata/age/go-age-v1.age")[..],
-        Destination::Stream(&mut out),
-        &owner.reading,
-    )?;
-    assert_eq!(&out, message);
-    out.clear();
     let reader = ReaderIdentity::recovery(owner, None)?;
-    let prototype = include_bytes!("../../../testdata/packages/rejected-ed25519.moose.age");
-    let error = reader
-        .decrypt(&prototype[..], Destination::Stream(&mut out), |_| {
-            panic!("prototype signature reached sender review")
-        })
-        .err()
-        .expect("prototype signature must be rejected");
-    assert!(error.to_string().contains("signature format"));
-    assert!(out.is_empty());
-    let archive = &include_bytes!("../../../testdata/packages/signed-v1.moose.age")[..];
+    let archive = &include_bytes!("../../../testdata/packages/signed-v1.moose")[..];
     assert!(
         reader
             .decrypt(
@@ -502,10 +481,7 @@ fn opens_retained_go_and_signed_archives_using_only_public_test_words() -> Resul
     );
     assert!(out.is_empty());
     let report = reader.decrypt(archive, Destination::Stream(&mut out), |r| {
-        assert!(
-            r.warnings
-                .contains(&"Valid signature from an unverified identity")
-        );
+        assert!(r.warnings.contains(&WARN_HISTORICAL));
         Ok(())
     })?;
     assert!(!report.retained_copy);
@@ -519,7 +495,7 @@ fn archive_recovery_rejects_invalid_framing_before_reading_the_tail() -> Result<
     let recovery = owner()?;
     let profile = Profile::create(home.path(), "Owner", &recovery, pass())?;
     let device = profile.unlock(pass())?;
-    let key = recovery.reading.to_public();
+    let key = recovery.signed_reading.to_public();
     let reader = ReaderIdentity::recovery(recovery, Some(&profile))?;
     let dest = home.path().join("archive");
     for (prefix, expected) in [
@@ -535,7 +511,10 @@ fn archive_recovery_rejects_invalid_framing_before_reading_the_tail() -> Result<
     ] {
         let mut plaintext = vec![0u8; 1024 * 1024];
         plaintext[..prefix.len()].copy_from_slice(prefix);
-        let encrypted = age::encrypt(&key, &plaintext)?;
+        let mut encrypted = Vec::new();
+        mooseoft_file::encrypt_signed(std::slice::from_ref(&key), &mut encrypted, |w| {
+            Ok(w.write_all(&plaintext)?)
+        })?;
         let mut input = std::io::Cursor::new(&encrypted);
         let result = reader.recover_archive(&mut input, &dest, &device, |_| {
             panic!("reviewed invalid package")
@@ -547,8 +526,8 @@ fn archive_recovery_rejects_invalid_framing_before_reading_the_tail() -> Result<
                 .to_string(),
             expected
         );
-        // Allow age to authenticate its first 64 KiB chunk and buffer ciphertext.
-        assert!(input.position() <= 128 * 1024);
+        // Allow one authenticated segment plus header and buffered input.
+        assert!(input.position() <= 32 * 1024);
         assert!(!dest.exists());
     }
     Ok(())
@@ -585,7 +564,7 @@ fn trust_changes_while_reading_cancel_file_and_stream_publication() -> Result<()
     let checkpoint = |card: &Card| sender.confirm_device("Recipient", card.head());
 
     let destination_dir = tempdir()?;
-    let path = destination_dir.path().join("pending.age");
+    let path = destination_dir.path().join("pending.moose");
     let mut stream = Vec::new();
     let to = ["Recipient".to_owned()];
     for select_replacement in [false, true] {
@@ -678,7 +657,7 @@ fn staging_limits_apply_to_content_and_to_the_entire_recovered_archive() -> Resu
     let reader = |limit| -> Result<_> {
         Ok(ReaderIdentity::daily(&profile, &device)?.with_staging_limit(limit))
     };
-    let path = home.path().join("restored.age");
+    let path = home.path().join("restored.moose");
     let mut output = Vec::new();
     let length = data.len() as u64;
     let inner_length = inner.len() as u64;
@@ -715,36 +694,6 @@ fn staging_limits_apply_to_content_and_to_the_entire_recovered_archive() -> Resu
     mooseoft_file::open_signed(fs::File::open(&path)?, &owner.signed_reading)?
         .read_to_end(&mut restored)?;
     assert_eq!(restored, inner);
-
-    // Raw age is an explicit, independently bounded compatibility format.
-    output.clear();
-    assert!(
-        raw_decrypt_with_limit(
-            &archive[..],
-            Destination::Stream(&mut output),
-            &owner.reading,
-            inner_length
-        )
-        .is_err()
-    );
-    let raw = age::encrypt(&owner.reading.to_public(), &inner)?;
-    assert!(
-        raw_decrypt_with_limit(
-            &raw[..],
-            Destination::Stream(&mut output),
-            &owner.reading,
-            inner_length - 1
-        )
-        .is_err()
-    );
-    assert!(output.is_empty());
-    raw_decrypt_with_limit(
-        &raw[..],
-        Destination::Stream(&mut output),
-        &owner.reading,
-        inner_length,
-    )?;
-    assert_eq!(output, inner);
     Ok(())
 }
 
@@ -770,7 +719,7 @@ fn an_open_sender_report_requires_new_approval_after_a_conflict() -> Result<()> 
     let mut checked = daily.check_file(cipher.as_slice())?;
     let mut archive = ReaderIdentity::recovery(&identity, Some(&original))?
         .check_archive(cipher.as_slice(), &device)?;
-    let destination = home.path().join("restored.age");
+    let destination = home.path().join("restored.moose");
 
     let mut plain = Vec::new();
     let err = checked
@@ -910,7 +859,7 @@ fn paper_restores_the_tree_and_rewrap_preserves_the_signed_collection() -> Resul
     let owner = Recovery::derive(&words)?;
     let p = Profile::create(new_home.path(), "Replacement", &owner, pass())?;
     let device = p.unlock(pass())?;
-    let archive = scratch.path().join("replacement.age");
+    let archive = scratch.path().join("replacement.moose");
     ReaderIdentity::recovery(&owner, Some(&p))?.recover_archive(
         &cipher[..],
         &archive,
@@ -920,7 +869,7 @@ fn paper_restores_the_tree_and_rewrap_preserves_the_signed_collection() -> Resul
     let mut original = Vec::new();
     mooseoft_file::open_signed(&cipher[..], &owner.signed_reading)?.read_to_end(&mut original)?;
     let mut restored = Vec::new();
-    mooseoft_file::open_signed(fs::File::open(&archive)?, &device.signed_reading()?)?
+    mooseoft_file::open_signed(fs::File::open(&archive)?, &device.signed_reading())?
         .read_to_end(&mut restored)?;
     assert_eq!(original, restored);
     let daily = scratch.path().join("Daily restore");
@@ -994,7 +943,7 @@ fn changed_source_link_aborts_collection_encryption_before_publication() -> Resu
     symlink(dir.path().join("outside"), root.join("selected"))?;
     assert!(Collection::from_paths(&[root]).is_err());
     let p = Profile::create(dir.path(), "Sender", &owner()?, pass())?;
-    let out = dir.path().join("delivery.age");
+    let out = dir.path().join("delivery.moose");
     assert!(
         p.encrypt_collection(
             &p.unlock(pass())?,
@@ -1049,114 +998,51 @@ fn plans_a_deep_tree_with_a_small_file_descriptor_limit() -> Result<()> {
 }
 
 #[test]
-fn paper_opens_current_archive_with_an_older_device_profile_installed() -> Result<()> {
+fn paper_export_leaves_an_unusable_profile_untouched() -> Result<()> {
     let home = tempdir()?;
-    let vector: serde_json::Value = serde_json::from_slice(include_bytes!(
-        "../../../testdata/identity/recovery-v1.json"
-    ))?;
-    let paper = Recovery::from_paper(vector["mnemonic"].as_str().unwrap())?;
-    fs::write(
-        home.path().join(format!("{}.profile", paper.fingerprint())),
-        include_bytes!("../../../testdata/identity/legacy-v1.profile"),
-    )?;
-    let old = Profile::load(home.path(), &paper.fingerprint())?;
-    assert!(old.card.needs_encryption_upgrade());
-    let archive = include_bytes!("../../../testdata/packages/signed-v1.moose");
-    for profile in [None, Some(&old)] {
-        let mut out = Vec::new();
-        ReaderIdentity::recovery(&paper, profile)?.decrypt(
-            &archive[..],
-            Destination::Stream(&mut out),
-            |_| Ok(()),
-        )?;
-        assert_eq!(out, include_bytes!("../../../testdata/age/message.txt"));
-    }
+    let paper = Recovery::from_paper(&format!("{}art", "abandon ".repeat(23)))?;
+    let id = paper.fingerprint();
+    let path = home.path().join(format!("{id}.profile"));
+    let original = br#"{"format":"mooseoft.profile","version":1,"data":{"evidence":"00","credentials":{"Vault":[1,2,3]}}}"#;
+    fs::write(&path, original)?;
+    assert!(Profile::load(home.path(), &id).is_err());
+    assert!(Profile::create_replacement(home.path(), "Replacement", &paper, pass(), None).is_err());
+    let profile = Profile::find_for_recovery(home.path(), &id)?;
+    assert!(profile.is_none());
+    let reader =
+        ReaderIdentity::recovery(&paper, profile.as_ref())?.with_recovery_home(Some(home.path()));
+    let mut checked =
+        reader.check_file(&include_bytes!("../../../testdata/packages/signed-v1.moose")[..])?;
+    let mut plain = Vec::new();
+    assert!(
+        checked
+            .save(Destination::Stream(&mut plain), Report::require_verified)
+            .is_err()
+    );
+    assert!(plain.is_empty());
+    checked.save(Destination::Stream(&mut plain), |_| Ok(()))?;
+    assert_eq!(
+        plain,
+        include_bytes!("../../../testdata/packages/message.txt")
+    );
+    assert_eq!(fs::read(&path)?, original);
     Ok(())
 }
 
 #[test]
-fn existing_profile_and_contact_upgrade_without_changing_paper_or_raw_age() -> Result<()> {
+fn recovery_does_not_ignore_invalid_membership_or_replace_a_working_profile() -> Result<()> {
     let home = tempdir()?;
-    let fixture = include_bytes!("../../../testdata/identity/legacy-v1.profile");
-    let vector: serde_json::Value = serde_json::from_slice(include_bytes!(
-        "../../../testdata/identity/recovery-v1.json"
-    ))?;
-    let owner = Recovery::from_paper(vector["mnemonic"].as_str().unwrap())?;
-    let vault = || Some(SecretString::from("public fixture"));
-    let id = owner.fingerprint();
-    let path = home.path().join(format!("{id}.profile"));
-    fs::write(&path, fixture)?;
-    let old = Profile::load(home.path(), &id)?;
-    let old_device = old.unlock(vault())?;
-    let saved_card = old.introduction(&old_device)?;
-    let raw = age::encrypt(&old_device.reading().to_public(), b"old daily recipient")?;
-
-    let peer = Profile::create(
-        home.path(),
-        "Peer",
-        &Recovery::derive(&new_phrase()?)?,
-        pass(),
-    )?;
-    let signer = peer.unlock(pass())?;
-    peer.import(&saved_card, Some("Contact"))?;
-    peer.confirm_device("Contact", old.card.head())?;
-    let encrypt = |out: &mut Vec<u8>| {
-        peer.encrypt(
-            &signer,
-            &b"upgrade"[..],
-            Destination::Stream(out),
-            "message",
-            &["Contact".into()],
-            false,
-        )
-    };
-    let mut out = Vec::new();
-    assert!(encrypt(&mut out).is_err());
-    assert!(out.is_empty());
-    // Choosing replacement in a restored folder must never retain the lost daily key,
-    // even with the correct vault passphrase and the optional device code omitted.
-    assert!(Profile::create_replacement(home.path(), "Owner", &owner, vault(), None).is_err());
-    assert!(old.upgrade_encryption("Owner", &owner, pass()).is_err());
-    assert_eq!(fs::read(&path)?, fixture);
-    let clean = tempdir()?;
-    let replacement = Profile::create_replacement(clean.path(), "Owner", &owner, vault(), None)?;
-    assert_ne!(replacement.card.state().reading, old.card.state().reading);
-    assert_eq!(replacement.card.state().recovery, old.card.state().recovery);
-    let upgraded = old.upgrade_encryption("Owner", &owner, vault())?;
-    assert_eq!(upgraded.card.fingerprint(), old.card.fingerprint());
-    assert_eq!(upgraded.card.state().reading, old.card.state().reading);
-    assert_eq!(upgraded.card.state().recovery, old.card.state().recovery);
-    assert_ne!(upgraded.card.head(), old.card.head());
-    let device = upgraded.unlock(vault())?;
-    assert!(upgraded.contacts()?.by_root(&id).is_none());
-    upgraded.import(&saved_card, None)?;
-    let reopened = Profile::load(home.path(), &id)?;
-    let book = reopened.contacts()?;
-    let own = book.by_root(&id).unwrap();
-    assert!(own.device_retired(old.card.head()));
-    assert!(!own.conflicted());
-    assert_eq!(own.selected_head(), Some(upgraded.card.head()));
-    assert!(reopened.confirm_device(&id, old.card.head()).is_err());
-    assert_eq!(
-        age::decrypt(&device.reading(), &raw)?,
-        b"old daily recipient"
-    );
-
-    peer.import(&upgraded.introduction(&device)?, None)?;
-    assert!(encrypt(&mut out).is_err());
-    assert!(out.is_empty());
-    peer.confirm_device("Contact", upgraded.card.head())?;
-    encrypt(&mut out)?;
-    assert!(out.starts_with(mooseoft_file::ENVELOPE_PREFIX));
-    for reader in [
-        ReaderIdentity::daily(&upgraded, &device)?,
-        ReaderIdentity::recovery(&owner, None)?,
-    ] {
-        let mut recovered = Vec::new();
-        reader.decrypt(out.as_slice(), Destination::Stream(&mut recovered), |_| {
-            Ok(())
-        })?;
-        assert_eq!(recovered, b"upgrade");
+    let paper = owner()?;
+    let original = Profile::create(home.path(), "Original", &paper, pass())?;
+    let before = fs::read(original.path())?;
+    assert!(Profile::create_replacement(home.path(), "Replacement", &paper, pass(), None).is_err());
+    assert_eq!(fs::read(original.path())?, before);
+    let data: serde_json::Value = serde_json::from_slice(&before)?;
+    for field in ["evidence", "self_retirement", "company_policy"] {
+        let mut invalid = data.clone();
+        invalid["data"][field] = "00".into();
+        fs::write(original.path(), serde_json::to_vec(&invalid)?)?;
+        assert!(Profile::find_for_recovery(home.path(), &paper.fingerprint()).is_err());
     }
     Ok(())
 }

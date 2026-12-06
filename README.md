@@ -8,8 +8,6 @@ Use disposable data while evaluating this development build. Independent review 
 
 Signed files use ML-KEM-1024 with P-384 to protect a fresh 256-bit file key, and AES-256-GCM to encrypt the contents. ML-DSA-87 authenticates identities, contact cards, files and folders. The CLI and desktop app handle the keys inside contact cards. The owner keeps 24 words and confirms a single public fingerprint.
 
-![Alice encrypts field-note.txt for Bob. Bob decrypts parcel.age, sees Alice listed as the verified sender, and reads the original note.](docs/cli-demo.gif)
-
 ## Open the desktop app
 
 From the repository root, launch the file desk with Rust installed via rustup.
@@ -25,7 +23,7 @@ apps/desktop/bundle-macos.sh
 open "target/release/Mooseoft Encrypter.app"
 ```
 
-Choose **Create identity** or select an existing CLI identity. In **File desk**, protect a file for yourself, prepare a copy for verified colleagues, or open a signed file. **Contacts** handles public card exchange and independent verification. **Identities** shows the profiles in the selected folder, their public keys and checkpoints. **Advanced** includes plain age encryption, external identity files and paper recovery. File operations check available disk space automatically. A passphrase vault is available during setup or restore.
+Choose **Create identity** or select an existing CLI identity. In **File desk**, protect a file for yourself, prepare a copy for verified colleagues, or open a signed file. **Contacts** handles public card exchange and independent verification. **Identities** shows the profiles in the selected folder, their fingerprints and device records. **Advanced** includes paper recovery and company policy settings. File operations check available disk space automatically. A passphrase vault is available during setup or restore.
 
 The desktop launcher accepts a protected file path, `--home` (or `MOOSEOFT_HOME`) and `--identity`. For pipelines, pass `-` as the input and/or `--stdout` for file output. The window handles secrets and sender review. With `--stdout`, exit status 0 means the complete result was written and flushed. Closing the app before that returns a failure status. Archive recovery always saves to a new file. On Linux, GPUI uses X11 or Wayland and Vulkan. Native file dialogs use the desktop portal. The Ubuntu build packages are listed in the [workspace CI workflow](.github/workflows/rust.yml).
 
@@ -47,7 +45,7 @@ Setup displays the numbered recovery words on the controlling terminal and asks 
 
 The default device store uses macOS Keychain, Windows user-scoped DPAPI or Linux Secret Service. On a headless machine, use `identity create --name Alice --vault` to choose an AES-256-GCM vault protected by scrypt. Recovery accepts the same option. Secrets are entered on a controlling terminal. The vault passphrase only unlocks that installation.
 
-On macOS and Linux, profiles and contact pins live in `~/.mooseoft/encrypter/`. Windows uses `%LOCALAPPDATA%\Mooseoft\Encrypter\data\`. To use another directory, pass `--home DIR` or set `MOOSEOFT_HOME`. The flag takes precedence over the environment variable. Choose an owner-controlled directory. The clients reject unsafe write permissions and links in the profile path, including Windows junctions. Run `identity show` to see the full profile path, public age keys, and recovery-generation checkpoint. `identity list` shows the installed fingerprints. With multiple profiles, pass `--identity FULL_FINGERPRINT` to select one.
+On macOS and Linux, profiles and contact pins live in `~/.mooseoft/encrypter/`. Windows uses `%LOCALAPPDATA%\Mooseoft\Encrypter\data\`. To use another directory, pass `--home DIR` or set `MOOSEOFT_HOME`. The flag takes precedence over the environment variable. Choose an owner-controlled directory. The clients reject unsafe write permissions and links in the profile path, including Windows junctions. Run `identity show` to see the full profile path, device code and recovery-generation checkpoint. `identity list` shows the installed fingerprints. With multiple profiles, pass `--identity FULL_FINGERPRINT` to select one.
 
 On upgrade, the first command that uses the default profile directory copies existing profiles and contact pins once if the new directory is absent. An existing empty folder stays empty. The previous default was `~/Library/Application Support/com.Mooseoft.Encrypter/` on macOS and `$XDG_DATA_HOME/encrypter/` (usually `~/.local/share/encrypter/`) on Linux. The previous directory remains a backup of the state at migration time. Subsequent default operations use the new directory. Explicit overrides select their directory directly.
 
@@ -71,11 +69,11 @@ mooseoft encrypt report.pdf --to Bob --out parcel.moose
 
 Bob imports and verifies Alice's card the same way. After receiving the ciphertext, he runs `mooseoft decrypt parcel.moose --out report.pdf`. Output paths must be new. Repeat `--to` for multiple contacts. You can also pass a full fingerprint, including its space-grouped form in quotes. Fingerprint-shaped names are reserved. Alice also receives a decryptable retained copy by default. She can omit it with `--no-sender-copy`.
 
-Sharing requires a card issued within 30 days and a device code independently confirmed within 30 days. A refreshed card alone cannot renew that confirmation. A changed device pauses sending until you import its card and confirm its code. The code identifies the entire signed device record, including the owner’s root and the device keys. After upgrading an earlier development installation, confirm existing contacts once before sending again.
+Sharing requires a card issued within 30 days and a device code independently confirmed within 30 days. A refreshed card alone cannot renew that confirmation. A changed device pauses sending until you import its card and confirm its code. The code identifies the entire signed device record, including the owner’s root and the device keys.
 
 ## Company-controlled offline recovery
 
-Enroll each work profile with a policy signed by the company. Both clients automatically include the required recipient in every new signed file or folder from that profile, including when you select no colleagues or omit the sender’s copy. An enrolled profile can open previously received files as usual. Personal profiles and explicit plain age encryption have their own recipient settings.
+Enroll each work profile with a policy signed by the company. Both clients automatically include the required recipient in every new signed file or folder from that profile, including when you select no colleagues or omit the sender’s copy. An enrolled profile can open previously received files as usual. Personal profiles use the recipients you select.
 
 **Prepare the recovery kit.** On an offline custodian computer, create a dedicated identity. Keep its credentials and paper words under company control. Keep an independent backup of the encrypted project files. The following commands assume one active identity on each computer.
 
@@ -161,26 +159,19 @@ Enter the 24 words, optionally prefixed with the printed version (for example `v
 
 For identity-only recovery, omit the file options. For a file found later, `decrypt INPUT --recovery --archive --out NEW` creates another personal archive. For a one-time plaintext export, `decrypt INPUT --recovery --out NEW --review` works with just the paper and ciphertext.
 
-By default, CLI decryption requires a verified sender and current file encryption. The report identifies the encryption used on the input. Earlier age-wrapped signed archives require one-time approval, even with a verified sender. Use `--review` to see the report and approve the export. Integrity failures and ineligible recipients always block export. Eligible owners can recover files even after losing their address book.
+By default, CLI decryption requires a verified sender and current file encryption. The report identifies the encryption used on the input. Use `--review` to see the report and approve the export. Integrity failures and ineligible recipients always block export. Eligible owners can recover files even after losing their address book.
 
-## Upgrade an earlier pre-production identity
+## Start fresh during development
 
-In **Identity**, choose **Upgrade signed encryption**, or run `mooseoft identity recover --name NAME` in the same profile folder. Enter your existing 24 words and, for a vault, its existing passphrase. This in-place upgrade preserves your fingerprint and the installation’s plain age reading address. Share a fresh contact card and confirm the new device code with each correspondent. Old cards can still verify earlier files. For a lost device or an inaccessible vault, recover from the words in a fresh profile folder. This generates a new daily age address as well as new signed-file keys. Earlier signed archives open for review. **Save a protected copy for this device** writes a copy with current encryption and preserves the original sender signature.
+This build uses a single device membership format for profiles, contact cards and signed archives. Earlier development formats are unsupported. To start over, choose a new profile folder with `--home DIR` and create an identity or restore your 24 words. Share your new contact card and confirm the device code with your contacts. Restore never replaces an existing profile.
 
-If an earlier build already upgraded a device that used Keychain or Secret Service, unlock that store on the original computer and import your saved pre-upgrade contact card. The next device unlock uses that card to finish cleaning up the previous credential.
+You can still export a current archive with your words when the matching local profile uses an unsupported credential store. Review the sender before saving because local trust information is unavailable. Saving a protected recovery copy requires a working profile.
 
-## Pipes and plain age files
+## Pipes and staging limits
 
 Use `-` as the input or output path for file commands. Signed stdin defaults to the display name `document`. Override it with `encrypt --name NAME`. Signed encryption needs temporary disk space for the entire ciphertext. It rechecks the sender and recipients before copying ciphertext into the destination directory or writing the first byte to stdout. A changed recipient membership can require a retry.
 
-Decryption verifies the complete input in private staging before exporting it. Mooseoft checks free space on the temporary and destination drives. When both copies share a drive, it budgets for both. It rechecks space during writes, including for stdin. Set `--max-staging-bytes BYTES` on `decrypt`, `raw decrypt`, or `identity recover --file` to impose a smaller per-operation staging budget. Signed plaintext export counts the original file bytes. Archive recovery also counts framing and signatures. Allow space for the staged data and the destination copy.
-
-```sh
-mooseoft raw encrypt report.pdf --recipient age1pq1... --out report.age
-mooseoft raw decrypt report.age --identity-file key.txt --out original.pdf
-```
-
-Raw mode carries the original bytes and provides age integrity only. It supports native hybrid or classic X25519 age identity files containing one key, the active device's reading key, or `raw decrypt --recovery`. New raw files require hybrid `age1pq1…` recipients. Classic X25519 identities can open existing raw files. Go age can exchange raw files with Mooseoft. Use Mooseoft to open signed `.moose` files.
+Decryption verifies the complete input in private staging before exporting it. Mooseoft checks free space on the temporary and destination drives. When both copies share a drive, it budgets for both. It rechecks space during writes, including for stdin. Set `--max-staging-bytes BYTES` on `decrypt` or `identity recover --file` to impose a smaller per-operation staging budget. Signed plaintext export counts the original file bytes. Archive recovery also counts framing and signatures. Allow space for the staged data and the destination copy.
 
 The CLI writes trust reports and errors to stderr. Exit code 0 means success, 2 means invalid command syntax, 3 means no matching file key, 4 means the signed audience excludes the active identity, and 5 means the file needs review. Other failures use 1.
 
@@ -191,7 +182,7 @@ To stamp both clients with a release build number, set `MOOSEOFT_BUILD_NUMBER` w
 | Package | Responsibility |
 | --- | --- |
 | `mooseoft-identity` | Recovery derivation, device credentials, membership proofs and signed records |
-| `mooseoft-file` | Signed encryption, streaming age compatibility, framing, digest and signature checks |
+| `mooseoft-file` | Signed encryption, framing, digest and signature checks |
 | `mooseoft-platform` | Device stores, headless vault, staging and conditional file publication |
 | `mooseoft-app` | Profile selection, contact trust, recipient resolution, export policy and recovery |
 | `apps/desktop` | GPUI file desk, onboarding, contact verification and interactive sender review |
@@ -203,10 +194,10 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --release
 ```
 
-To exercise native credential cleanup, run the following with an unlocked macOS Keychain or an unlocked Linux Secret Service in your D-Bus session. Linux also needs `gdbus`. The test uses disposable account IDs, kills an upgrade worker on either side of credential removal, then reopens the device and verifies a signed file. It removes its test entries on completion.
+To exercise native credential cleanup, run the following with an unlocked macOS Keychain or an unlocked Linux Secret Service in your D-Bus session. Linux also needs `gdbus`. The test interrupts a disposable enrollment after storing its credentials, checks that only the unpublished entry is removed, then uses the original device to sign and open a file. It removes its test entries on completion.
 
 ```sh
-cargo test --locked --release -p mooseoft-app --lib profile::native_tests::native_store_upgrade -- --ignored --exact --nocapture
+cargo test --locked --release -p mooseoft-app --lib profile::native_tests::unpublished_native_enrollments_are_reconciled -- --ignored --exact --nocapture
 ```
 
-The test suite includes the published identity vector, an archive from Go age, v1 signed file and collection fixtures, rejection of prototype signatures and unknown versions, and clean-home recovery. An independent interop test derives the ML-DSA root, opens current signed archives independently, opens earlier archives with Go age, and verifies contact and archive signatures using OpenSSL. CI runs the workspace tests on macOS, Windows and Linux and exchanges hybrid files with the reference age CLI, reads its classic files and rejects classic-only writes. [Identity profile](docs/formats/identity-v1.md) · [Signed package](docs/formats/package-v1.md) · [Threat model](docs/threat-model.md)
+The tests cover the published recovery vector, signed file and collection fixtures, duplicate enrollment, unknown versions and paper recovery. An independent test derives the ML-DSA root, checks contact and archive signatures, and exchanges encrypted streams with Tink. CI runs the workspace tests on macOS, Windows and Linux. [Identity profile](docs/formats/identity-v1.md) · [Signed package](docs/formats/package-v1.md) · [Threat model](docs/threat-model.md)

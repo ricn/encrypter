@@ -158,7 +158,6 @@ impl Desktop {
                 | Screen::Exposed
                 | Screen::Create
                 | Screen::Restore
-                | Screen::Upgrade
                 | Screen::Backup
                 | Screen::Confirm
         );

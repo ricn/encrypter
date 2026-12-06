@@ -27,7 +27,6 @@ impl Desktop {
             Mode::Share => (art::SHARE_ART, 0xdbe7d7),
             Mode::Open => (art::OPEN_ART, 0xdae6ec),
             Mode::Archive => (art::RECOVERY_ART, 0xebe2cb),
-            Mode::RawEncrypt | Mode::RawDecrypt => (art::TERMINAL_ART, 0xdae6ec),
         };
         let header = illustrated_header(
             mode.title(),
@@ -37,9 +36,6 @@ impl Desktop {
                 Mode::Open => "Check the file and its sender before saving an unencrypted copy.",
                 Mode::Archive => {
                     "Prepare an existing signed archive to open with this device’s daily credentials."
-                }
-                Mode::RawEncrypt | Mode::RawDecrypt => {
-                    "Plain age files use the specified age keys. Company recovery policy applies to signed Mooseoft archives."
                 }
             },
             illustration,
@@ -232,16 +228,12 @@ impl Desktop {
                     .child(audience),
             );
         }
-        if matches!(mode, Mode::Open | Mode::RawDecrypt) {
+        if mode == Mode::Open {
             let mut keys = segmented_control();
             for (key, label) in [
                 (KeySource::Device, "This device"),
                 (KeySource::Paper, "Recovery words"),
-                (KeySource::External, "Age identity file"),
             ] {
-                if key == KeySource::External && mode != Mode::RawDecrypt {
-                    continue;
-                }
                 keys = keys.child(segment(label, label, self.draft.key == key).on_click(
                     cx.listener(move |v, _, _, cx| {
                         v.draft.key = key;
@@ -414,52 +406,6 @@ impl Desktop {
                     .child(note("Enter the paper words. If a version is printed, prefix the words with that version and a colon, for example v1:.")),
             );
         }
-        if self.draft.key == KeySource::External {
-            body = body.child(
-                section()
-                    .child(ink("Age identity file"))
-                    .child(note(
-                        self.draft
-                            .key_file
-                            .as_ref()
-                            .map(|p| p.display().to_string())
-                            .unwrap_or_else(|| {
-                                "Choose a text file containing one native age private key.".into()
-                            }),
-                    ))
-                    .child(
-                        button("choose-key", "Choose identity file…")
-                            .icon(IconName::FolderOpen)
-                            .on_click(cx.listener(|v, _, w, cx| {
-                                v.pick(false, "Choose age identity", w, cx, |v, p, _, cx| {
-                                    v.draft.key_file = Some(p);
-                                    cx.notify();
-                                })
-                            })),
-                    ),
-            );
-        }
-        if mode == Mode::RawEncrypt {
-            let state = self
-                .fields
-                .entry("recipients")
-                .or_insert_with(|| {
-                    cx.new(|cx| {
-                        gpui_component::input::InputState::new(w, cx)
-                            .multi_line(true)
-                            .rows(3)
-                            .placeholder("One public age recipient per line")
-                    })
-                })
-                .clone();
-            body = body.child(
-                section()
-                    .child(field("Public age recipients", &state))
-                    .child(note(
-                        "Use post-quantum age addresses starting with age1pq1.",
-                    )),
-            );
-        }
         if needs_profile || mode == Mode::Archive {
             body = body.children(self.vault_input(w, cx));
         }
@@ -521,14 +467,12 @@ impl Desktop {
 
     pub(crate) fn file_needs_profile(&self) -> bool {
         matches!(self.mode, Mode::Protect | Mode::Share | Mode::Archive)
-            || (matches!(self.mode, Mode::Open | Mode::RawDecrypt)
-                && self.draft.key == KeySource::Device)
+            || (self.mode == Mode::Open && self.draft.key == KeySource::Device)
     }
 
     pub(crate) fn file_actions(&self, cx: &Context<Self>) -> Div {
         let (label, icon) = match self.mode {
             Mode::Open | Mode::Archive => ("Check file and sender", art::OPEN_LETTER),
-            Mode::RawDecrypt => ("Save unencrypted copy…", art::EXPORT),
             _ => ("Save protected copy…", art::LOCK),
         };
         h_flex()

@@ -45,7 +45,7 @@ fn set_field(view: &Entity<Desktop>, cx: &mut VisualTestContext, key: &'static s
 #[gpui::test]
 fn about_copies_build_details_and_preserves_the_open_file(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("private draft.age");
+    let path = dir.path().join("private draft.moose");
     fs::write(&path, b"private draft").unwrap();
     let (view, cx) = desk(
         cx,
@@ -95,10 +95,14 @@ fn about_copies_build_details_and_preserves_the_open_file(cx: &mut TestAppContex
 #[gpui::test]
 fn signed_fixture_requires_review_and_exports_the_checked_bytes(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let input = dir.path().join("received file.age");
+    let paper = Recovery::from_paper(&format!("{}art", "abandon ".repeat(23))).unwrap();
+    let profile = dir.path().join(format!("{}.profile", paper.fingerprint()));
+    let unavailable = br#"{"format":"mooseoft.profile","version":1,"data":{"evidence":"00","credentials":{"Vault":[]}}}"#;
+    fs::write(&profile, unavailable).unwrap();
+    let input = dir.path().join("received file.moose");
     fs::write(
         &input,
-        include_bytes!("../../../testdata/packages/signed-v1.moose.age"),
+        include_bytes!("../../../testdata/packages/signed-v1.moose"),
     )
     .unwrap();
     let out = dir.path().join("opened.txt");
@@ -125,7 +129,7 @@ fn signed_fixture_requires_review_and_exports_the_checked_bytes(cx: &mut TestApp
         let v = view.read(cx);
         assert!(v.screen == Screen::Review, "{:?}", v.error);
         let report = v.staged.as_ref().unwrap().report();
-        assert_eq!(report.envelope, core::EnvelopeSuite::LegacyAge);
+        assert_eq!(report.envelope, core::EnvelopeSuite::MlKem1024P384Aes256);
         assert!(report.requires_review());
     });
     click(cx, "read-report");
@@ -144,8 +148,9 @@ fn signed_fixture_requires_review_and_exports_the_checked_bytes(cx: &mut TestApp
     cx.run_until_parked();
     assert_eq!(
         fs::read(out).unwrap(),
-        include_bytes!("../../../testdata/age/message.txt")
+        include_bytes!("../../../testdata/packages/message.txt")
     );
+    assert_eq!(fs::read(profile).unwrap(), unavailable);
     cx.update(|_, cx| assert!(view.read(cx).screen == Screen::Done));
 }
 
@@ -154,10 +159,10 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     cx: &mut TestAppContext,
 ) {
     let dir = tempfile::tempdir().unwrap();
-    let input = dir.path().join("old archive.moose.age");
+    let input = dir.path().join("old archive.moose");
     fs::write(
         &input,
-        include_bytes!("../../../testdata/packages/signed-v1.moose.age"),
+        include_bytes!("../../../testdata/packages/signed-v1.moose"),
     )
     .unwrap();
     let launch = Launch {
@@ -189,11 +194,11 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
         })
     });
     cx.run_until_parked();
-    let restored = dir.path().join("restored.moose.age");
+    let restored = dir.path().join("restored.moose");
     cx.update(|_, cx| {
         assert_eq!(
             view.read(cx).staged.as_ref().unwrap().report().envelope,
-            core::EnvelopeSuite::LegacyAge
+            core::EnvelopeSuite::MlKem1024P384Aes256
         )
     });
     click(cx, "review-save");
@@ -220,7 +225,7 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     save_to(cx, &plain);
     assert_eq!(
         fs::read(plain).unwrap(),
-        include_bytes!("../../../testdata/age/message.txt")
+        include_bytes!("../../../testdata/packages/message.txt")
     );
 }
 
@@ -414,7 +419,7 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
     assert_eq!(cx.debug_bounds("file-action").unwrap(), footer);
     assert!(footer.bottom() <= px(440.));
     click(cx, "file-action");
-    let out = dir.path().join("parcel.moose.age");
+    let out = dir.path().join("parcel.moose");
     save_to(cx, &out);
     let encrypted = fs::read(out).unwrap();
     let checked = ReaderIdentity::daily(&bob, &b)
@@ -455,7 +460,7 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
         "switching audience moved the buttons"
     );
     click(cx, "file-action");
-    let private = dir.path().join("personal.age");
+    let private = dir.path().join("personal.moose");
     save_to(cx, &private);
     let encrypted = fs::read(private).unwrap();
     assert!(
@@ -538,7 +543,7 @@ fn signed_share_reads_the_file_opened_at_selection(cx: &mut TestAppContext) {
     fs::rename(&input, dir.path().join("moved.txt")).unwrap();
     fs::write(&input, b"Replacement forecast").unwrap();
     click(cx, "file-action");
-    let archive = dir.path().join("shared.moose.age");
+    let archive = dir.path().join("shared.moose");
     save_to(cx, &archive);
     let mut received = Vec::new();
     ReaderIdentity::daily(&bob, &device)
@@ -553,53 +558,6 @@ fn signed_share_reads_the_file_opened_at_selection(cx: &mut TestAppContext) {
         )
         .unwrap();
     assert_eq!(received, b"Selected forecast");
-}
-
-#[gpui::test]
-fn raw_age_round_trip_with_no_profile(cx: &mut TestAppContext) {
-    let dir = tempfile::tempdir().unwrap();
-    let words = format!("{}art", "abandon ".repeat(23));
-    let owner = Recovery::derive(&core::parse_phrase(&words).unwrap()).unwrap();
-    let source = dir.path().join("source");
-    fs::write(&source, b"Age interoperability").unwrap();
-    let (view, cx) = desk(
-        cx,
-        Launch {
-            file: None,
-            home: Some(dir.path().into()),
-            identity: None,
-            stdout: false,
-        },
-    );
-    cx.update(|w, cx| {
-        view.update(cx, |v, cx| {
-            v.navigate(Screen::File(Mode::RawEncrypt), w, cx);
-            v.selected_file(source, cx);
-        })
-    });
-    cx.run_until_parked();
-    set_field(
-        &view,
-        cx,
-        "recipients",
-        &owner.reading.to_public().to_string(),
-    );
-    click(cx, "file-action");
-    let cipher = dir.path().join("parcel.age");
-    save_to(cx, &cipher);
-    cx.update(|w, cx| {
-        view.update(cx, |v, cx| {
-            v.navigate(Screen::File(Mode::RawDecrypt), w, cx);
-            v.draft.key = KeySource::Paper;
-            v.selected_file(cipher, cx);
-        })
-    });
-    cx.run_until_parked();
-    set_field(&view, cx, "words", &words);
-    click(cx, "file-action");
-    let out = dir.path().join("opened");
-    save_to(cx, &out);
-    assert_eq!(fs::read(out).unwrap(), b"Age interoperability");
 }
 
 #[gpui::test]
@@ -649,7 +607,7 @@ fn restoring_during_protection_resumes_the_original_file(tcx: &mut TestAppContex
     });
     set_field(&view, cx, "pass", "vault test");
     click(cx, "file-action");
-    let protected = dir.path().join("minutes.age");
+    let protected = dir.path().join("minutes.moose");
     save_to(cx, &protected);
     let p = Profile::select(dir.path(), None).unwrap();
     let mut plain = Vec::new();
@@ -743,7 +701,7 @@ fn stdout_requires_the_updated_sender_report_even_for_an_empty_file(cx: &mut Tes
     let owner = Recovery::derive(&core::new_phrase().unwrap()).unwrap();
     let pass = || Some("vault test".into());
     let profile = Profile::create(dir.path(), "Alice", &owner, pass()).unwrap();
-    let file = dir.path().join("empty.moose.age");
+    let file = dir.path().join("empty.moose");
     profile
         .encrypt(
             &profile.unlock(pass()).unwrap(),
@@ -804,10 +762,10 @@ fn stdout_requires_the_updated_sender_report_even_for_an_empty_file(cx: &mut Tes
 #[gpui::test]
 fn desktop_opens_a_cli_collection_using_only_paper(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let input = dir.path().join("received.age");
+    let input = dir.path().join("received.moose");
     fs::write(
         &input,
-        include_bytes!("../../../testdata/packages/collection-v1.moose.age"),
+        include_bytes!("../../../testdata/packages/collection-v1.moose"),
     )
     .unwrap();
     let (view, cx) = desk(
@@ -838,22 +796,15 @@ fn desktop_opens_a_cli_collection_using_only_paper(cx: &mut TestAppContext) {
                 .collection()
                 .unwrap()
                 .file_count(),
-            2
+            1
         );
     });
     let out = dir.path().join("Reopened");
     click(cx, "review-save");
     save_to(cx, &out);
-    assert_eq!(fs::read(out.join("Letter.txt")).unwrap(), b"Hello!\n");
     assert_eq!(
-        fs::read(out.join("Photos/Summer/photo.bin")).unwrap(),
-        (0..=255).collect::<Vec<u8>>()
-    );
-    assert_eq!(
-        fs::read_dir(out.join("Photos/Summer/Empty"))
-            .unwrap()
-            .count(),
-        0
+        fs::read(out.join("message.txt")).unwrap(),
+        include_bytes!("../../../testdata/packages/message.txt")
     );
 }
 
@@ -891,7 +842,7 @@ fn desktop_protects_files_and_folders_dropped_on_the_desk(cx: &mut TestAppContex
     });
     set_field(&view, cx, "pass", "test vault");
     click(cx, "file-action");
-    let cipher = dir.path().join("parcel.moose.age");
+    let cipher = dir.path().join("parcel.moose");
     save_to(cx, &cipher);
     let output = dir.path().join("opened");
     ReaderIdentity::recovery(Recovery::derive(&words).unwrap(), None)
@@ -994,15 +945,18 @@ fn vault_fields_block_copy_and_cut_and_accept_paste(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn upgrade_existing_vault_with_the_original_paper(cx: &mut TestAppContext) {
+fn restore_never_overwrites_an_existing_vault(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let words = format!("{}art", "abandon ".repeat(23));
     let id = Recovery::from_paper(&words).unwrap().fingerprint();
-    fs::write(
-        dir.path().join(format!("{id}.profile")),
-        include_bytes!("../../../testdata/identity/legacy-v1.profile"),
+    let installed = Profile::create(
+        dir.path(),
+        "Installed",
+        &Recovery::from_paper(&words).unwrap(),
+        Some("original pass".into()),
     )
     .unwrap();
+    let original = fs::read(installed.path()).unwrap();
     let launch = Launch {
         file: None,
         home: Some(dir.path().into()),
@@ -1032,31 +986,7 @@ fn upgrade_existing_vault_with_the_original_paper(cx: &mut TestAppContext) {
                 .is_some_and(|s| s.contains("new profile folder"))
         )
     });
-    assert_eq!(
-        fs::read(dir.path().join(format!("{id}.profile"))).unwrap(),
-        include_bytes!("../../../testdata/identity/legacy-v1.profile")
-    );
-    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::Identity, w, cx)));
-    cx.run_until_parked();
-    click(cx, "upgrade-encryption");
-    cx.update(|_, cx| {
-        let v = view.read(cx);
-        assert!(v.screen == Screen::Upgrade && v.vault);
-        assert_eq!(v.value("name", cx), "Upgrade fixture");
-        assert!(!v.fields.contains_key("lost-device") && !v.fields.contains_key("repeat"));
-    });
-    set_field(&view, cx, "words", &words);
-    set_field(&view, cx, "pass", "public fixture");
-    click(cx, "enrollment-next");
-    click(cx, "enroll");
-    cx.update(|_, cx| {
-        let v = view.read(cx);
-        assert!(v.screen == Screen::Identity, "{:?}", v.error);
-        assert!(v.restored.is_none() && v.enrollment.is_none());
-        let card = &v.profile().unwrap().card;
-        assert_eq!(card.fingerprint(), id);
-        assert!(!card.needs_encryption_upgrade());
-    });
+    assert_eq!(fs::read(installed.path()).unwrap(), original);
 }
 
 #[gpui::test]
@@ -1253,7 +1183,7 @@ fn protect_for_a_fresh_identity_after_retiring_the_policy_issuer(tcx: &mut TestA
     let output = dir.path().join("desktop.moose");
     save_to(cx, &output);
     let reader = ReaderIdentity::recovery(&employee, None).unwrap();
-    let expected = fs::read(fixture.join("age/message.txt")).unwrap();
+    let expected = fs::read(fixture.join("packages/message.txt")).unwrap();
     let check = |path: &Path| {
         let mut bytes = Vec::new();
         reader
@@ -1384,7 +1314,7 @@ fn a_missing_requested_identity_is_never_replaced_by_another_profile(cx: &mut Te
         cx,
         Launch {
             home: Some(dir.path().into()),
-            file: Some(dir.path().join("draft.age")),
+            file: Some(dir.path().join("draft.moose")),
             identity: Some(id.to_owned()),
             stdout: false,
         },
@@ -1407,7 +1337,7 @@ fn a_missing_requested_identity_is_never_replaced_by_another_profile(cx: &mut Te
 }
 
 #[gpui::test]
-fn advanced_tool_titles_fit_both_layouts(cx: &mut TestAppContext) {
+fn advanced_recovery_actions_fit_both_layouts(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (view, cx) = desk(
         cx,
@@ -1422,46 +1352,11 @@ fn advanced_tool_titles_fit_both_layouts(cx: &mut TestAppContext) {
     for (width, height) in [(1010., 730.), (570., 440.)] {
         cx.simulate_resize(size(px(width), px(height)));
         cx.run_until_parked();
-        let recovery = cx.debug_bounds("Paper recovery").unwrap();
-        let age = cx.debug_bounds("Plain age files").unwrap();
-        for title in [recovery, age] {
-            assert!(title.size.width > px(120.) && title.size.height < px(40.));
+        let recovery = cx.debug_bounds("archive").unwrap();
+        let export = cx.debug_bounds("paper-export").unwrap();
+        for action in [recovery, export] {
+            assert!(action.left() >= px(0.) && action.right() <= px(width));
         }
-        if width == 570. {
-            assert_eq!(recovery.left(), age.left());
-            assert!(recovery.bottom() < age.top());
-        } else {
-            assert_eq!(recovery.top(), age.top());
-            assert!(recovery.right() < age.left());
-        }
-    }
-}
-
-#[gpui::test]
-fn plain_age_save_action_fits_the_window(cx: &mut TestAppContext) {
-    let dir = tempfile::tempdir().unwrap();
-    let (view, cx) = desk(
-        cx,
-        Launch {
-            home: Some(dir.path().into()),
-            file: None,
-            identity: None,
-            stdout: false,
-        },
-    );
-    cx.update(|w, cx| {
-        view.update(cx, |v, cx| {
-            v.navigate(Screen::File(Mode::RawEncrypt), w, cx)
-        })
-    });
-    for (width, height) in [(1010., 730.), (570., 440.)] {
-        cx.simulate_resize(size(px(width), px(height)));
-        cx.run_until_parked();
-        let save = cx.debug_bounds("file-action").unwrap();
-        assert!(
-            save.right() <= px(width) && save.bottom() <= px(height),
-            "save action at {save:?} in a {width} by {height} window"
-        );
     }
 }
 

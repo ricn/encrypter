@@ -6,16 +6,16 @@ mod space;
 pub use space::FileOperation;
 mod local_format;
 mod profile;
-pub use age::{Identity as AgeIdentity, secrecy::SecretString};
 pub use contacts::*;
 pub use files::*;
 pub use local_format::UnsupportedLocalFormat;
 pub use mooseoft_identity::{
-    CURRENT_PAPER_VERSION, Card, CompanyPolicy, Device, Recovery, check_name, hybrid, new_phrase,
-    parse_fingerprint, parse_phrase, x25519,
+    CURRENT_PAPER_VERSION, Card, CompanyPolicy, Device, Recovery, check_name, new_phrase,
+    parse_fingerprint, parse_phrase,
 };
 pub use mooseoft_platform::{bounded_read, default_home, publish};
 pub use profile::*;
+pub use secrecy::SecretString;
 
 use anyhow::Result;
 use std::time::{SystemTime, UNIX_EPOCH};

@@ -31,9 +31,7 @@ impl PackageFormat {
 
 const FRAME: usize = 65536;
 const KIND: &str = "mooseoft.file.mlkem1024.v1";
-const LEGACY_KIND: &str = "mooseoft.file.v1";
 const COLLECTION_KIND: &str = "mooseoft.collection.tar.mlkem1024.v1";
-const LEGACY_COLLECTION: &str = "mooseoft.collection.tar.v1";
 const MAX_AUDIENCE: usize = 32;
 
 #[derive(Clone, Serialize_tuple, Deserialize_tuple)]
@@ -48,30 +46,23 @@ pub struct Audience {
 impl Audience {
     /// A restored device can have a new daily key. The paper recipient must
     /// still match the original signed audience across device generations.
-    pub fn matches_card(&self, card: &Card, legacy: bool) -> Result<bool> {
-        let (reading, recovery) = if legacy {
-            (
-                digest(card.state().reading.as_bytes()),
-                digest(card.state().recovery.as_bytes()),
-            )
-        } else {
-            let [reading, recovery] = card.signed_keys()?;
-            (digest(&reading.bytes()), digest(&recovery.bytes()))
-        };
-        Ok(self.root == card.fingerprint()
+    pub fn matches_card(&self, card: &Card) -> bool {
+        let [reading, recovery] = card.signed_keys();
+        let (reading, recovery) = (digest(&reading.bytes()), digest(&recovery.bytes()));
+        self.root == card.fingerprint()
             && self.recovery == recovery
-            && (self.head != card.head() || self.reading == reading))
+            && (self.head != card.head() || self.reading == reading)
     }
 
-    fn new(card: &Card, retained: bool) -> Result<Self> {
-        let [reading, recovery] = card.signed_keys()?;
-        Ok(Self {
+    fn new(card: &Card, retained: bool) -> Self {
+        let [reading, recovery] = card.signed_keys();
+        Self {
             root: card.fingerprint().into(),
             head: card.head().into(),
             reading: digest(&reading.bytes()),
             recovery: digest(&recovery.bytes()),
             retained,
-        })
+        }
     }
 }
 
@@ -121,14 +112,7 @@ pub struct VerifiedPackage {
 
 impl VerifiedPackage {
     pub fn is_collection(&self) -> bool {
-        matches!(
-            self.manifest.kind.as_str(),
-            COLLECTION_KIND | LEGACY_COLLECTION
-        )
-    }
-
-    pub fn legacy(&self) -> bool {
-        matches!(self.manifest.kind.as_str(), LEGACY_KIND | LEGACY_COLLECTION)
+        self.manifest.kind == COLLECTION_KIND
     }
 
     /// Inspect the payload from the intact, already verified inner framing during rewrap.
@@ -220,17 +204,16 @@ pub fn protect_payload(
     );
     let mut recipients = Vec::new();
     for (card, _) in audience.values() {
-        for key in card.signed_keys()? {
+        for key in card.signed_keys() {
             if !recipients.contains(key) {
                 recipients.push(key.clone());
             }
         }
     }
-    sender.signed_keys()?;
     let audience = audience
         .into_values()
         .map(|(card, retained)| Audience::new(card, retained))
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<Vec<_>>();
     encrypt_signed(&recipients, out, |stream| {
         stream.write_all(PACKAGE_MAGIC_V1)?;
         let mut frames = FrameWriter {
@@ -381,13 +364,7 @@ fn verify_v1_into_staging(
     let sender = Card::verify(&record(&mut source)?)?;
     ensure!(source.read(&mut [0])? == 0, "trailing package data");
     signed_manifest.verify(sender.signing_public_key())?;
-    let legacy = sender.needs_encryption_upgrade();
-    let kinds = if legacy {
-        [LEGACY_KIND, LEGACY_COLLECTION]
-    } else {
-        [KIND, COLLECTION_KIND]
-    };
-    let manifest: Manifest = signed_manifest.payload_for(&kinds)?;
+    let manifest: Manifest = signed_manifest.payload_for(&[KIND, COLLECTION_KIND])?;
     ensure!(
         manifest.sender == sender.fingerprint()
             && manifest.head == sender.head()
@@ -422,7 +399,7 @@ fn verify_v1_into_staging(
         );
         if a.root == manifest.sender {
             ensure!(
-                a.head == sender.head() && a.matches_card(&sender, legacy)?,
+                a.head == sender.head() && a.matches_card(&sender),
                 "invalid sender recipient snapshot"
             );
         }
@@ -458,7 +435,7 @@ mod tests {
             };
             let out = encrypt()?;
             assert_ne!(out, encrypt()?);
-            for key in [&device.signed_reading()?, &owner.signed_reading] {
+            for key in [&device.signed_reading(), &owner.signed_reading] {
                 let mut recovered = Vec::new();
                 let package = verify_into_staging(open_signed(&out[..], key)?, &mut recovered)?;
                 assert_eq!(recovered, data);
@@ -532,7 +509,7 @@ mod tests {
         extra.push(0);
         reject(&extra);
         reject(&inner[..inner.len() - 1]);
-        reject(b"ordinary unframed age plaintext");
+        reject(b"ordinary unframed plaintext");
 
         let prefix = &inner[..8 + 4 + 7 + 4]; // magic, frame, content, end marker
         let mut tail = Cursor::new(&inner[prefix.len()..]);
@@ -560,7 +537,7 @@ mod tests {
                 1 => m.hash = "00".repeat(32),
                 2 => m.name = "../outside".into(),
                 3 => m.signing = other.signing_device_id(),
-                4 => m.audience[0].reading = digest(other.state().reading.as_bytes()),
+                4 => m.audience[0].reading = digest(&other.signed_keys()[0].bytes()),
                 5 => evidence = other.evidence(),
                 _ => m.audience[0].retained = true,
             }

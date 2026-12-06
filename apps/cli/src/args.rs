@@ -64,7 +64,7 @@ pub enum Command {
         /// Open with the paper words in a private prompt.
         #[arg(long)]
         recovery: bool,
-        /// Review sender warnings or earlier age-wrapped signed encryption before export.
+        /// Review sender warnings before export.
         #[arg(long)]
         review: bool,
         /// Re-encrypt the original signed package for the restored device.
@@ -77,18 +77,6 @@ pub enum Command {
         #[arg(long, requires = "protect_for", value_name = "FINGERPRINT", value_parser = mooseoft_app::parse_fingerprint)]
         replacement_authority: Option<String>,
     },
-    /// Unsigned age file encryption and decryption.
-    #[command(subcommand)]
-    Raw(Raw),
-}
-
-#[derive(Args)]
-pub struct Files {
-    /// Input path, or - for stdin.
-    pub input: PathBuf,
-    /// New output path, or - for stdout.
-    #[arg(long)]
-    pub out: PathBuf,
 }
 
 #[derive(Args)]
@@ -117,7 +105,7 @@ pub enum Identity {
         /// Save a personal encrypted copy for the replacement device.
         #[arg(long, requires = "file")]
         out: Option<PathBuf>,
-        /// Review sender warnings or earlier age-wrapped signed encryption during recovery.
+        /// Review sender warnings during recovery.
         #[arg(long, requires = "file")]
         review: bool,
     },
@@ -175,30 +163,6 @@ pub enum Contact {
         /// Retire the entire fingerprint after its recovery words were exposed.
         #[arg(long)]
         exposed_words: bool,
-    },
-}
-
-#[derive(Subcommand)]
-pub enum Raw {
-    /// Encrypt original bytes for post-quantum age recipients (age1pq1…).
-    Encrypt {
-        #[command(flatten)]
-        files: Files,
-        #[arg(long, required = true)]
-        recipient: Vec<String>,
-    },
-    /// Decrypt original bytes without checking a Mooseoft signature.
-    Decrypt {
-        #[command(flatten)]
-        files: Files,
-        #[command(flatten)]
-        staging: Staging,
-        /// Read one native hybrid or classic secret key from an age identity file.
-        #[arg(long, conflicts_with = "recovery")]
-        identity_file: Option<PathBuf>,
-        /// Use the paper-derived recovery key.
-        #[arg(long)]
-        recovery: bool,
     },
 }
 

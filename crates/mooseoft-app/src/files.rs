@@ -4,11 +4,8 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 pub use mooseoft_file::{Collection, CollectionIndex};
-use mooseoft_file::{ENVELOPE_PREFIX, NoMatchingRecipient, encrypt_signed, open_signed};
-use mooseoft_file::{
-    PackageSource, VerifiedPackage, encrypt_hybrid_age, open_age, protect_payload,
-    verify_into_staging,
-};
+use mooseoft_file::{NoMatchingRecipient, encrypt_signed, open_signed};
+use mooseoft_file::{PackageSource, VerifiedPackage, protect_payload, verify_into_staging};
 use mooseoft_identity::recipient;
 use mooseoft_platform::{lock_home, private_stage, publish_directory};
 use std::{
@@ -63,14 +60,12 @@ impl Destination<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnvelopeSuite {
     MlKem1024P384Aes256,
-    LegacyAge,
 }
 
 impl EnvelopeSuite {
     pub fn label(self) -> &'static str {
         match self {
             Self::MlKem1024P384Aes256 => "ML-KEM-1024 + P-384 / AES-256-GCM",
-            Self::LegacyAge => "Earlier signed v1 encryption (age)",
         }
     }
 }
@@ -90,7 +85,7 @@ pub struct Report {
 
 impl Report {
     pub fn requires_review(&self) -> bool {
-        !self.warnings.is_empty() || self.envelope == EnvelopeSuite::LegacyAge
+        !self.warnings.is_empty()
     }
 
     pub fn require_verified(&self) -> Result<()> {
@@ -245,8 +240,7 @@ impl Profile {
 pub struct ReaderIdentity<'a> {
     profile: Option<&'a Profile>,
     reviewer: ReviewIdentity,
-    key: hybrid::Identity,
-    signed_key: Option<recipient::Identity>,
+    key: recipient::Identity,
     max_staging_bytes: u64,
 }
 
@@ -259,17 +253,9 @@ impl<'a> ReaderIdentity<'a> {
                 home: Some(profile.home.clone()),
                 profile_required: true,
                 fingerprint: profile.card.fingerprint().into(),
-                signed_recovery_digest: profile
-                    .card
-                    .signed_keys()
-                    .ok()
-                    .map(|keys| mooseoft_identity::digest(&keys[1].bytes())),
-                recovery_digest: mooseoft_identity::digest(
-                    profile.card.state().recovery.as_bytes(),
-                ),
+                recovery_digest: mooseoft_identity::digest(&profile.card.signed_keys()[1].bytes()),
             },
-            key: device.reading(),
-            signed_key: device.signed_reading().ok(),
+            key: device.signed_reading(),
             max_staging_bytes: DEFAULT_MAX_STAGING_BYTES,
         })
     }
@@ -290,15 +276,11 @@ impl<'a> ReaderIdentity<'a> {
                 home: profile.map(|p| p.home.clone()),
                 profile_required: profile.is_some(),
                 fingerprint,
-                signed_recovery_digest: Some(mooseoft_identity::digest(
-                    &owner.signed_reading.to_public().bytes(),
-                )),
                 recovery_digest: mooseoft_identity::digest(
-                    owner.reading.to_public().to_string().as_bytes(),
+                    &owner.signed_reading.to_public().bytes(),
                 ),
             },
-            key: owner.reading.clone(),
-            signed_key: Some(owner.signed_reading.clone()),
+            key: owner.signed_reading.clone(),
             max_staging_bytes: DEFAULT_MAX_STAGING_BYTES,
         })
     }
@@ -327,44 +309,27 @@ impl<'a> ReaderIdentity<'a> {
         Ok(checked.report)
     }
 
-    fn open_package<'r>(
-        &self,
-        mut source: impl Read + 'r,
-    ) -> Result<(EnvelopeSuite, Box<dyn Read + 'r>)> {
-        let mut prefix = [0; 7];
-        source.read_exact(&mut prefix)?;
-        let source = io::Cursor::new(prefix).chain(source);
-        if &prefix == ENVELOPE_PREFIX {
-            let key = self.signed_key.as_ref().ok_or(FileError::WrongKey)?;
-            let reader = open_signed(source, key).map_err(|error| {
-                if error.is::<NoMatchingRecipient>() {
-                    FileError::WrongKey.into()
-                } else {
-                    error
-                }
-            })?;
-            Ok((EnvelopeSuite::MlKem1024P384Aes256, Box::new(reader)))
-        } else {
-            ensure!(&prefix == b"age-enc", "expected a signed Mooseoft file");
-            Ok((EnvelopeSuite::LegacyAge, Box::new(open(source, &self.key)?)))
-        }
+    fn open_package<R: Read>(&self, source: R) -> Result<impl Read + use<R>> {
+        open_signed(source, &self.key).map_err(|error| {
+            if error.is::<NoMatchingRecipient>() {
+                FileError::WrongKey.into()
+            } else {
+                error
+            }
+        })
     }
 
     /// Keep a completely verified file private while the user reviews the sender and chooses a destination.
     pub fn check_file(&self, source: impl Read) -> Result<CheckedExport> {
         let mut stage = StagingFile::new(self.max_staging_bytes)?;
-        let (envelope, stream) = self.open_package(source)?;
+        let stream = self.open_package(source)?;
         let package = verify_into_staging(stream, &mut stage)?;
-        ensure!(
-            envelope != EnvelopeSuite::LegacyAge || package.legacy(),
-            "signed-file encryption suite mismatch"
-        );
         let mut stage = stage.into_reader()?;
         let collection = package
             .is_collection()
             .then(|| CollectionIndex::read_seekable(&mut stage, package.manifest.length))
             .transpose()?;
-        let report = self.reviewer.assess(&package, envelope)?.0;
+        let report = self.reviewer.assess(&package)?.0;
         Ok(CheckedExport {
             report,
             collection,
@@ -395,20 +360,16 @@ impl<'a> ReaderIdentity<'a> {
         profile.allow_archive_copy()?;
         device.validate(&profile.card)?;
         let mut inner = StagingFile::new(self.max_staging_bytes)?;
-        let (envelope, stream) = self.open_package(source)?;
+        let stream = self.open_package(source)?;
         let archive = ArchiveReader {
             source: stream,
             staging: &mut inner,
         };
         let package = verify_into_staging(archive, io::sink())?;
-        ensure!(
-            envelope != EnvelopeSuite::LegacyAge || package.legacy(),
-            "signed-file encryption suite mismatch"
-        );
         let mut stage = inner.into_reader()?;
         let collection = package.archive_collection(&mut stage)?;
-        let keys = profile.card.signed_keys()?.clone();
-        let report = self.reviewer.assess(&package, envelope)?.0;
+        let keys = profile.card.signed_keys().clone();
+        let report = self.reviewer.assess(&package)?.0;
         Ok(CheckedExport {
             report,
             collection,
@@ -417,7 +378,7 @@ impl<'a> ReaderIdentity<'a> {
             stage,
             archive: Some(ArchiveTarget {
                 keys,
-                reading: device.signed_reading()?,
+                reading: device.signed_reading(),
                 policy: profile.company_policy().cloned(),
             }),
         })
@@ -431,19 +392,15 @@ struct ReviewIdentity {
     profile_required: bool,
     fingerprint: String,
     recovery_digest: String,
-    signed_recovery_digest: Option<String>,
 }
 
 impl ReviewIdentity {
-    fn assess(
-        &self,
-        package: &VerifiedPackage,
-        envelope: EnvelopeSuite,
-    ) -> Result<(Report, Option<File>)> {
+    fn assess(&self, package: &VerifiedPackage) -> Result<(Report, Option<File>)> {
         // Contact imports and branch confirmations take this same lock.
         let (current, guard) = match self.home.as_deref() {
             Some(home)
-                if self.profile_required || Profile::find(home, &self.fingerprint)?.is_some() =>
+                if self.profile_required
+                    || Profile::find_for_recovery(home, &self.fingerprint)?.is_some() =>
             {
                 let guard = lock_home(home)?;
                 (
@@ -458,12 +415,7 @@ impl ReviewIdentity {
             .role(&self.fingerprint)
             .ok_or(FileError::WrongAudience)?;
         ensure!(
-            Some(role.recovery.as_str())
-                == if package.legacy() {
-                    Some(self.recovery_digest.as_str())
-                } else {
-                    self.signed_recovery_digest.as_deref()
-                },
+            role.recovery == self.recovery_digest,
             "incorrect signed recovery recipient"
         );
         if let (Some(profile), Some(guard)) = (profile, guard.as_ref()) {
@@ -471,7 +423,7 @@ impl ReviewIdentity {
             // Only a matching membership can attest the archived daily key.
             if role.head == profile.card.head() {
                 ensure!(
-                    role.matches_card(&profile.card, package.legacy())?,
+                    role.matches_card(&profile.card),
                     "incorrect signed account reading recipient"
                 );
             }
@@ -529,7 +481,7 @@ impl ReviewIdentity {
         }
         Ok((
             Report {
-                envelope,
+                envelope: EnvelopeSuite::MlKem1024P384Aes256,
                 name: package.manifest.name.clone(),
                 length: package.manifest.length,
                 fingerprint: sender.fingerprint().into(),
@@ -657,7 +609,7 @@ impl CheckedExport {
             "select the new identity in the same profile folder"
         );
         review(&self.report)?;
-        let (current, guard) = self.reviewer.assess(&self.package, self.report.envelope)?;
+        let (current, guard) = self.reviewer.assess(&self.package)?;
         if current != self.report {
             self.report = current;
             return Err(FileError::ReviewChanged.into());
@@ -686,7 +638,7 @@ impl CheckedExport {
         );
         device.validate(&target.card)?;
         ensure!(
-            mooseoft_identity::digest(target.card.state().recovery.as_bytes())
+            mooseoft_identity::digest(&target.card.signed_keys()[1].bytes())
                 != self.reviewer.recovery_digest,
             "the new identity must have independent recovery words"
         );
@@ -709,7 +661,7 @@ impl CheckedExport {
                 false,
             )?;
             out.rewind()?;
-            verify_into_staging(open_signed(out, &device.signed_reading()?)?, io::sink())?;
+            verify_into_staging(open_signed(out, &device.signed_reading())?, io::sink())?;
             if let Some(policy) = target.company_policy() {
                 target.resolve_company_recipient(policy, &target.signing_contacts()?)?;
             }
@@ -733,7 +685,7 @@ impl CheckedExport {
             _ => {}
         }
         review(&self.report)?;
-        let (current, guard) = self.reviewer.assess(&self.package, self.report.envelope)?;
+        let (current, guard) = self.reviewer.assess(&self.package)?;
         if current != self.report {
             self.report = current;
             return Err(FileError::ReviewChanged.into());
@@ -748,7 +700,7 @@ impl CheckedExport {
             let current = Profile::load_locked(home, &self.reviewer.fingerprint)?;
             current.allow_archive_copy()?;
             ensure!(
-                current.card.signed_keys()? == &archive.keys,
+                current.card.signed_keys() == &archive.keys,
                 "device changed during recovery; reopen the archive"
             );
             ensure!(
@@ -762,13 +714,12 @@ impl CheckedExport {
                 let authorized = self
                     .package
                     .role(company.fingerprint())
-                    .map(|r| r.matches_card(&company, self.package.legacy()))
-                    .transpose()?;
+                    .is_some_and(|r| r.matches_card(&company));
                 ensure!(
-                    authorized == Some(true),
+                    authorized,
                     "the original signature does not authorize company recovery; export the reviewed contents and protect them as a new company archive"
                 );
-                for key in company.signed_keys()? {
+                for key in company.signed_keys() {
                     if !keys.contains(key) {
                         keys.push(key.clone());
                     }
@@ -883,71 +834,4 @@ impl<R: Read, W: Write> Read for ArchiveReader<R, W> {
         self.staging.write_all(&buf[..n])?;
         Ok(n)
     }
-}
-
-fn open<R: Read>(source: R, key: &dyn AgeIdentity) -> Result<impl Read + use<R>> {
-    open_age(source, key).map_err(|e| match e.downcast_ref::<age::DecryptError>() {
-        Some(age::DecryptError::NoMatchingKeys) => FileError::WrongKey.into(),
-        _ => e,
-    })
-}
-
-pub fn raw_encrypt(
-    mut source: impl Read,
-    out: Destination<'_>,
-    recipients: &[String],
-) -> Result<()> {
-    let keys = recipients.iter().map(|recipient| {
-        recipient.parse::<hybrid::Recipient>().map_err(|_| anyhow::anyhow!(
-            "Use a post-quantum age recipient starting with age1pq1. Ask the recipient for a new address."
-        ))
-    }).collect::<Result<Vec<_>>>()?;
-    out.write(0, |w| {
-        encrypt_hybrid_age(&keys, w, |stream| Ok(io::copy(&mut source, stream)?))
-    })?;
-    Ok(())
-}
-
-pub fn raw_decrypt(source: impl Read, out: Destination<'_>, key: &dyn AgeIdentity) -> Result<()> {
-    raw_decrypt_with_limit(source, out, key, DEFAULT_MAX_STAGING_BYTES)
-}
-
-pub fn raw_decrypt_with_limit(
-    source: impl Read,
-    out: Destination<'_>,
-    key: &dyn AgeIdentity,
-    max_staging_bytes: u64,
-) -> Result<()> {
-    let mut stage = StagingFile::new(max_staging_bytes)?;
-    io::copy(&mut open(source, key)?, &mut stage)?;
-    let mut stage = stage.into_reader()?;
-    out.write(stage.metadata()?.len(), |w| Ok(io::copy(&mut stage, w)?))?;
-    Ok(())
-}
-
-pub fn read_age_identity(path: &Path) -> Result<Box<dyn AgeIdentity>> {
-    let bytes = zeroize::Zeroizing::new(bounded_read(File::open(path)?, 8192)?);
-    let mut lines = std::str::from_utf8(&bytes)?
-        .lines()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.starts_with('#'));
-    let encoded = lines.next().context("missing age identity")?;
-    let key: Box<dyn AgeIdentity> = if encoded.starts_with("AGE-SECRET-KEY-PQ-1") {
-        Box::new(
-            encoded
-                .parse::<hybrid::Identity>()
-                .map_err(anyhow::Error::msg)?,
-        )
-    } else {
-        Box::new(
-            encoded
-                .parse::<x25519::Identity>()
-                .map_err(anyhow::Error::msg)?,
-        )
-    };
-    ensure!(
-        lines.next().is_none(),
-        "expected a single native age identity"
-    );
-    Ok(key)
 }

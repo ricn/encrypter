@@ -6,7 +6,7 @@ The binary prefix is ASCII `MOOSECT`, envelope version byte `01`, suite byte `01
 
 Immediately after the slots comes a Tink-compatible AES256_GCM_HKDF_4KB stream. Its input key is the 32-byte file key. Its associated data is the binary SHA-256 digest of every preceding byte, from the magic through the last slot. The 40-byte stream header contains its one-byte size, 32 random salt bytes and a random seven-byte nonce prefix. HKDF-SHA256 derives a 32-byte AES key. Each segment uses a 16-byte GCM tag, empty segment AAD and the nonce `prefix || uint32_be(index) || final_flag`. Indices start at zero. The flag is one for the final segment and zero elsewhere. The stream header counts toward the first 4,096-byte segment. Later nonfinal segments occupy 4,096 bytes. The counter must never wrap. An empty stream has one final authenticated segment. Readers authenticate through EOF. [Tink streaming AEAD specification](https://developers.google.com/tink/streaming-aead/aes_gcm_hkdf_streaming)
 
-Plain age uses its standard wire format in the explicit raw workflow. The signed reader also recognizes the pre-production age-wrapped v1 file and collection formats. Only historical membership and manifest types are valid inside age. The report records the outer suite detected on input. Export from the age envelope requires explicit review, including for a trusted sender. Rewrapping an authorized historical archive produces the current envelope and preserves the original signed evidence.
+Readers require the signed envelope and the ML-KEM-1024 file or collection manifest. Rewrapping an authorized archive preserves the original signed evidence.
 
 ## Signed payload
 
@@ -62,12 +62,7 @@ The public recovery fixture opens the following archives.
 | --- | --- |
 | [signed-v1.moose](../../testdata/packages/signed-v1.moose) | Current signed envelope containing `message.txt` |
 | [collection-v1.moose](../../testdata/packages/collection-v1.moose) | Current signed collection containing `message.txt` |
-| [go-age-v1.age](../../testdata/age/go-age-v1.age) | Raw hybrid ciphertext emitted by the Go age 1.3.2 CLI |
-| [signed-v1.moose.age](../../testdata/packages/signed-v1.moose.age) | Signed content from a separate test sender for the public recovery identity, with sender-copy and recipient roles |
-| [trusted-sender-v1.moose.age](../../testdata/packages/trusted-sender-v1.moose.age) | Earlier writer’s self-addressed archive for the public legacy profile. Its verified sender still requires review of the age encryption. |
 
-The earlier signed age archive exercises an unfamiliar sender. These fixtures are permanent read-compatibility inputs. [Original bytes](../../testdata/age/message.txt) · [Recovery vector and public recipient](../../testdata/identity/recovery-v1.json) · [Identity and COSE encoding](identity-v1.md)
+Both archives use membership v2 and can be opened with the public recovery words. [Original bytes](../../testdata/packages/message.txt) · [Recovery vector](../../testdata/identity/recovery-v1.json) · [Identity and COSE encoding](identity-v1.md)
 
-The CLI-produced [collection fixture](../../testdata/packages/collection-v1.moose.age) uses the same public recovery words. It contains `Letter.txt` (the seven bytes `Hello!\n`), `Photos/Summer/photo.bin` (bytes 0 through 255), and the empty `Photos/Summer/Empty/` directory. The desktop recovery test opens it in a fresh profile folder.
-
-The first seven inner bytes identify the package family, and the eighth selects its framing version. The reader rejects unknown versions before processing content frames. The signed manifest selects file or collection semantics. The outer envelope version and suite have independent selectors. A retained Ed25519 prototype archive exercises rejection of an unsupported signature suite even when the framing version matches.
+The first seven inner bytes identify the package family, and the eighth selects its framing version. The reader rejects unknown versions before processing content frames. The signed manifest selects file or collection semantics. The outer envelope version and suite have independent selectors.

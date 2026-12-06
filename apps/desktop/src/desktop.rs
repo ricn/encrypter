@@ -14,8 +14,6 @@ pub enum Mode {
     Share,
     Open,
     Archive,
-    RawEncrypt,
-    RawDecrypt,
 }
 impl Mode {
     pub fn title(self) -> &'static str {
@@ -24,8 +22,6 @@ impl Mode {
             Self::Share => "Prepare files to share",
             Self::Open => "Open a protected file",
             Self::Archive => "Recover a protected copy",
-            Self::RawEncrypt => "Encrypt a plain age file",
-            Self::RawDecrypt => "Open a plain age file",
         }
     }
 }
@@ -44,7 +40,6 @@ pub enum Screen {
     IssuePolicy,
     Create,
     Restore,
-    Upgrade,
     Backup,
     Confirm,
     File(Mode),
@@ -56,7 +51,6 @@ pub enum Screen {
 pub enum KeySource {
     Device,
     Paper,
-    External,
 }
 pub struct Draft {
     pub paths: Vec<PathBuf>,
@@ -64,7 +58,6 @@ pub struct Draft {
     pub collection: Option<std::sync::Arc<core::Collection>>,
     pub page: usize,
     pub show_contents: bool,
-    pub key_file: Option<PathBuf>,
     pub recipients: BTreeSet<String>,
     pub retained: bool,
     pub key: KeySource,
@@ -78,7 +71,6 @@ impl Default for Draft {
             collection: None,
             page: 0,
             show_contents: false,
-            key_file: None,
             recipients: BTreeSet::new(),
             retained: true,
             key: KeySource::Device,
@@ -241,11 +233,7 @@ impl Desktop {
             self.info = None;
             if !matches!(
                 self.screen,
-                Screen::Create
-                    | Screen::Restore
-                    | Screen::Upgrade
-                    | Screen::Backup
-                    | Screen::Confirm
+                Screen::Create | Screen::Restore | Screen::Backup | Screen::Confirm
             ) {
                 self.fields.remove("pass");
                 self.fields.remove("card-pass");
