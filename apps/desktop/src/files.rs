@@ -7,7 +7,6 @@ use std::{
     io::{self, Read, Seek},
     path::PathBuf,
 };
-use zeroize::Zeroizing;
 
 pub fn open_regular(path: &std::path::Path) -> Result<File> {
     let mut options = File::options();
@@ -45,31 +44,20 @@ impl Source {
         Ok(self.progress.reader(reader))
     }
 }
+enum PaperKey {
+    Restored(std::sync::Arc<Recovery>),
+    Words(bip39::Mnemonic),
+}
+
 enum FileKey {
     Device(Box<Profile>),
     Paper {
-        owner: Option<std::sync::Arc<Recovery>>,
-        words: Zeroizing<String>,
+        key: PaperKey,
         home: Option<PathBuf>,
         expected: Option<String>,
     },
 }
 impl FileKey {
-    fn owner(
-        owner: Option<std::sync::Arc<Recovery>>,
-        words: &str,
-        expected: Option<&str>,
-    ) -> Result<std::sync::Arc<Recovery>> {
-        let owner = match owner {
-            Some(owner) => owner,
-            None => std::sync::Arc::new(Recovery::from_paper(words)?),
-        };
-        ensure!(
-            expected.is_none_or(|id| id == owner.fingerprint()),
-            "These words belong to a different identity."
-        );
-        Ok(owner)
-    }
     fn check(
         self,
         source: Source,
@@ -81,12 +69,18 @@ impl FileKey {
                 ReaderIdentity::daily(&p, &p.unlock(pass)?)?.check_file(source.open()?)
             }
             Self::Paper {
-                owner,
-                words,
+                key,
                 home,
                 expected,
             } => {
-                let owner = Self::owner(owner, &words, expected.as_deref())?;
+                let owner = match key {
+                    PaperKey::Restored(owner) => owner,
+                    PaperKey::Words(words) => std::sync::Arc::new(Recovery::derive(&words)?),
+                };
+                ensure!(
+                    expected.is_none_or(|id| id == owner.fingerprint()),
+                    "These words belong to a different identity."
+                );
                 let profile = home
                     .as_deref()
                     .map(|h| Profile::find_for_recovery(h, &owner.fingerprint()))
@@ -108,12 +102,21 @@ impl FileKey {
 }
 
 impl Desktop {
-    fn file_key(&mut self, cx: &Context<Self>) -> Result<FileKey> {
+    fn file_key(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<Option<FileKey>> {
         match self.draft.key {
-            KeySource::Device => Ok(FileKey::Device(Box::new(self.active_profile()?))),
-            KeySource::Paper => Ok(FileKey::Paper {
-                words: Zeroizing::new(self.value("words", cx)),
-                owner: self.restored.as_ref().map(|(owner, _)| owner.clone()),
+            KeySource::Device => Ok(Some(FileKey::Device(Box::new(self.active_profile()?)))),
+            KeySource::Paper => Ok(Some(FileKey::Paper {
+                key: if let Some((owner, _)) = &self.restored {
+                    PaperKey::Restored(owner.clone())
+                } else {
+                    let Some(words) = self
+                        .recovery_words(w, cx)
+                        .update(cx, |entry, cx| entry.phrase(w, cx))
+                    else {
+                        return Ok(None);
+                    };
+                    PaperKey::Words(words)
+                },
                 home: self.home.clone(),
                 expected: if self.mode == Mode::Archive {
                     self.active
@@ -122,7 +125,7 @@ impl Desktop {
                 } else {
                     self.expected_paper_identity.clone()
                 },
-            }),
+            })),
         }
     }
     pub fn file_action(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -144,7 +147,9 @@ impl Desktop {
             );
         }
         if matches!(mode, Mode::Open | Mode::Archive) {
-            let key = self.file_key(cx)?;
+            let Some(key) = self.file_key(w, cx)? else {
+                return Ok(());
+            };
             let pass = self.pass(cx);
             let source = self.read_source(
                 self.draft.file.as_ref().map(File::try_clone).transpose()?,
@@ -174,7 +179,7 @@ impl Desktop {
                     v.draft.show_contents = false;
                     v.staged = Some(file);
                     v.screen = Screen::Review;
-                    v.fields.remove("words");
+                    v.paper = None;
                     v.fields.remove("pass");
                     v.public_details = false;
                 },

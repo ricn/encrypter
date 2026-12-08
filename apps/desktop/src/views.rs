@@ -73,7 +73,7 @@ impl Desktop {
             } else {
                 None
             };
-            v.fields.clear();
+            v.clear_fields();
             v.error = None;
             v.screen = to;
             cx.notify();

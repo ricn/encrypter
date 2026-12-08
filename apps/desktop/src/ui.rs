@@ -121,7 +121,11 @@ pub fn symbol(icon: impl Into<Icon>, color: u32) -> Icon {
     Icon::new(icon).text_color(rgb(color))
 }
 pub fn secret_field(label: impl Into<SharedString>, state: &Entity<InputState>) -> Div {
-    field(label, state)
+    private_inputs(field(label, state))
+}
+
+pub fn private_inputs(container: Div) -> Div {
+    container
         .capture_action(|_: &gpui_component::input::Copy, _, cx| cx.stop_propagation())
         .capture_action(|_: &gpui_component::input::Cut, _, cx| cx.stop_propagation())
 }

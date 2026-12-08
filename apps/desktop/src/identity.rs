@@ -46,7 +46,6 @@ impl Desktop {
         let create = self.screen == Screen::Create;
         let expected = self.expected_paper_identity.clone();
         let lost = self.value("lost-device", cx);
-        let words = Zeroizing::new(self.value("words", cx));
         let result = || -> Result<Option<SecretString>> {
             ensure!(!name.is_empty(), "Enter the name your contacts will see.");
             core::check_name(&name).map_err(|_| anyhow::anyhow!(
@@ -69,15 +68,29 @@ impl Desktop {
                 return;
             }
         };
+        let words = if create {
+            None
+        } else {
+            let Some(words) = self
+                .recovery_words(w, cx)
+                .update(cx, |entry, cx| entry.phrase(w, cx))
+            else {
+                return;
+            };
+            Some(words)
+        };
         self.job(
             "Preparing your identity…",
             w,
             cx,
             move || {
-                let phrase = create.then(core::new_phrase).transpose()?;
-                let owner = match &phrase {
-                    Some(words) => Recovery::derive_version(words, core::CURRENT_PAPER_VERSION)?,
-                    None => Recovery::from_paper(&words)?,
+                let (phrase, owner) = match words {
+                    Some(words) => (None, Recovery::derive(&words)?),
+                    None => {
+                        let phrase = core::new_phrase()?;
+                        let owner = Recovery::derive_version(&phrase, core::CURRENT_PAPER_VERSION)?;
+                        (Some(phrase), owner)
+                    }
                 };
                 if !create && let Some(id) = expected {
                     ensure!(id == owner.fingerprint(), "These recovery words belong to a different identity. Check the paper backup.");
@@ -95,7 +108,7 @@ impl Desktop {
             },
             move |v, enrollment, _, _| {
                 v.enrollment = Some(enrollment);
-                v.fields.clear();
+                v.clear_fields();
                 v.screen = if create { Screen::Backup } else { Screen::Confirm };
             },
         );
@@ -157,7 +170,7 @@ impl Desktop {
             v.active = Some(profile.card.fingerprint().to_string());
             v.expected_paper_identity = None;
             let draft = v.return_to.take();
-            v.fields.clear();
+            v.clear_fields();
             v.refresh();
             let recovered = enrollment.words.is_none();
             if let Some(mode) = draft.or(recovered.then_some(Mode::Archive)) {
@@ -185,7 +198,7 @@ impl Desktop {
             .ghost()
             .on_click(cx.listener(|v, _, w, cx| {
                 if let Some(mode) = v.return_to.take() {
-                    v.fields.clear();
+                    v.clear_fields();
                     v.enrollment = None;
                     v.vault = false;
                     v.error = None;
@@ -234,18 +247,7 @@ impl Desktop {
                 &self.input("name", "Full name or business name", false, w, cx),
             ));
             if !create {
-                form = form.child(secret_field(
-                    "24 recovery words, in order",
-                    &self.input(
-                        "words",
-                        "24 English words, optionally prefixed with v1:",
-                        true,
-                        w,
-                        cx,
-                    ),
-                ));
-            }
-            if !create {
+                form = form.child(self.recovery_words(w, cx));
                 form = form.child(field("Lost device code (optional)", &self.input("lost-device", "From a saved card or a verified contact", false, w, cx)))
                     .child(note("Including the old code lets your next contact card retire that device wherever the card is imported."));
             }
@@ -405,7 +407,7 @@ impl Desktop {
                 .when(create, |row| {
                     row.child(button("review-words", "Review recovery words").on_click(
                         cx.listener(|v, _, _, cx| {
-                            v.fields.clear();
+                            v.clear_fields();
                             v.error = None;
                             v.screen = Screen::Backup;
                             cx.notify();
@@ -757,7 +759,7 @@ impl Desktop {
                                     v.public_details = false;
                                     v.error = None;
                                     v.info = None;
-                                    v.fields.clear();
+                                    v.clear_fields();
                                     v.refresh();
                                     cx.notify();
                                 })),

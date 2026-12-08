@@ -42,6 +42,23 @@ fn set_field(view: &Entity<Desktop>, cx: &mut VisualTestContext, key: &'static s
     });
 }
 
+fn paste_words(view: &Entity<Desktop>, cx: &mut VisualTestContext, index: usize, text: &str) {
+    cx.update(|w, cx| {
+        let input = view
+            .read(cx)
+            .paper
+            .as_ref()
+            .expect("recovery grid rendered")
+            .read(cx)
+            .inputs[index]
+            .clone();
+        input.update(cx, |s, cx| s.focus(w, cx));
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+    });
+    cx.dispatch_action(gpui_component::input::Paste);
+    cx.run_until_parked();
+}
+
 #[gpui::test]
 fn about_copies_build_details_and_preserves_the_open_file(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -125,16 +142,14 @@ fn signed_fixture_requires_review_and_exports_the_checked_bytes(cx: &mut TestApp
     };
     let (view, cx) = desk(cx, launch);
     cx.simulate_resize(size(px(900.), px(670.)));
-    cx.update(|w, cx| {
+    cx.update(|_, cx| {
         view.update(cx, |v, cx| {
             v.draft.key = KeySource::Paper;
-            let words = v.input("words", "", true, w, cx);
-            let fixture = format!("{}art", "abandon ".repeat(23));
-            words.update(cx, |s, cx| s.set_value(fixture, w, cx));
             cx.notify();
         })
     });
     cx.run_until_parked();
+    paste_words(&view, cx, 0, &format!("{}art", "abandon ".repeat(23)));
     click(cx, "file-action");
     cx.update(|_, cx| {
         let v = view.read(cx);
@@ -191,7 +206,7 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     });
     cx.run_until_parked();
     set_field(&view, cx, "name", "Restored identity");
-    set_field(&view, cx, "words", &format!("{}art", "abandon ".repeat(23)));
+    paste_words(&view, cx, 0, &format!("{}art", "abandon ".repeat(23)));
     set_field(&view, cx, "pass", "temporary fixture vault");
     set_field(&view, cx, "repeat", "temporary fixture vault");
     click(cx, "enrollment-next");
@@ -606,7 +621,7 @@ fn restoring_during_protection_resumes_the_original_file(tcx: &mut TestAppContex
     });
     cx.run_until_parked();
     set_field(&view, cx, "name", "Alice");
-    set_field(&view, cx, "words", &core::new_phrase().unwrap().to_string());
+    paste_words(&view, cx, 0, &core::new_phrase().unwrap().to_string());
     set_field(&view, cx, "pass", "vault test");
     set_field(&view, cx, "repeat", "vault test");
     click(cx, "enrollment-next");
@@ -796,7 +811,7 @@ fn desktop_opens_a_cli_collection_using_only_paper(cx: &mut TestAppContext) {
         })
     });
     cx.run_until_parked();
-    set_field(&view, cx, "words", &format!("{}art", "abandon ".repeat(23)));
+    paste_words(&view, cx, 0, &format!("{}art", "abandon ".repeat(23)));
     click(cx, "file-action");
     cx.update(|_, cx| {
         let v = view.read(cx);
@@ -885,9 +900,10 @@ fn paper_entry_keeps_copy_and_cut_off_the_clipboard(cx: &mut TestAppContext) {
     );
     cx.update(|w, cx| desk.update(cx, |v, cx| v.navigate(Screen::Restore, w, cx)));
     cx.run_until_parked();
-    set_field(&desk, cx, "words", "paper test");
+    paste_words(&desk, cx, 0, "test");
+    click(cx, "toggle-recovery-words");
     cx.update(|w, cx| {
-        desk.read(cx).fields["words"]
+        desk.read(cx).paper.as_ref().unwrap().read(cx).inputs[0]
             .clone()
             .update(cx, |field, cx| field.focus(w, cx));
         cx.write_to_clipboard(ClipboardItem::new_string("previous".into()));
@@ -903,7 +919,119 @@ fn paper_entry_keeps_copy_and_cut_off_the_clipboard(cx: &mut TestAppContext) {
                 .as_deref(),
             Some("previous")
         );
-        assert_eq!(desk.read(cx).value("words", cx), "paper test");
+        assert_eq!(
+            desk.read(cx).paper.as_ref().unwrap().read(cx).inputs[0]
+                .read(cx)
+                .value()
+                .as_str(),
+            "test"
+        );
+    });
+}
+
+#[gpui::test]
+fn recovery_word_grid_keeps_paper_order_and_validates_entry(cx: &mut TestAppContext) {
+    use gpui::Focusable;
+    let dir = tempfile::tempdir().unwrap();
+    let (desk, cx) = desk(
+        cx,
+        Launch {
+            home: Some(dir.path().into()),
+            file: None,
+            identity: None,
+            stdout: false,
+        },
+    );
+    cx.update(|w, cx| desk.update(cx, |v, cx| v.navigate(Screen::Restore, w, cx)));
+
+    for (width, columns) in [(570., 3), (1010., 4)] {
+        cx.simulate_resize(size(px(width), px(1000.)));
+        cx.run_until_parked();
+        let first = cx.debug_bounds("recovery-word-1").unwrap();
+        let row_end = cx
+            .debug_bounds(if columns == 3 {
+                "recovery-word-3"
+            } else {
+                "recovery-word-4"
+            })
+            .unwrap();
+        let next = cx
+            .debug_bounds(if columns == 3 {
+                "recovery-word-4"
+            } else {
+                "recovery-word-5"
+            })
+            .unwrap();
+        let last = cx.debug_bounds("recovery-word-24").unwrap();
+        assert_eq!(first.top(), row_end.top());
+        assert_eq!(first.left(), next.left());
+        assert!(next.top() >= first.bottom() && last.right() <= px(width));
+        assert!(first.size.width >= px(100.) && first.size.height >= px(28.));
+    }
+    let inputs = cx.update(|_, cx| {
+        desk.read(cx)
+            .paper
+            .as_ref()
+            .unwrap()
+            .read(cx)
+            .inputs
+            .clone()
+    });
+    let focused = |cx: &mut VisualTestContext, i: usize| {
+        cx.update(|w, cx| inputs[i].read(cx).focus_handle(cx).is_focused(w))
+    };
+    set_field(&desk, cx, "name", "Restore test");
+    click(cx, "recovery-word-1");
+    cx.simulate_keystrokes("a b a n d o n tab");
+    assert!(focused(cx, 1));
+    click(cx, "enrollment-next");
+    assert!(focused(cx, 1));
+    assert!(cx.debug_bounds("recovery-word-error").is_some());
+
+    paste_words(&desk, cx, 1, "misspelled");
+    click(cx, "enrollment-next");
+    assert!(focused(cx, 1));
+    assert!(cx.debug_bounds("recovery-word-error").is_some());
+    cx.simulate_keystrokes("shift-tab");
+    assert!(focused(cx, 0));
+
+    let words = core::new_phrase().unwrap();
+    let backup = format!(
+        "v1:\r\n{}",
+        words.words().collect::<Vec<_>>().join("  \n\t")
+    );
+    paste_words(&desk, cx, 0, &backup);
+    cx.update(|_, cx| {
+        for (field, word) in inputs.iter().zip(words.words()) {
+            assert_eq!(field.read(cx).value().as_str(), word);
+        }
+    });
+    for (index, bad) in [
+        (0, backup.replace("v1:", "v99:")),
+        (0, format!("{backup} more")),
+        (23, "two words".to_owned()),
+    ] {
+        paste_words(&desk, cx, index, &bad);
+        assert!(cx.debug_bounds("recovery-word-error").is_some());
+        click(cx, "enrollment-next");
+        assert!(focused(cx, index));
+        cx.update(|_, cx| assert!(desk.read(cx).enrollment.is_none()));
+        cx.update(|_, cx| {
+            for (field, expected) in inputs.iter().zip(words.words()) {
+                assert_eq!(field.read(cx).value().as_str(), expected);
+            }
+        });
+    }
+
+    paste_words(&desk, cx, 0, &"abandon ".repeat(24));
+    click(cx, "enrollment-next");
+    assert!(cx.debug_bounds("recovery-word-error").is_some());
+    cx.update(|_, cx| assert!(desk.read(cx).enrollment.is_none()));
+    paste_words(&desk, cx, 0, &backup);
+    click(cx, "enrollment-next");
+    cx.update(|_, cx| {
+        assert!(desk.read(cx).screen == Screen::Confirm);
+        assert!(desk.read(cx).paper.is_none());
     });
 }
 
@@ -985,7 +1113,7 @@ fn restore_never_overwrites_an_existing_vault(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     set_field(&view, cx, "name", "Replacement");
-    set_field(&view, cx, "words", &words);
+    paste_words(&view, cx, 0, &words);
     set_field(&view, cx, "pass", "public fixture");
     set_field(&view, cx, "repeat", "public fixture");
     click(cx, "enrollment-next");
@@ -1115,7 +1243,7 @@ fn offline_company_policy_cross_client_recovery(tcx: &mut TestAppContext) {
         })
     });
     cx.run_until_parked();
-    set_field(&view, cx, "words", &words);
+    paste_words(&view, cx, 0, &words);
     click(cx, "file-action");
     let restored = dir.path().join("restored-desktop");
     click(cx, "review-save");
@@ -1179,7 +1307,7 @@ fn protect_for_a_fresh_identity_after_retiring_the_policy_issuer(tcx: &mut TestA
         })
     });
     cx.run_until_parked();
-    set_field(&view, cx, "words", &words);
+    paste_words(&view, cx, 0, &words);
     click(cx, "file-action");
     click(cx, "protect-copy");
     cx.update(|_, cx| {

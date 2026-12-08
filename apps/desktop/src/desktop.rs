@@ -93,6 +93,7 @@ pub struct Desktop {
     pub selected_person: Option<String>,
     pub draft: Draft,
     pub fields: BTreeMap<&'static str, Entity<InputState>>,
+    pub(crate) paper: Option<Entity<crate::recovery_words::RecoveryWords>>,
     pub focus: FocusHandle,
     pub error: Option<String>,
     pub info: Option<String>,
@@ -141,6 +142,7 @@ impl Desktop {
             selected_person: None,
             draft: Draft::default(),
             fields: BTreeMap::new(),
+            paper: None,
             focus: cx.focus_handle(),
             profile_error: error,
             error: None,
@@ -343,7 +345,7 @@ impl Desktop {
         self.exposed_predecessor = None;
         self.receipt = None;
         self.vault = false;
-        self.fields.clear();
+        self.clear_fields();
         self.return_to = None;
         self.selected_person = None;
         self.public_details = false;
@@ -360,6 +362,10 @@ impl Desktop {
         self.refresh();
         w.focus(&self.focus);
         cx.notify();
+    }
+    pub(crate) fn clear_fields(&mut self) {
+        self.fields.clear();
+        self.paper = None;
     }
     pub fn value(&self, key: &str, cx: &App) -> String {
         self.fields
@@ -655,7 +661,7 @@ impl Desktop {
         }
     }
     pub fn completed(&mut self, title: &str, message: String, path: Option<PathBuf>) {
-        self.fields.clear();
+        self.clear_fields();
         self.restored = None;
         self.enrollment = None;
         self.staged = None;

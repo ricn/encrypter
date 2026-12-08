@@ -13,6 +13,7 @@ mod identity;
 mod output;
 mod policy;
 mod progress;
+mod recovery_words;
 mod ui;
 mod views;
 mod workspace;

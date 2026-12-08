@@ -148,6 +148,8 @@ Collections require a version of Mooseoft that supports the signed tar payload. 
 
 ## Recover from paper
 
+In Desktop, choose **Recover from paper** and enter one word in each numbered box. Press Tab to move to the next word. You can also paste all 24 words into box 1, separated by spaces or line breaks, with or without the printed `v1:` prefix. Words stay hidden unless you choose **Show words**.
+
 On a clean installation, recover the identity and a personal encrypted copy in one session.
 
 ```sh

@@ -263,8 +263,11 @@ impl Desktop {
             ] {
                 keys = keys.child(segment(label, label, self.draft.key == key).on_click(
                     cx.listener(move |v, _, _, cx| {
+                        if v.draft.key == key {
+                            return;
+                        }
                         v.draft.key = key;
-                        v.fields.remove("words");
+                        v.paper = None;
                         v.fields.remove("pass");
                         v.error = None;
                         cx.notify();
@@ -420,18 +423,7 @@ impl Desktop {
             );
         }
         if self.draft.key == KeySource::Paper && self.restored.is_none() {
-            let input = self.input(
-                "words",
-                "24 English words in order, separated by spaces",
-                true,
-                w,
-                cx,
-            );
-            body = body.child(
-                section()
-                    .child(secret_field("Paper recovery words", &input))
-                    .child(note("Enter the paper words. If a version is printed, prefix the words with that version and a colon, for example v1:.")),
-            );
+            body = body.child(section().child(self.recovery_words(w, cx)));
         }
         if needs_profile || mode == Mode::Archive {
             body = body.children(self.vault_input(w, cx));
