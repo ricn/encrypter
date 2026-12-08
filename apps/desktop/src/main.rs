@@ -27,7 +27,7 @@ use std::{path::PathBuf, process::ExitCode, sync::Arc};
 #[derive(Parser, Clone)]
 #[command(version, about = "Mooseoft's offline desktop file workspace")]
 struct Launch {
-    /// Open a signed file, or use - to read the next file operation from stdin.
+    /// Decrypt a signed file, or use - to read the next file operation from stdin.
     file: Option<PathBuf>,
     /// Use a different local profile directory.
     #[arg(long, env = "MOOSEOFT_HOME")]
@@ -94,9 +94,9 @@ fn main() -> ExitCode {
             Menu {
                 name: "File".into(),
                 items: vec![
-                    MenuItem::action("Protect a file", ProtectFile),
+                    MenuItem::action("Encrypt a file", ProtectFile),
                     MenuItem::action("Prepare a file to share", PrepareShare),
-                    MenuItem::action("Open protected file…", OpenProtected),
+                    MenuItem::action("Decrypt a file…", OpenProtected),
                     MenuItem::separator(),
                     MenuItem::action("Check selected file and sender", CheckSelected),
                     MenuItem::action("Read sender report…", SenderReport),

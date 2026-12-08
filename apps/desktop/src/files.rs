@@ -96,7 +96,7 @@ impl FileKey {
                     .with_recovery_home(home.as_deref());
                 if archive {
                     let profile = profile.as_ref().context(
-                        "Restore this identity on this computer before preparing a protected copy.",
+                        "Restore this identity on this computer before preparing an encrypted copy.",
                     )?;
                     reader.check_archive(source.open()?, &profile.unlock(pass)?)
                 } else {
@@ -164,7 +164,7 @@ impl Desktop {
                     let checked = key.check(source, pass, mode == Mode::Archive)?;
                     ensure!(
                         !(stdout && mode != Mode::Archive && checked.collection().is_some()),
-                        "Open this collection without --stdout to save it to a new folder."
+                        "Decrypt this collection without --stdout to save it to a new folder."
                     );
                     Ok(checked)
                 },
@@ -211,7 +211,7 @@ impl Desktop {
         let pass = self.pass(cx);
         ensure!(
             matches!(mode, Mode::Protect | Mode::Share),
-            "Open and review this signed file first."
+            "Decrypt and review this signed file first."
         );
         let profile =
             self.reviewed_profile(self.active.as_deref().context("Choose an identity.")?)?;
@@ -280,14 +280,14 @@ impl Desktop {
             })?;
             Ok(path)
         };
-        self.job("Protecting the file…", w, cx, write, move |v, path, w, _| {
+        self.job("Encrypting the file…", w, cx, write, move |v, path, w, _| {
             let (title, description) = match mode {
                 Mode::Share => (
                     "Ready to share",
-                    "Deliver this protected copy using your usual email, drive or file service.",
+                    "Deliver this encrypted copy using your usual email, drive or file service.",
                 ),
                 _ => (
-                    "Protected copy saved",
+                    "Encrypted copy saved",
                     "Your original file is still in its original location.",
                 ),
             };
@@ -314,14 +314,14 @@ impl Desktop {
         let Some(mut file) = self.staged.take() else {
             return;
         };
-        self.job("Protecting your personal copy…", w, cx, move || {
+        self.job("Encrypting your personal copy…", w, cx, move || {
             let result = (|| {
                 let profile = profile?;
                 file.protect_for(&profile, &profile.unlock(pass)?, &path, authority.as_deref(), |_| Ok(()))
             })();
             Ok((file,path,result))
         }, |v,(file,path,result),_,cx| match result {
-            Ok(()) => v.completed("Personal copy protected", "Your fresh identity signed this archive and holds its reading and recovery keys.".into(), Some(path)),
+            Ok(()) => v.completed("Personal copy encrypted", "Your fresh identity signed this archive and holds its reading and recovery keys.".into(), Some(path)),
             Err(e) => { v.staged = Some(file); v.screen = Screen::Review; v.set_error(e,cx); }
         });
     }
@@ -373,7 +373,7 @@ impl Desktop {
                     v.completed(
                         if archive { "Recovered copy saved" } else if folder { "Unencrypted folder saved" } else { "Unencrypted copy saved" },
                         if archive {
-                            "This device can now open the recovered copy with its everyday credentials."
+                            "This device can now decrypt the recovered copy with its everyday credentials."
                         } else if folder {
                             "Your files and folders are ready in the selected location."
                         } else {

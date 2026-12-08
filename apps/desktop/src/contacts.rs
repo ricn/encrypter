@@ -651,7 +651,7 @@ impl Desktop {
             return sheet().child(illustrated_header("Contacts", "Exchange public cards with the people you share files with.", art::ADDRESS_BOOK_ART, 0xd7e3ce)).child(
                 v_flex().p_5().gap_3()
                     .child(ink("Add your first contact").text_xl())
-                    .child(note("Ask a colleague for their public contact card. Once you import it and verify their device code, you can share protected files with them.").max_w(px(465.)))
+                    .child(note("Ask a colleague for their public contact card. Once you import it and verify their device code, you can share encrypted files with them.").max_w(px(465.)))
                     .child(h_flex().child(add))
             ).child(h_flex().p_4().gap_3().flex_wrap().border_t_1().border_color(rgb(LINE))
                 .child(v_flex().min_w(px(200.)).flex_1().gap_1()

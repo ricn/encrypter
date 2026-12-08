@@ -16,7 +16,7 @@ impl Desktop {
                 .child(div().debug_selector(|| "archive".into()).child(
                     self.nav_button(
                         "archive",
-                        if narrow { "Protected copy…" } else { "Recover protected copy…" },
+                        if narrow { "Encrypted copy…" } else { "Recover encrypted copy…" },
                         Screen::File(Mode::Archive),
                         cx,
                     )

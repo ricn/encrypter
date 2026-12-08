@@ -18,10 +18,10 @@ pub enum Mode {
 impl Mode {
     pub fn title(self) -> &'static str {
         match self {
-            Self::Protect => "Protect files and folders",
+            Self::Protect => "Encrypt files and folders",
             Self::Share => "Prepare files to share",
-            Self::Open => "Open a protected file",
-            Self::Archive => "Recover a protected copy",
+            Self::Open => "Decrypt a file",
+            Self::Archive => "Recover an encrypted copy",
         }
     }
 }
@@ -394,7 +394,7 @@ impl Desktop {
             e.downcast_ref::<core::FileError>(),
             Some(core::FileError::WrongKey | core::FileError::WrongAudience)
         ) {
-            "This identity can’t open this file. Choose another identity or ask the sender for a new copy.".into()
+            "This identity can’t decrypt this file. Choose another identity or ask the sender for a new copy.".into()
         } else if detail == "destination already exists" {
             "A file already has that name. Choose a new name or another folder.".into()
         } else if e
@@ -588,7 +588,7 @@ impl Desktop {
             return;
         }
         if mode == Mode::Open && !matches!(paths, [path] if path.is_file()) {
-            self.error = Some("Drop one protected file onto Open.".into());
+            self.error = Some("Drop one encrypted file onto Decrypt.".into());
             cx.notify();
             return;
         }

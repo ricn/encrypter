@@ -2,6 +2,18 @@ use crate::{desktop::*, ui::*};
 use gpui::{prelude::*, *};
 use gpui_component::{Disableable, IconName, checkbox::Checkbox, h_flex, tooltip::Tooltip, v_flex};
 
+fn source_path(id: impl Into<ElementId>, path: String) -> Stateful<Div> {
+    note(path.clone())
+        .min_w_0()
+        .truncate()
+        .id(id)
+        .tooltip(move |w, cx| {
+            Tooltip::new(path.clone())
+                .max_w(px(520.).min(w.viewport_size().width - px(32.)))
+                .build(w, cx)
+        })
+}
+
 fn sender_warning(reason: &str) -> &str {
     match reason {
         mooseoft_app::WARN_UNVERIFIED => {
@@ -32,10 +44,10 @@ impl Desktop {
             mode.title(),
             match mode {
                 Mode::Protect => "Save a signed, encrypted copy for your own identity.",
-                Mode::Share => "Choose who can open the copy you’ll deliver.",
+                Mode::Share => "Choose who can decrypt the copy you’ll deliver.",
                 Mode::Open => "Check the file and its sender before saving an unencrypted copy.",
                 Mode::Archive => {
-                    "Prepare an existing signed archive to open with this device’s daily credentials."
+                    "Prepare an existing signed archive for decryption with this device’s daily credentials."
                 }
             },
             illustration,
@@ -63,7 +75,7 @@ impl Desktop {
                 }
             });
         let detail = match path {
-            _ if collection.is_some() => "One protected copy".into(),
+            _ if collection.is_some() => "One encrypted copy".into(),
             Some(p) => p.display().to_string(),
             None if piped => "Read from the calling program.".into(),
             None => "Or choose a document from your computer.".into(),
@@ -94,14 +106,17 @@ impl Desktop {
                         h_flex()
                             .gap_2()
                             .flex_wrap()
-                            .child(ink(filename))
+                            .child(
+                                ink(filename)
+                                    .min_w_0()
+                                    .truncate()
+                                    .debug_selector(|| "source-name".into()),
+                            )
                             .when_some(length, |r, n| r.child(note(n).text_xs())),
                     )
                     .child(if path.is_some() && !is_collection {
-                        note(detail.clone())
-                            .truncate()
-                            .id("source-path")
-                            .tooltip(move |w, cx| Tooltip::new(detail.clone()).build(w, cx))
+                        source_path("source-path", detail)
+                            .debug_selector(|| "source-path".into())
                             .into_any_element()
                     } else {
                         note(detail).into_any_element()
@@ -113,9 +128,12 @@ impl Desktop {
                     .flex_wrap()
                     .when(collecting && !is_collection && path.is_some(), |r| {
                         r.child(
-                            button("clear-file", "Remove").ghost().on_click(
-                                cx.listener(|v, _, w, cx| v.set_inputs(Vec::new(), w, cx)),
-                            ),
+                            button("clear-file", "Remove")
+                                .debug_selector(|| "clear-file".into())
+                                .ghost()
+                                .on_click(
+                                    cx.listener(|v, _, w, cx| v.set_inputs(Vec::new(), w, cx)),
+                                ),
                         )
                     })
                     .child(
@@ -133,6 +151,7 @@ impl Desktop {
                                 "Choose file…"
                             },
                         )
+                        .debug_selector(|| "choose-file".into())
                         .icon(if collecting {
                             IconName::Plus
                         } else {
@@ -175,15 +194,22 @@ impl Desktop {
                 source = source.child(
                     h_flex()
                         .gap_2()
-                        .justify_between()
-                        .child(note(path.display().to_string()))
-                        .child(button(("remove-input", i), "Remove").ghost().on_click(
-                            cx.listener(move |v, _, w, cx| {
-                                let mut paths = v.draft.paths.clone();
-                                paths.remove(i);
-                                v.set_inputs(paths, w, cx);
-                            }),
-                        )),
+                        .child(
+                            source_path(("input-path", i), path.display().to_string())
+                                .flex_1()
+                                .debug_selector(|| format!("input-path-{i}")),
+                        )
+                        .child(
+                            button(("remove-input", i), "Remove")
+                                .flex_none()
+                                .ghost()
+                                .debug_selector(|| format!("remove-input-{i}"))
+                                .on_click(cx.listener(move |v, _, w, cx| {
+                                    let mut paths = v.draft.paths.clone();
+                                    paths.remove(i);
+                                    v.set_inputs(paths, w, cx);
+                                })),
+                        ),
                 );
             }
             if self.draft.paths.len() > PAGE {
@@ -192,6 +218,7 @@ impl Desktop {
             }
         }
         let mut document = sheet()
+            .debug_selector(|| "file-drop".into())
             .id("file-drop")
             .drag_over::<ExternalPaths>(|s, _, _, _| s.border_color(rgb(ORANGE)).bg(rgb(PEACH)))
             .child(header)
@@ -249,7 +276,7 @@ impl Desktop {
                     .justify_start()
                     .py_2()
                     .gap_3()
-                    .child(ink("Open with").text_sm())
+                    .child(ink("Decrypt with").text_sm())
                     .child(keys),
             );
         }
@@ -265,7 +292,7 @@ impl Desktop {
             let mut people = v_flex().gap_2().px_4().py_3().child(
                 h_flex()
                     .justify_between()
-                    .child(ink("Who can open this copy?").text_lg())
+                    .child(ink("Who can decrypt this copy?").text_lg())
                     .child(
                         button("add-contact", "Manage contacts…")
                             .ghost()
@@ -349,7 +376,7 @@ impl Desktop {
                     summary
                         .child(
                             Checkbox::new("include-me")
-                                .label("Include me so I can open this copy later")
+                                .label("Include me so I can decrypt this copy later")
                                 .checked(self.draft.retained)
                                 .on_click(cx.listener(|v, checked, _, cx| {
                                     v.draft.retained = *checked;
@@ -377,7 +404,7 @@ impl Desktop {
                         v_flex()
                             .min_w_0()
                             .flex_1()
-                            .child(note("Who can open this copy?").text_xs())
+                            .child(note("Who can decrypt this copy?").text_xs())
                             .child(ink(p.card.state().name.clone()).text_lg()),
                     )
                     .child(note("Your identity").text_sm()),
@@ -433,7 +460,7 @@ impl Desktop {
                     if is_collection {
                         "Suggested folder name"
                     } else {
-                        "Name inside the protected file"
+                        "Name inside the encrypted file"
                     },
                     &self.input("display", "Use the suggested name", false, w, cx),
                 ));
@@ -473,7 +500,7 @@ impl Desktop {
     pub(crate) fn file_actions(&self, cx: &Context<Self>) -> Div {
         let (label, icon) = match self.mode {
             Mode::Open | Mode::Archive => ("Check file and sender", art::OPEN_LETTER),
-            _ => ("Save protected copy…", art::LOCK),
+            _ => ("Save encrypted copy…", art::LOCK),
         };
         h_flex()
             .gap_2()
@@ -543,7 +570,7 @@ impl Desktop {
         let archive = self.mode == Mode::Archive;
         let folder = checked.collection().is_some() && !archive;
         let save = if archive {
-            "Save protected copy once…"
+            "Save encrypted copy once…"
         } else if folder {
             "Save unencrypted folder once…"
         } else {
@@ -578,8 +605,8 @@ impl Desktop {
     }
     pub fn protect_copy_view(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let header = illustrated_header(
-            "Protect a personal copy",
-            "Choose the fresh identity that will sign and open this copy.",
+            "Encrypt a personal copy",
+            "Choose the fresh identity that will sign and decrypt this copy.",
             art::PROTECT_ART,
             0xf3ddc4,
         );
@@ -872,7 +899,7 @@ impl Desktop {
                 .any(|p| p.card.fingerprint() != file.reader_fingerprint())
         {
             body = body.child(
-                button("protect-copy", "Protect for a fresh identity…")
+                button("protect-copy", "Encrypt for a fresh identity…")
                     .icon(art::LOCK)
                     .debug_selector(|| "protect-copy".into())
                     .on_click(cx.listener(|v, _, _, cx| {
@@ -894,7 +921,7 @@ impl Desktop {
                 .text_lg(),
             )
             .child(note(if archive {
-                "This saves a protected copy for your restored device."
+                "This saves an encrypted copy for your restored device."
             } else if self.stdout.is_some() {
                 "The program receiving standard output will be able to read the unencrypted file."
             } else {
@@ -910,7 +937,7 @@ impl Desktop {
                                 match (r.requires_review(), archive) {
                                     (true, false) if folder => "Save unencrypted folder once…",
                                     (false, false) if folder => "Save unencrypted folder…",
-                                    (true, true) => "Save protected copy once…",
+                                    (true, true) => "Save encrypted copy once…",
                                     (true, false) => "Save unencrypted copy once…",
                                     (false, true) => "Save recovered copy…",
                                     _ => "Save unencrypted copy…",

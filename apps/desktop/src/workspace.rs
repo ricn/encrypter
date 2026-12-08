@@ -231,7 +231,7 @@ impl Desktop {
         if self.profile().is_none() {
             let (message, action) = if self.empty_profile_folder() {
                 (
-                    "Create or recover an identity to protect and share files.",
+                    "Create or recover an identity to encrypt and share files.",
                     "Set up identity",
                 )
             } else if self.profiles.available.is_empty() {
@@ -264,7 +264,7 @@ impl Desktop {
             (
                 "desk-protect",
                 Mode::Protect,
-                "Protect",
+                "Encrypt",
                 "Save an encrypted copy for yourself.",
                 if cfg!(target_os = "macos") {
                     "⌘N"
@@ -279,7 +279,7 @@ impl Desktop {
                 "desk-share",
                 Mode::Share,
                 "Share",
-                "Choose which contacts can open a copy.",
+                "Choose which contacts can decrypt a copy.",
                 if cfg!(target_os = "macos") {
                     "⇧⌘N"
                 } else {
@@ -292,7 +292,7 @@ impl Desktop {
             (
                 "desk-open",
                 Mode::Open,
-                "Open",
+                "Decrypt",
                 "Check the sender before saving a copy.",
                 if cfg!(target_os = "macos") {
                     "⌘O"
@@ -400,21 +400,21 @@ impl Desktop {
             (
                 Icon::new(IconName::SquareTerminal),
                 "Standard input is ready",
-                "Open the protected file supplied by the calling program.",
+                "Decrypt the file supplied by the calling program.",
             )
         } else {
             (
                 Icon::new(art::IMPORT),
                 "Drop files or folders here",
-                "A protected file opens for review. Other files start a personal copy.",
+                "Drop a .moose file to decrypt it and review the sender. Other files start an encrypted copy.",
             )
         };
         let choose = button(
             "choose-desk-file",
             if piped && narrow {
-                "Open input"
+                "Decrypt input"
             } else if piped {
-                "Open standard input"
+                "Decrypt standard input"
             } else if narrow && cx.can_select_mixed_files_and_dirs() {
                 "Browse…"
             } else if cx.can_select_mixed_files_and_dirs() {

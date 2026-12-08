@@ -344,7 +344,7 @@ impl Desktop {
             }
             let backup = heading(
                 "Write down your recovery words",
-                "Write the fingerprint with the 24 numbered words. Anyone with these words controls the identity and can open its files. Keep the paper private.",
+                "Write the fingerprint with the 24 numbered words. Anyone with these words controls the identity and can decrypt its files. Keep the paper private.",
             );
             let next = button("recorded", "I’ve written them down")
                 .primary()
@@ -495,11 +495,10 @@ impl Desktop {
             .text_size(px(26.))
             .line_height(px(32.))
             .text_color(rgb(0xfff9ec));
-        let intro = note(
-            "Your identity lets you sign files in your name and open protected copies sent to you.",
-        )
-        .max_w(px(400.))
-        .text_color(rgb(0xd3e0d5));
+        let intro =
+            note("Your identity lets you sign files in your name and decrypt copies sent to you.")
+                .max_w(px(400.))
+                .text_color(rgb(0xd3e0d5));
         let header = card_header()
             .p_6()
             .child(
@@ -684,7 +683,7 @@ impl Desktop {
             };
             return body.child(section().child(ink("Replace exposed recovery words"))
                 .child(note(format!("{} · {}", p.card.state().name, grouped(&old))))
-                .child(note("Retire this identity on this computer, then record fresh words. Keep the old profile for opening archives. Tell contacts to retire the old fingerprint and verify your new device code. Anyone who kept the old words and ciphertext can still open that copy."))
+                .child(note("Retire this identity on this computer, then record fresh words. Keep the old profile to decrypt archives. Tell contacts to retire the old fingerprint and verify your new device code. Anyone who kept the old words and ciphertext can still decrypt that copy."))
                 .child(button("confirm-exposure", action).debug_selector(|| "confirm-exposure".into()).destructive().icon(IconName::TriangleAlert).on_click(cx.listener(move |v, _, w, cx| {
                     let result = v.active_profile().and_then(|p| {
                         ensure!(p.card.fingerprint() == old, "Active identity changed");

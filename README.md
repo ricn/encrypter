@@ -1,6 +1,6 @@
 # Mooseoft Encrypter
 
-Mooseoft is an offline desktop app and CLI for signing, encrypting and recovering files. You can protect a file for yourself, share an encrypted copy with verified contacts over any file-delivery channel, and recover it from the ciphertext and your 24 words.
+Mooseoft is an offline desktop app and CLI for signing, encrypting and recovering files. You can encrypt a file for yourself, share an encrypted copy with verified contacts over any file-delivery channel, and recover it from the ciphertext and your 24 words.
 
 The GPUI desktop app targets macOS, Windows and Linux. It shares the CLI’s Rust core, local identities, contact pins and file formats. SwiftUI and Jetpack Compose mobile clients are planned. [Client architecture](ARCHITECTURE.md#components)
 
@@ -23,9 +23,9 @@ apps/desktop/bundle-macos.sh
 open "target/release/Mooseoft Encrypter.app"
 ```
 
-Choose **Create identity** or select an existing CLI identity. In **File desk**, protect a file for yourself, prepare a copy for verified colleagues, or open a signed file. **Contacts** handles public card exchange and independent verification. **Identities** shows the profiles in the selected folder, their fingerprints and device records. **Advanced** includes paper recovery and company policy settings. File operations check available disk space automatically. A passphrase vault is available during setup or restore.
+Choose **Create identity** or select an existing CLI identity. In **File desk**, choose **Encrypt** for a personal copy, **Share** for verified colleagues, or **Decrypt** to review the sender and save an unencrypted copy. **Contacts** handles public card exchange and independent verification. **Identities** shows the profiles in the selected folder, their fingerprints and device records. **Advanced** includes paper recovery and company policy settings. File operations check available disk space automatically. A passphrase vault is available during setup or restore.
 
-The desktop launcher accepts a protected file path, `--home` (or `MOOSEOFT_HOME`) and `--identity`. For pipelines, pass `-` as the input and/or `--stdout` for file output. The window handles secrets and sender review. With `--stdout`, exit status 0 means the complete result was written and flushed. Closing the app before that returns a failure status. Archive recovery always saves to a new file. On Linux, GPUI uses X11 or Wayland and Vulkan. Native file dialogs use the desktop portal. The Ubuntu build packages are listed in the [workspace CI workflow](.github/workflows/rust.yml).
+The desktop launcher accepts an encrypted file path, `--home` (or `MOOSEOFT_HOME`) and `--identity`. For pipelines, pass `-` as the input and/or `--stdout` for file output. The window handles secrets and sender review. With `--stdout`, exit status 0 means the complete result was written and flushed. Closing the app before that returns a failure status. Archive recovery always saves to a new file. On Linux, GPUI uses X11 or Wayland and Vulkan. Native file dialogs use the desktop portal. The Ubuntu build packages are listed in the [workspace CI workflow](.github/workflows/rust.yml).
 
 ## Build and try it
 
@@ -96,7 +96,7 @@ mooseoft policy show
 mooseoft encrypt Project/ --out Project.moose
 ```
 
-**Test recovery.** On a clean offline computer, choose **Open a protected file → Recovery words**, enter the company’s words, review the sender, and save the folder. The CLI equivalent is `mooseoft decrypt Project.moose --recovery --review --out-dir "Restored project"`. Files use `--out` instead. Neither the employee’s words nor a copy of their profile is needed.
+**Test recovery.** On a clean offline computer, choose **Decrypt → Recovery words**, enter the company’s words, review the sender, and save the folder. The CLI equivalent is `mooseoft decrypt Project.moose --recovery --review --out-dir "Restored project"`. Files use `--out` instead. Neither the employee’s words nor a copy of their profile is needed.
 
 **Renew and rotate.** The policy screen and `policy show` display the recovery contact’s renewal deadline. Import a fresh card and independently reconfirm the device within 30 days. A stale, retired, missing or conflicting recovery contact stops new company writes. A replacement device with the same root and paper key uses the normal contact replacement workflow. To designate a different recovery identity, issue a higher revision with the same authority, distribute it, and verify the new contact before installation. Each enrolled profile rejects a different issuer, an older revision and conflicting instructions at the same revision. Keep old recovery kits for archives created under earlier policies.
 
@@ -113,7 +113,7 @@ mooseoft contact export --out replacement.contact
 
 **Words seen or copied by someone else.** On a trusted computer choose **Identity → My recovery words were exposed** or run `mooseoft --identity OLD_FINGERPRINT identity exposed`. This retires the old profile locally before new setup begins. If setup is interrupted, resume with **Set up identity** or `identity create`. If the old profile is unavailable, create a fresh identity directly. Keep the new paper backup, send the new card and confirm the device code independently. Each contact retires the entire old fingerprint with `mooseoft contact retire OLD_FINGERPRINT --exposed-words`. They can then import the fresh identity under the same name.
 
-**Protect an archive after exposure.** Open the old archive, review the sender, and choose **Protect for a fresh identity**. Choose the new profile and save to a new path. For example, on the CLI:
+**Encrypt an archive for a new identity after exposure.** Decrypt the old archive, review the sender, and choose **Encrypt for a fresh identity**. Choose the new profile and save to a new path. For example, on the CLI:
 
 ```sh
 mooseoft --identity OLD_FINGERPRINT decrypt old.moose --recovery --review --protect-for NEW_FINGERPRINT --out fresh.moose
@@ -121,7 +121,7 @@ mooseoft --identity OLD_FINGERPRINT decrypt old.moose --recovery --review --prot
 
 The fresh identity signs a new personal archive containing the verified file or folder. An enrolled fresh profile also includes its company recovery recipient. A replacement created through the exposed-words workflow carries forward its company policy and needs a freshly verified recovery contact. If setup is restarted independently, enroll the replacement before creating company archives. Open the new archive to check it. Keep the original wherever you need its original signature. People who already hold old ciphertext and the exposed words can still open that copy.
 
-**If the exposed identity signed its own company policy**, retire it locally and set up a new policy authority. Have that authority issue a policy for a recovery recipient whose keys are still private. Enroll a fresh profile in the same profile folder and verify its recovery contact. Obtain the new signing authority’s full fingerprint from the administrator through an independent channel. In Desktop, open the old archive with its paper words, choose **Protect for a fresh identity**, select the enrolled profile, and enter the fingerprint under **Confirm replacement policy authority**. On the CLI, supply the same fingerprint when reviewing the copy.
+**If the exposed identity signed its own company policy**, retire it locally and set up a new policy authority. Have that authority issue a policy for a recovery recipient whose keys are still private. Enroll a fresh profile in the same profile folder and verify its recovery contact. Obtain the new signing authority’s full fingerprint from the administrator through an independent channel. In Desktop, decrypt the old archive with its paper words, choose **Encrypt for a fresh identity**, select the enrolled profile, and enter the fingerprint under **Confirm replacement policy authority**. On the CLI, supply the same fingerprint when reviewing the copy.
 
 ```sh
 mooseoft --identity OLD_FINGERPRINT decrypt old.moose --recovery --review \
@@ -130,9 +130,9 @@ mooseoft --identity OLD_FINGERPRINT decrypt old.moose --recovery --review \
 
 This offline operation writes a newly signed encrypted archive directly. The new policy can start at revision 1. Its designated recovery recipient can open the archive even when the signing authority and recovery recipient are separate identities.
 
-## Protect files and folders together
+## Encrypt files and folders together
 
-Drop files or folders onto **Protect** or **Share** in the File desk, or browse for them. Drop a protected file onto **Open** to review its sender. Protect or share the whole selection as one signed `parcel.moose`. The recipient can review the sender, inspect the contents, and choose **Save unencrypted folder…**.
+Drop files or folders onto **Encrypt** or **Share** in the File desk, or browse for them. Drop an encrypted file onto **Decrypt** to review its sender. Encrypt or share the whole selection as one signed `parcel.moose`. The recipient can review the sender, inspect the contents, and choose **Save unencrypted folder…**.
 
 ```sh
 mooseoft encrypt Letter.txt Photos/ --to Bob --out parcel.moose

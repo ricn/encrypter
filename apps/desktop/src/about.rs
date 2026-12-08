@@ -1,6 +1,12 @@
 use crate::ui::*;
 use gpui::{prelude::*, *};
-use gpui_component::{ActiveTheme, IconName, WindowExt, h_flex, tooltip::Tooltip, v_flex};
+use gpui_component::{
+    ActiveTheme, IconName, Sizable, WindowExt,
+    button::{Button, ButtonVariants},
+    h_flex,
+    tooltip::Tooltip,
+    v_flex,
+};
 use mooseoft_app::about;
 
 pub fn open(w: &mut Window, cx: &mut App) {
@@ -12,6 +18,7 @@ pub fn open(w: &mut Window, cx: &mut App) {
         let version = env!("CARGO_PKG_VERSION");
         let build = about::BUILD_NUMBER;
         let header = h_flex()
+            .debug_selector(|| "about-header".into())
             .gap_3()
             .w_full()
             .px_4()
@@ -21,9 +28,21 @@ pub fn open(w: &mut Window, cx: &mut App) {
             .child(mooseoft_mark(44., MARK_ON_PAPER))
             .child(
                 v_flex()
+                    .flex_1()
+                    .min_w_0()
                     .gap_1()
                     .child(ink("Mooseoft Encrypter").text_xl())
                     .child(note(format!("Version {version} · Build {build}"))),
+            )
+            .child(
+                Button::new("close-about")
+                    .debug_selector(|| "about-close".into())
+                    .small()
+                    .ghost()
+                    .flex_none()
+                    .icon(IconName::Close)
+                    .tooltip("Close About")
+                    .on_click(|_, w, cx| w.close_dialog(cx)),
             );
         let mut details = v_flex().px_2().gap_1();
         for &(label, value) in about::BUILD_DETAILS {
@@ -75,6 +94,7 @@ pub fn open(w: &mut Window, cx: &mut App) {
         }
         let copied = copied.clone();
         dialog
+            .close_button(false)
             .title(header)
             .w(px(530.).min(w.viewport_size().width - px(32.)))
             .h(px(620.).min(w.viewport_size().height - px(80.)))

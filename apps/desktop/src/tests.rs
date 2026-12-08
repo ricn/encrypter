@@ -90,6 +90,17 @@ fn about_copies_build_details_and_preserves_the_open_file(cx: &mut TestAppContex
     });
     cx.dispatch_action(crate::ShowAbout);
     cx.update(|w, cx| assert!(w.has_active_dialog(cx)));
+    for (width, height) in [(570., 440.), (1010., 730.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        cx.run_until_parked();
+        let header = cx.debug_bounds("about-header").unwrap();
+        let close = cx.debug_bounds("about-close").unwrap();
+        assert_eq!(close.center().y, header.center().y);
+        assert!(header.right() - close.right() >= px(12.));
+        assert!(header.right() - close.right() <= px(20.));
+    }
+    click(cx, "about-close");
+    cx.update(|w, cx| assert!(!w.has_active_dialog(cx)));
 }
 
 #[gpui::test]
@@ -1410,6 +1421,61 @@ fn file_desk_tasks_fit_both_layouts_and_accept_standard_input(cx: &mut TestAppCo
             assert!(v.has_piped_input() && v.draft.paths.is_empty() && v.busy.is_none());
         });
         home(cx);
+    }
+}
+
+#[gpui::test]
+fn long_selected_paths_leave_file_controls_visible(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("nested-folder-".repeat(10));
+    fs::create_dir(&folder).unwrap();
+    let long = folder.join(format!("{}.zip", "archive".repeat(30)));
+    let short = folder.join("CV.pdf");
+    for path in [&long, &short] {
+        fs::write(path, b"example").unwrap();
+    }
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(dir.path().into()),
+            file: None,
+            identity: None,
+            stdout: false,
+        },
+    );
+    for width in [1010., 570.] {
+        cx.simulate_resize(size(px(width), px(730.)));
+        cx.update(|w, cx| {
+            view.update(cx, |v, cx| {
+                v.navigate(Screen::File(Mode::Protect), w, cx);
+                v.set_inputs(vec![long.clone(), short.clone()], w, cx);
+            })
+        });
+        cx.run_until_parked();
+
+        let panel = cx.debug_bounds("file-drop").unwrap();
+        assert!(panel.right() <= px(width));
+        for (path, remove) in [
+            ("input-path-0", "remove-input-0"),
+            ("input-path-1", "remove-input-1"),
+        ] {
+            let path = cx.debug_bounds(path).unwrap();
+            let remove = cx.debug_bounds(remove).unwrap();
+            assert!(panel.left() <= path.left() && path.size.width > px(0.));
+            assert!(path.right() < remove.left() && remove.right() <= panel.right());
+        }
+        click(cx, "remove-input-1");
+        cx.update(|_, cx| assert_eq!(&view.read(cx).draft.paths, std::slice::from_ref(&long)));
+        let clear = cx.debug_bounds("clear-file").unwrap();
+        let add = cx.debug_bounds("choose-file").unwrap();
+        assert!(clear.right() <= add.left() && add.right() <= panel.right());
+        for selector in ["source-name", "source-path"] {
+            let text = cx.debug_bounds(selector).unwrap();
+            assert!(panel.left() <= text.left() && text.right() <= panel.right());
+            assert!(text.right() < clear.left() || text.bottom() <= clear.top());
+        }
+        click(cx, "clear-file");
+        cx.update(|_, cx| assert!(view.read(cx).draft.paths.is_empty()));
     }
 }
 

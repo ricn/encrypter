@@ -81,7 +81,7 @@ impl Desktop {
                         Some(person) if person.usable => person.recovery_renewal.as_ref().map(|date|
                             format!("Renew the contact card and device confirmation before {date}.")).unwrap_or_default(),
                         Some(person) => format!("Recovery contact · {}", person.status),
-                        None => "Import and verify the company recovery contact before protecting files.".into(),
+                        None => "Import and verify the company recovery contact before encrypting files.".into(),
                     };
                     s.child(note(status))
                 }),
@@ -99,7 +99,7 @@ impl Desktop {
                         profile.card.state().name
                     )))
                     .child(note(format!(
-                        "{} will be able to open new archives created by this profile.",
+                        "{} will be able to decrypt new archives created by this profile.",
                         p.name
                     )))
                     .child(self.fingerprint_value("Recovery identity", &p.recipient, cx))

@@ -192,7 +192,7 @@ impl Desktop {
         } else if let [path] = paths {
             self.selected_file(path.clone(), cx);
         } else {
-            self.error = Some("Choose one protected file to open.".into());
+            self.error = Some("Choose one encrypted file to decrypt.".into());
             cx.notify();
         }
     }
