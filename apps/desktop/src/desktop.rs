@@ -224,6 +224,11 @@ impl Desktop {
             self.profile_error = Some(format!("Couldn’t read {}. {e:#}", home.display()));
             Default::default()
         });
+        // Retired development profiles are never usable in this client. Keep
+        // them on disk, but don't let them block setup or identity selection.
+        self.profiles
+            .unavailable
+            .retain(|issue| !issue.is_prototype());
         if self.active.is_some() && self.profile().is_none() {
             self.active = None;
             self.selected_person = None;
@@ -253,11 +258,7 @@ impl Desktop {
         } else if auto_select
             && self.active.is_none()
             && let [only] = self.profiles.available.as_slice()
-            && self
-                .profiles
-                .unavailable
-                .iter()
-                .all(|issue| issue.is_prototype())
+            && self.profiles.unavailable.is_empty()
         {
             self.active = Some(only.card.fingerprint().into());
         }

@@ -579,7 +579,8 @@ fn restoring_during_protection_resumes_the_original_file(tcx: &mut TestAppContex
     cx.update(|w, cx| {
         view.update(cx, |v, cx| {
             assert!(v.profile().is_none() && v.error.is_none());
-            assert!(v.profiles.unavailable[0].is_prototype());
+            assert!(v.empty_profile_folder());
+            assert!(v.screen == Screen::Identity);
             v.navigate(Screen::File(Mode::Protect), w, cx);
             v.selected_file(source.clone(), cx);
         })

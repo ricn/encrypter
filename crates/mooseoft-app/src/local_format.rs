@@ -40,9 +40,8 @@ struct Header<'a> {
 // Recognize the retired storage layout for inventory only. Its fields never
 // provide a display name, an active identity or any trust decision.
 #[derive(Deserialize)]
-struct PrototypeProfile<'a> {
-    #[serde(rename = "evidence")]
-    _evidence: &'a str,
+struct PrototypeProfile {
+    evidence: String,
     #[serde(rename = "credentials")]
     _credentials: serde::de::IgnoredAny,
     #[serde(rename = "sealed_reading_key")]
@@ -58,6 +57,23 @@ struct Envelope<'a, T> {
 }
 
 impl LocalFormat {
+    /// Identify retired profiles for inventory only. An unexpected field on
+    /// current membership evidence must still be reported as a profile error.
+    pub fn is_retired_profile(&self, bytes: &[u8], version: u64) -> bool {
+        let Ok(profile) = self.decode_version::<PrototypeProfile>(bytes, version) else {
+            return false;
+        };
+        let Ok(evidence) = hex::decode(profile.evidence) else {
+            return false;
+        };
+        mooseoft_identity::signed::Signed::parse(&evidence).is_ok_and(|record| {
+            matches!(
+                record.record_type(),
+                Ok("mooseoft.membership.v1" | "mooseoft.membership.mlkem1024.v1")
+            )
+        })
+    }
+
     pub fn encode<T: Serialize>(&self, data: &T) -> Result<Vec<u8>> {
         Ok(serde_json::to_vec(&Envelope {
             format: self.name,

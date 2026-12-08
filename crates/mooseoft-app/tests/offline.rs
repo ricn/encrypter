@@ -998,6 +998,42 @@ fn plans_a_deep_tree_with_a_small_file_descriptor_limit() -> Result<()> {
 }
 
 #[test]
+fn retired_system_profile_does_not_block_current_identity_selection() -> Result<()> {
+    let home = tempdir()?;
+    let current = Profile::create(home.path(), "Current", &owner()?, pass())?;
+    let device = current.unlock(pass())?;
+    let old_id = owner()?.fingerprint();
+    let path = home.path().join(format!("{old_id}.profile"));
+    let evidence =
+        mooseoft_identity::signed::sign(&("mooseoft.membership.mlkem1024.v1",), &device.signer()?)?;
+    let mut stored = serde_json::json!({
+        "format": "mooseoft.profile", "version": 1,
+        "data": {"evidence": hex::encode(evidence), "credentials": "System", "sealed_reading_key": [1, 2, 3]}
+    });
+    let original = serde_json::to_vec(&stored)?;
+    fs::write(&path, &original)?;
+    let inventory = Profile::discover(home.path())?;
+    assert_eq!(inventory.unavailable.len(), 1);
+    assert!(inventory.unavailable[0].is_prototype());
+    assert_eq!(
+        Profile::select(home.path(), None)?.card.head(),
+        current.card.head()
+    );
+    assert!(Profile::select(home.path(), Some(&old_id)).is_err());
+    assert!(Profile::find_for_recovery(home.path(), &old_id)?.is_none());
+    assert_eq!(fs::read(&path)?, original);
+
+    // The same extra field alone must not hide a damaged current profile.
+    stored["data"]["evidence"] = hex::encode(current.card.evidence()).into();
+    fs::write(&path, serde_json::to_vec(&stored)?)?;
+    let inventory = Profile::discover(home.path())?;
+    assert_eq!(inventory.unavailable.len(), 1);
+    assert!(!inventory.unavailable[0].is_prototype());
+    assert!(Profile::select(home.path(), None).is_err());
+    Ok(())
+}
+
+#[test]
 fn paper_export_leaves_an_unusable_profile_untouched() -> Result<()> {
     let home = tempdir()?;
     let paper = Recovery::from_paper(&format!("{}art", "abandon ".repeat(23)))?;

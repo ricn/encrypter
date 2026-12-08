@@ -103,11 +103,15 @@ pub struct UnavailableProfile {
 
 impl UnavailableProfile {
     pub fn is_prototype(&self) -> bool {
-        matches!(
-            self.error.downcast_ref(),
-            Some(UnsupportedLocalFormat::PrototypeProfile)
-        )
+        is_prototype(&self.error)
     }
+}
+
+fn is_prototype(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref(),
+        Some(UnsupportedLocalFormat::PrototypeProfile)
+    )
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -461,12 +465,14 @@ impl Profile {
         }
     }
 
-    /// A paper reader can work without local trust when the stored profile has
-    /// unsupported credentials. Keep ordinary profile and trust checks strict.
+    /// Paper-only recovery can proceed without a usable local identity.
+    /// Errors in current trust records still block recovery.
     pub fn find_for_recovery(home: &Path, id: &str) -> Result<Option<Self>> {
         match Self::load(home, id) {
             Ok(p) => Ok(Some(p)),
-            Err(e) if is_missing(&e) || e.is::<UnsupportedCredentials>() => Ok(None),
+            Err(e) if is_missing(&e) || e.is::<UnsupportedCredentials>() || is_prototype(&e) => {
+                Ok(None)
+            }
             Err(e) => Err(e),
         }
     }
@@ -516,9 +522,11 @@ fn read_stored(path: &Path) -> Result<Stored> {
     };
     let stored: Stored = match format.decode_version(&bytes, version) {
         Ok(stored) => stored,
+        Err(_) if format.is_retired_profile(&bytes, version) => {
+            return Err(UnsupportedLocalFormat::PrototypeProfile.into());
+        }
         Err(error) => {
-            // Only an unrecognized credential store permits paper-only fallback.
-            // A malformed policy or retirement in a current profile must still fail.
+            // Distinguish an unsupported credential store from malformed policy or retirement data.
             #[derive(Deserialize)]
             struct CredentialField {
                 credentials: serde_json::Value,
