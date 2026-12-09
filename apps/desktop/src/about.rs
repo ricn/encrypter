@@ -92,7 +92,30 @@ pub fn open(w: &mut Window, cx: &mut App) {
                     ),
             );
         }
+        let did_copy = *copied.read(cx);
         let copied = copied.clone();
+        let copy = button(
+            "copy-build-details",
+            if did_copy {
+                "Copied"
+            } else {
+                "Copy build details"
+            },
+        )
+        .debug_selector(|| "about-copy".into())
+        .icon(if did_copy {
+            IconName::Check
+        } else {
+            IconName::Copy
+        })
+        .tooltip("Copy the full report, including package checksums")
+        .on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(about::report("Desktop", version)));
+            copied.update(cx, |value, cx| {
+                *value = true;
+                cx.notify();
+            });
+        });
         dialog
             .close_button(false)
             .title(header)
@@ -100,35 +123,12 @@ pub fn open(w: &mut Window, cx: &mut App) {
             .h(px(620.).min(w.viewport_size().height - px(80.)))
             .margin_top(px(8.))
             .child(v_flex().gap_3().child(details).child(core).child(libraries))
-            .button_props(gpui_component::dialog::DialogButtonProps::default().ok_text("Done"))
-            .footer(move |ok, _, w, cx| {
-                let did_copy = *copied.read(cx);
-                let copied = copied.clone();
-                let copy = button(
-                    "copy-build-details",
-                    if did_copy {
-                        "Copied"
-                    } else {
-                        "Copy build details"
-                    },
-                )
-                .debug_selector(|| "about-copy".into())
-                .icon(if did_copy {
-                    IconName::Check
-                } else {
-                    IconName::Copy
-                })
-                .tooltip("Copy the full report, including package checksums")
-                .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(about::report(
-                        "Desktop", version,
-                    )));
-                    copied.update(cx, |value, cx| {
-                        *value = true;
-                        cx.notify();
-                    });
-                });
-                vec![copy.into_any_element(), ok(w, cx)]
-            })
+            .footer(
+                actions().child(copy).child(
+                    button("about-done", "Done")
+                        .primary()
+                        .on_click(|_, w, cx| w.close_dialog(cx)),
+                ),
+            )
     });
 }

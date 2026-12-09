@@ -366,9 +366,7 @@ impl Render for Desktop {
                     ),
             )
         });
-        frame
-            .child(div().flex_1().min_h_0().child(workspace))
-            .children(gpui_component::Root::render_dialog_layer(w, cx))
+        frame.child(div().flex_1().min_h_0().child(workspace))
     }
 }
 impl Desktop {

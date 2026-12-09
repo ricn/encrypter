@@ -8,17 +8,25 @@ pub(crate) fn sidebar_width(compact: bool) -> Pixels {
 
 impl Desktop {
     pub(crate) fn sidebar(&self, compact: bool, cx: &Context<Self>) -> Div {
-        let sidebar_button = |selected| {
-            ButtonCustomVariant::new(cx)
-                .color(rgb(if selected { 0x3b584b } else { PINE }).into())
-                .foreground(rgb(if selected { 0xfff9ec } else { 0xd4e1d7 }).into())
-                .border(if selected {
+        let sidebar_button = |id, selected| {
+            let face = rgb(if selected { 0x3b584b } else { PINE });
+            Button::new(id)
+                .custom(
+                    ButtonCustomVariant::new(cx)
+                        .color(face.into())
+                        .foreground(rgb(if selected { 0xfff9ec } else { 0xd4e1d7 }).into())
+                        .hover(rgb(if selected { 0x426151 } else { 0x304b3e }).into())
+                        .active(rgb(0x496453).into()),
+                )
+                .bg(face)
+                .border_1()
+                .border_color(if selected {
                     rgb(0x637b69).into()
                 } else {
                     transparent_black()
                 })
-                .hover(rgb(if selected { 0x426151 } else { 0x304b3e }).into())
-                .active(rgb(0x496453).into())
+                .focus(|style| focus_outline(style, 0xa2cfff))
+                .w_full()
         };
         let nav_item = |id, label: &'static str, icon: Icon, selected| {
             let foreground = if selected { 0xfff9ec } else { 0xd4e1d7 };
@@ -36,11 +44,9 @@ impl Desktop {
                 } else {
                     0xb9cbbf
                 })))
-                .when(!compact, |row| row.child(label));
-            Button::new(id)
-                .custom(sidebar_button(selected))
-                .focus(|style| focus_outline(style, 0xa2cfff))
-                .w_full()
+                .when(!compact, |row| row.w_full().child(label));
+            sidebar_button(id, selected)
+                .accessibility_label(label)
                 .h(px(38.))
                 .rounded(px(8.))
                 .when(!compact, |b| b.justify_start().px_3())
@@ -162,11 +168,9 @@ impl Desktop {
                 | Screen::Confirm
         );
         // Keep the full identity and recovery tools reachable even on a new installation.
-        let account = Button::new("sidebar-identity")
-            .w_full()
+        let account = sidebar_button("sidebar-identity", identity_selected)
             .h(px(51.))
-            .custom(sidebar_button(identity_selected))
-            .focus(|style| focus_outline(style, 0xa2cfff))
+            .accessibility_label("Identities and recovery")
             .tooltip("Identities and recovery")
             .when(!compact, |b| b.justify_start().px_2())
             .child(if let Some(p) = profile {
@@ -182,6 +186,7 @@ impl Desktop {
             .when(!compact, |b| {
                 b.child(
                     v_flex()
+                        .flex_1()
                         .items_start()
                         .min_w_0()
                         .child(

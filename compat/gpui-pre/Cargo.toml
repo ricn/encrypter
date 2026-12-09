@@ -1,0 +1,13 @@
+[package]
+name = "gpui-pre"
+version = "0.3.16"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui = "=0.3.0"
+
+[features]
+inspector = ["gpui/inspector"]
+test-support = ["gpui/test-support"]
+bench-support = ["gpui/bench-support"]

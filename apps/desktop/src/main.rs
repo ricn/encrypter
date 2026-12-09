@@ -57,7 +57,7 @@ fn main() -> ExitCode {
     let args = Launch::parse();
     let pipeline = args.stdout.then(|| Arc::new(StdoutExport::default()));
     let primary_output = pipeline.clone();
-    let app = Application::new().with_assets(art::Art);
+    let app = gpui_platform::application().with_assets(art::Art);
     let (sender, open_files) = async_channel::unbounded();
     app.on_open_urls(move |urls| {
         for url in urls {
@@ -71,54 +71,43 @@ fn main() -> ExitCode {
     });
     app.run(move |cx| {
         ui::theme(cx);
-        let modifier = if cfg!(target_os = "macos") {
-            "cmd"
-        } else {
-            "ctrl"
+        let shortcut = |keys, action| {
+            KeyBinding::load(keys, action, None, false, None, cx).expect("valid menu shortcut")
         };
         cx.bind_keys([
-            KeyBinding::new(&format!("{modifier}-o"), OpenProtected, None),
-            KeyBinding::new(&format!("{modifier}-n"), ProtectFile, None),
-            KeyBinding::new(&format!("{modifier}-shift-n"), PrepareShare, None),
-            KeyBinding::new(&format!("{modifier}-q"), Quit, None),
+            shortcut("secondary-o", Box::new(OpenProtected)),
+            shortcut("secondary-n", Box::new(ProtectFile)),
+            shortcut("secondary-shift-n", Box::new(PrepareShare)),
+            shortcut("secondary-q", Box::new(Quit)),
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.set_menus(vec![
-            Menu {
-                name: "Mooseoft".into(),
-                items: vec![
-                    MenuItem::action("About Mooseoft Encrypter", ShowAbout),
-                    MenuItem::separator(),
-                    MenuItem::action("Quit Mooseoft", Quit),
-                ],
-            },
-            Menu {
-                name: "File".into(),
-                items: vec![
-                    MenuItem::action("Encrypt a file", ProtectFile),
-                    MenuItem::action("Prepare a file to share", PrepareShare),
-                    MenuItem::action("Decrypt a file…", OpenProtected),
-                    MenuItem::separator(),
-                    MenuItem::action("Check selected file and sender", CheckSelected),
-                    MenuItem::action("Read sender report…", SenderReport),
-                ],
-            },
-            Menu {
-                name: "Edit".into(),
-                items: vec![
-                    MenuItem::os_action("Undo", gpui_component::input::Undo, OsAction::Undo),
-                    MenuItem::os_action("Redo", gpui_component::input::Redo, OsAction::Redo),
-                    MenuItem::separator(),
-                    MenuItem::os_action("Cut", gpui_component::input::Cut, OsAction::Cut),
-                    MenuItem::os_action("Copy", gpui_component::input::Copy, OsAction::Copy),
-                    MenuItem::os_action("Paste", gpui_component::input::Paste, OsAction::Paste),
-                    MenuItem::os_action(
-                        "Select all",
-                        gpui_component::input::SelectAll,
-                        OsAction::SelectAll,
-                    ),
-                ],
-            },
+            Menu::new("Mooseoft").items([
+                MenuItem::action("About Mooseoft Encrypter", ShowAbout),
+                MenuItem::separator(),
+                MenuItem::action("Quit Mooseoft", Quit),
+            ]),
+            Menu::new("File").items([
+                MenuItem::action("Encrypt a file", ProtectFile),
+                MenuItem::action("Prepare a file to share", PrepareShare),
+                MenuItem::action("Decrypt a file…", OpenProtected),
+                MenuItem::separator(),
+                MenuItem::action("Check selected file and sender", CheckSelected),
+                MenuItem::action("Read sender report…", SenderReport),
+            ]),
+            Menu::new("Edit").items([
+                MenuItem::os_action("Undo", gpui_component::input::Undo, OsAction::Undo),
+                MenuItem::os_action("Redo", gpui_component::input::Redo, OsAction::Redo),
+                MenuItem::separator(),
+                MenuItem::os_action("Cut", gpui_component::input::Cut, OsAction::Cut),
+                MenuItem::os_action("Copy", gpui_component::input::Copy, OsAction::Copy),
+                MenuItem::os_action("Paste", gpui_component::input::Paste, OsAction::Paste),
+                MenuItem::os_action(
+                    "Select all",
+                    gpui_component::input::SelectAll,
+                    OsAction::SelectAll,
+                ),
+            ]),
         ]);
         let mut initial = args.clone();
         if initial.file.is_none() {
@@ -136,26 +125,31 @@ fn main() -> ExitCode {
             })
             .detach();
         }
-        open_workspace(initial, primary_output, cx);
+        let initial_window = open_workspace(initial, primary_output, cx);
         cx.spawn(async move |cx| {
+            if let Err(err) = initial_window.await {
+                eprintln!("Could not open Mooseoft window: {err:#}");
+                std::process::exit(1);
+            }
+            cx.update(|cx| cx.activate(true));
             while let Ok(path) = open_files.recv().await {
                 let launch = Launch {
                     file: Some(path),
                     stdout: false,
                     ..args.clone()
                 };
-                cx.update(|cx| open_workspace(launch, None, cx))?;
+                if let Err(err) = cx.update(|cx| open_workspace(launch, None, cx)).await {
+                    eprintln!("Could not open Mooseoft window: {err:#}");
+                }
             }
-            Ok::<(), anyhow::Error>(())
         })
-        .detach_and_log_err(cx);
-        cx.on_window_closed(|cx| {
+        .detach();
+        cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit()
             }
         })
         .detach();
-        cx.activate(true);
     });
     if pipeline.is_none_or(|output| output.complete()) {
         ExitCode::SUCCESS
@@ -164,7 +158,11 @@ fn main() -> ExitCode {
     }
 }
 
-fn open_workspace(args: Launch, output: Option<Arc<StdoutExport>>, cx: &mut App) {
+fn open_workspace(
+    args: Launch,
+    output: Option<Arc<StdoutExport>>,
+    cx: &mut App,
+) -> Task<anyhow::Result<WindowHandle<Root>>> {
     let bounds = Bounds::centered(None, size(px(1010.), px(730.)), cx);
     cx.open_window(
         WindowOptions {
@@ -186,7 +184,6 @@ fn open_workspace(args: Launch, output: Option<Arc<StdoutExport>>, cx: &mut App)
             cx.new(|cx| Root::new(view, w, cx))
         },
     )
-    .expect("open Mooseoft window");
 }
 
 #[cfg(test)]

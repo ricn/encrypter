@@ -30,6 +30,7 @@ pub fn focus_outline(style: StyleRefinement, color: u32) -> StyleRefinement {
         offset: point(px(0.), px(0.)),
         blur_radius: px(0.),
         spread_radius: px(1.),
+        inset: false,
     }])
 }
 
@@ -118,17 +119,13 @@ impl RenderOnce for ActionButton {
             } else {
                 rgb(face).into()
             })
-            .border(if quiet {
-                transparent_black()
-            } else {
-                rgb(edge).into()
-            })
             .foreground(rgb(ink).into())
             .hover(rgb(hover).into())
             .active(rgb(pressed).into())
             .shadow(!quiet);
 
         // Paint the label and glyph together so their contrast holds through native hover states.
+        let label = self.label.clone();
         let content = h_flex()
             .gap(px(7.))
             .text_size(px(14.))
@@ -139,6 +136,12 @@ impl RenderOnce for ActionButton {
 
         self.control
             .custom(variant)
+            .accessibility_label(label)
+            .border_1()
+            .when(quiet, |b| b.border_color(transparent_black()))
+            .when(!quiet && !self.disabled, |b| {
+                b.bg(rgb(face)).border_color(rgb(edge))
+            })
             .selected(selected)
             .focus(|style| focus_outline(style, 0x1b64b0))
             .disabled(self.disabled)

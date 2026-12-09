@@ -172,7 +172,7 @@ impl Desktop {
             app.screen = Screen::Identity;
         }
         Self::watch_profiles(w, cx);
-        w.focus(&app.focus);
+        w.focus(&app.focus, cx);
         app
     }
     pub fn home_path(&self) -> Result<PathBuf> {
@@ -360,7 +360,7 @@ impl Desktop {
         }
         self.screen = to;
         self.refresh();
-        w.focus(&self.focus);
+        w.focus(&self.focus, cx);
         cx.notify();
     }
     pub(crate) fn clear_fields(&mut self) {
@@ -439,7 +439,7 @@ impl Desktop {
                 v.busy = None;
                 if v.progress.take().is_some_and(|p| p.canceled()) {
                     v.info = Some("File check canceled.".into());
-                    w.focus(&v.focus);
+                    w.focus(&v.focus, cx);
                     cx.notify();
                     return;
                 }
@@ -447,7 +447,7 @@ impl Desktop {
                     Ok(value) => finish(v, value, w, cx),
                     Err(e) => v.set_error(e, cx),
                 }
-                w.focus(&v.focus);
+                w.focus(&v.focus, cx);
                 cx.notify();
             });
         })

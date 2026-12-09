@@ -72,7 +72,7 @@ impl RecoveryWords {
             message,
         });
         if let Some(i) = i {
-            self.inputs[i].read(cx).focus_handle(cx).focus(w);
+            self.inputs[i].read(cx).focus_handle(cx).focus(w, cx);
         }
         cx.notify();
     }
@@ -110,7 +110,7 @@ impl RecoveryWords {
         self.inputs[(i + count).min(WORDS - 1)]
             .read(cx)
             .focus_handle(cx)
-            .focus(w);
+            .focus(w, cx);
         cx.notify();
         Ok(())
     }
@@ -119,7 +119,7 @@ impl RecoveryWords {
         // A rejected paste must be corrected before an older entry can be submitted.
         if let Some(issue) = &self.issue {
             if let Some(i) = issue.position {
-                self.inputs[i].read(cx).focus_handle(cx).focus(w);
+                self.inputs[i].read(cx).focus_handle(cx).focus(w, cx);
             }
             return None;
         }

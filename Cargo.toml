@@ -7,9 +7,9 @@ resolver = "3"
 # rpassword 7.5.5 displays the prompt before disabling terminal echo. Keep the
 # prompt inside the backend's guarded read until upstream includes this fix.
 rpassword = { path = "compat/rpassword" }
-# GPUI's zed-async-tar requires xattr 0.2, which uses the removed libc::ENOATTR on Linux.
-# Drop this compatibility package once zed-async-tar accepts xattr 1.x.
-xattr = { path = "compat/xattr-0.2" }
+# GPUI Kit 0.13 pins gpui-pre. Forward that import to the same standalone
+# GPUI used by the desktop app until Kit supports it directly.
+gpui-pre = { path = "compat/gpui-pre" }
 
 [workspace.package]
 version = "0.1.0"

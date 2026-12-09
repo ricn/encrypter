@@ -419,7 +419,7 @@ impl Desktop {
                                     v.selected_person = None;
                                     v.error = None;
                                     v.refresh();
-                                    w.focus(&v.focus);
+                                    w.focus(&v.focus, cx);
                                     v.info = Some(
                                         "Reported credentials retired on this computer.".into(),
                                     );

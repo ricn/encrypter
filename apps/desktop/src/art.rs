@@ -1,6 +1,6 @@
 use gpui::{AssetSource, SharedString};
 use gpui_component::IconNamed;
-use gpui_component_assets::Assets;
+use gpui_kit_assets::Assets;
 use std::borrow::Cow;
 
 #[derive(Clone, Copy)]

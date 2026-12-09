@@ -203,7 +203,7 @@ impl Desktop {
                     v.vault = false;
                     v.error = None;
                     v.screen = Screen::File(mode);
-                    w.focus(&v.focus);
+                    w.focus(&v.focus, cx);
                     cx.notify();
                 } else {
                     v.navigate(Screen::Identity, w, cx);

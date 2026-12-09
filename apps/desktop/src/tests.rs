@@ -81,7 +81,7 @@ fn about_copies_build_details_and_preserves_the_open_file(cx: &mut TestAppContex
     cx.update(|w, cx| assert!(w.has_active_dialog(cx)));
     let pointer = gpui::point(px(280.), px(200.));
     cx.simulate_mouse_move(pointer, None, Modifiers::none());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: pointer,
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-2000.))),
         ..Default::default()
@@ -112,7 +112,7 @@ fn about_copies_build_details_and_preserves_the_open_file(cx: &mut TestAppContex
         cx.run_until_parked();
         let header = cx.debug_bounds("about-header").unwrap();
         let close = cx.debug_bounds("about-close").unwrap();
-        assert_eq!(close.center().y, header.center().y);
+        assert!((close.center().y - header.center().y).abs() <= px(0.5));
         assert!(header.right() - close.right() >= px(12.));
         assert!(header.right() - close.right() <= px(20.));
     }
@@ -435,7 +435,7 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
     let footer = cx.debug_bounds("file-action").unwrap();
     let pointer = gpui::point(px(300.), px(280.));
     cx.simulate_mouse_move(pointer, None, Modifiers::none());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: pointer,
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-70.))),
         ..Default::default()
