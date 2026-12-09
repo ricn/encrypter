@@ -97,7 +97,7 @@ pub enum Command {
         #[arg(long, requires = "recovery", help_heading = "Recovery options")]
         archive: bool,
         /// Sign a new personal copy with this fresh identity. Use after recovery words were exposed.
-        #[arg(long, help_heading = "Recovery options", value_name="NEW_FINGERPRINT", conflicts_with_all=["archive","out_dir"])]
+        #[arg(long, help_heading = "Recovery options", value_name="NEW_FINGERPRINT", value_parser = mooseoft_app::parse_fingerprint, conflicts_with_all=["archive","out_dir"])]
         protect_for: Option<String>,
         /// Independently confirmed new policy issuer, when replacing a retired policy-signing identity.
         #[arg(long, help_heading = "Recovery options", requires = "protect_for", value_name = "FINGERPRINT", value_parser = mooseoft_app::parse_fingerprint)]

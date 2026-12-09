@@ -70,17 +70,24 @@ impl Drop for InputProgress {
 pub fn saved(what: &str, path: &Path) {
     if path == Path::new("-") {
         eprintln!("{what} written to standard output");
-    } else if path.to_string_lossy().chars().any(char::is_control) {
-        eprintln!("{what} saved to {path:?}");
+    } else if let Some(name) = path.to_str().filter(|s| {
+        !s.chars().any(|c| {
+            c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+    }) {
+        eprintln!("{what} saved to {name}");
     } else {
-        eprintln!("{what} saved to {}", path.display());
+        eprintln!("{what} saved to {path:?}");
     }
 }
 
 fn prompt(message: &str) -> Result<Zeroizing<String>> {
-    Ok(Zeroizing::new(
-        rpassword::prompt_password(message).context("a controlling terminal is required")?,
-    ))
+    match rpassword::prompt_password(message) {
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => anyhow::bail!("operation canceled"),
+        result => Ok(Zeroizing::new(
+            result.context("a controlling terminal is required")?,
+        )),
+    }
 }
 
 pub fn grouped(id: &str) -> String {
@@ -254,7 +261,11 @@ pub fn inspect(mut out: impl Write, checked: &mooseoft_app::CheckedExport) -> Re
     Ok(())
 }
 
-pub fn choose_output(checked: &mooseoft_app::CheckedExport, kind: &str) -> Result<PathBuf> {
+pub fn choose_output(
+    mut terminal: rpassword::PathPrompt,
+    checked: &mooseoft_app::CheckedExport,
+    kind: &str,
+) -> Result<PathBuf> {
     let mut display = Vec::new();
     inspection_summary(&mut display, checked)?;
     let mut next_entry = 0;
@@ -272,13 +283,15 @@ pub fn choose_output(checked: &mooseoft_app::CheckedExport, kind: &str) -> Resul
         }
         show_page = false;
         write!(display, "New {kind} path (Enter to cancel): ")?;
-        let line = rpassword::prompt_visible_line(std::str::from_utf8(&display)?).context(
-            "choosing an output requires a controlling terminal; supply --out or --out-dir",
-        )?;
+        let line = terminal.read_path(std::str::from_utf8(&display)?)?;
         display.clear();
         let path = Path::new(&line);
         ensure!(!path.as_os_str().is_empty(), "operation canceled");
-        if path == Path::new(":more") && checked.collection().is_some() {
+        if path == Path::new(":more")
+            && checked
+                .collection()
+                .is_some_and(|tree| next_entry < tree.entries().len())
+        {
             show_page = true;
             continue;
         }

@@ -1,4 +1,3 @@
-// Mooseoft adds character feedback for editable output paths.
 use crate::config::PasswordFeedback;
 use rtoolbox::safe_string::SafeString;
 use std::cmp::min;
@@ -29,10 +28,6 @@ impl FeedbackState {
 
         match self.feedback {
             PasswordFeedback::Hide => String::new(),
-            PasswordFeedback::Visible => {
-                self.displayed_count += 1;
-                c.to_string()
-            }
             PasswordFeedback::Mask(mask) => {
                 self.displayed_count += 1;
                 mask.to_string()

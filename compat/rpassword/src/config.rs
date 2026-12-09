@@ -1,4 +1,3 @@
-// Mooseoft adds visible input for editable output paths.
 use crate::DEFAULT_INPUT_PATH;
 use crate::DEFAULT_OUTPUT_PATH;
 use std::io::{Cursor, Read, Write};
@@ -10,8 +9,6 @@ pub(crate) enum PasswordFeedback {
     /// Show nothing while typing (current default behavior).
     #[default]
     Hide,
-    /// Echo ordinary input, such as a destination path.
-    Visible,
     /// Show the given mask char for every character typed.
     /// e.g. `Mask('*')` shows stars.
     Mask(char),

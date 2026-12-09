@@ -160,6 +160,7 @@ pub fn protect(
         intended,
         keep_copy,
     )
+    .map(|_| ())
 }
 
 pub enum PackageSource<'a> {
@@ -167,6 +168,21 @@ pub enum PackageSource<'a> {
     Collection(&'a Collection),
     /// A signed tar payload already verified and indexed by the caller.
     VerifiedCollection(&'a mut dyn Read),
+}
+
+#[derive(Debug)]
+pub struct EncryptionRecipient {
+    pub name: String,
+    pub fingerprint: String,
+}
+
+impl From<&Card> for EncryptionRecipient {
+    fn from(card: &Card) -> Self {
+        Self {
+            name: card.state().name.clone(),
+            fingerprint: card.fingerprint().to_owned(),
+        }
+    }
 }
 
 /// The canonical recipient list, including whether each card is a retained sender copy.
@@ -208,7 +224,7 @@ pub fn protect_payload(
     device: &Device,
     intended: &[Card],
     keep_copy: bool,
-) -> Result<()> {
+) -> Result<Vec<EncryptionRecipient>> {
     device.validate(sender)?;
     check_basename(name)?;
     let audience = package_audience(sender, intended, keep_copy)?;
@@ -220,9 +236,9 @@ pub fn protect_payload(
             }
         }
     }
-    let audience = audience
-        .into_iter()
-        .map(|(card, retained)| Audience::new(card, retained))
+    let signed_audience = audience
+        .iter()
+        .map(|&(card, retained)| Audience::new(card, retained))
         .collect::<Vec<_>>();
     encrypt_signed(&recipients, out, |stream| {
         stream.write_all(PACKAGE_MAGIC_V1)?;
@@ -258,14 +274,15 @@ pub fn protect_payload(
             sender: sender.fingerprint().into(),
             signing: sender.signing_device_id(),
             head: sender.head().into(),
-            audience,
+            audience: signed_audience,
             name: name.into(),
             length,
             hash: hex::encode(hash.finalize()),
         };
         write_block(stream, &signed::sign(&manifest, &device.signer()?)?)?;
         write_block(stream, sender.evidence())
-    })
+    })?;
+    Ok(audience.into_iter().map(|(card, _)| card.into()).collect())
 }
 
 struct FrameWriter<'a> {

@@ -129,7 +129,7 @@ def check_collection(binary, folder, fixture):
         assert b"Verified sender  Collection fixture" in listing and b"2 files" in listing
         assert b"Photos/Summer/Empty/" in listing and b"Photos/Summer/photo.bin" in listing
         assert b"Hello!" not in listing
-    restored = folder / "opened"
+    restored = folder / "öppnad\tfolder"
     entries = [line for line in listing.splitlines() if line.startswith(b"  ")]
     def next_page(preview):
         assert b"historical device status uncertain" in preview and b":more" in preview
@@ -151,7 +151,7 @@ def check_collection(binary, folder, fixture):
                                 [paper, (prompt, next_page), (prompt, try_existing_path), (prompt, choose_path),
                                  (b"Type yes to proceed: ", b"yes")], stdin=source.stdout)
         assert source.wait(timeout=15) == 0
-    assert b"Decrypted folder saved to " + os.fsencode(restored) in feedback
+    assert b"Decrypted folder saved to " in feedback and b"\\tfolder" in feedback
     assert (restored / "Letter.txt").read_bytes() == report.read_bytes()
     assert (restored / "Photos/Summer/photo.bin").read_bytes() == bytes(range(256))
     assert list((restored / "Photos/Summer/Empty").iterdir()) == []
@@ -203,6 +203,50 @@ assert restored == original
 """
     command = [binary, "--home", folder, "inspect", fixture / "packages/signed-v1.moose", "--recovery"]
     run_prompted([sys.executable, "-c", supervisor, *command], [(b"24 English recovery words: ", b"\x03")])
+
+
+def check_piped_reprotection(binary, folder, fixture):
+    cli = [binary, "--home", Path(folder) / "piped-reprotection"]
+    archive = fixture / "packages/signed-v1.moose"
+    source_words = json.loads((fixture / "identity/recovery-v1.json").read_text())["mnemonic"].encode()
+    vault = b"fixture pass"
+
+    def enroll(name, words):
+        run_prompted(cli + ["identity", "recover", "--name", name, "--vault"], [
+            (b"24 English recovery words: ", words), (b"Type yes to enroll a replacement: ", b"yes"),
+            (b"Choose a vault passphrase: ", vault), (b"Repeat the vault passphrase: ", vault),
+        ])
+
+    enroll("Target", b"zoo " * 23 + b"vote")
+    target = subprocess.check_output(cli + ["identity", "list"], text=True).split()[0]
+    with archive.open("rb") as stream:
+        rejected = subprocess.run(cli + ["decrypt", "-", "--review"], stdin=stream, capture_output=True,
+                                  start_new_session=True)
+        assert rejected.returncode and b"controlling terminal" in rejected.stderr and stream.tell() == 0
+
+    output = Path(folder) / "new-personal.moose"
+    def update_profile(first_review):
+        assert b"Your recovered identity" in first_review
+        enroll("Restored owner", source_words)
+        return b"yes"
+
+    def approve_again(updated_review):
+        assert b"Known identity  Restored owner" in updated_review and not output.exists()
+        return b"yes"
+
+    question = b"Type yes to proceed: "
+    with subprocess.Popen(["cat", archive], stdout=subprocess.PIPE) as pipe:
+        run_prompted(cli + ["decrypt", "-", "--review", "--recovery", "--protect-for", target], [
+            (b"24 English recovery words: ", source_words),
+            (b"New encrypted archive path (Enter to cancel): ", os.fsencode(output)),
+            (b"Vault passphrase: ", vault), (question, update_profile), (question, approve_again),
+        ], stdin=pipe.stdout)
+        assert pipe.wait(timeout=15) == 0
+    with tempfile.TemporaryFile() as restored:
+        run_prompted(cli + ["--identity", target, "decrypt", output, "--out", "-"],
+                     [(b"Vault passphrase: ", vault)], stdout=restored)
+        restored.seek(0)
+        assert restored.read() == (fixture / "packages/message.txt").read_bytes()
 
 
 def check_fixed_signed_recovery(binary, folder, fixture):
@@ -392,7 +436,7 @@ def check_company_retirement_exit_status(binary, directory, fixture):
         feedback = run_prompted(issuer + ["encrypt", original, "--to", "Custodian", "--out", "-"],
                                 unlock, stdout=out)
     assert b"Encrypted copy written to standard output" in feedback
-    assert b"Issuer (you)" in feedback and b"  Custodian" in feedback.splitlines()
+    assert b"Issuer (you)" in feedback and b"  Custodian  " + fingerprint.encode() in feedback.splitlines()
     reopened = Path(directory) / "reopened.txt"
     run_prompted(issuer + ["decrypt", streamed, "--out", reopened], unlock)
     assert reopened.read_bytes() == original.read_bytes()
@@ -407,9 +451,9 @@ def check_company_retirement_exit_status(binary, directory, fixture):
             draft = subprocess.check_output(share + ["--preview", "--no-sender-copy", "--to", fingerprint])
             assert draft.count(b"Custodian (company recovery)") == 1 and b"Issuer (you)" not in draft
             assert not shared.exists()
-            feedback = run_prompted(share + ["--no-sender-copy"], unlock)
+            feedback = run_prompted(share + ["--no-sender-copy", "--to", fingerprint], unlock)
             assert b"Encrypted copy saved to " + os.fsencode(shared) in feedback
-            assert b"Custodian (company recovery)" in feedback and b"Issuer (you)" not in feedback
+            assert feedback.split(b"Can open\r\n")[1].splitlines() == draft.split(b"Can open\n")[1].splitlines()
         command = cli + ["identity", "exposed"]
         question = b"before setting up a replacement company policy? Type yes: "
         run_prompted(command, [(question, b"no")], expected_status=1)
@@ -471,6 +515,7 @@ if __name__ == "__main__":
         check_fixed_signed_recovery(binary, home, fixture)
         check_inspection_limits(binary, home, fixture)
         check_private_prompt_cancellation(binary, home, fixture)
+        check_piped_reprotection(binary, home, fixture)
         check_recovery_confirmation(binary, home, fixture)
         check_company_retirement_exit_status(binary, home, fixture)
         check_collection(binary, home, fixture)

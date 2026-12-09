@@ -1,6 +1,6 @@
 use crate::{args::Encrypt, destination, file_input, report_company_access, terminal};
 use anyhow::{Context, Result, ensure};
-use mooseoft_app::{self as app, Collection, Profile};
+use mooseoft_app::{self as app, Collection, EncryptionRecipient, Profile};
 use std::{
     io::{self, Write},
     path::Path,
@@ -45,50 +45,50 @@ pub fn run(args: Encrypt, profile: &Profile) -> Result<()> {
         for path in &args.inputs {
             writeln!(report, "  {path:?}")?;
         }
-        writeln!(report, "Can open")?;
-        for card in audience {
-            let id = card.fingerprint();
-            let owner = if id == profile.card.fingerprint() {
-                " (you)"
-            } else {
-                ""
-            };
-            let recovery = if profile.company_policy().is_some_and(|p| p.recipient == id) {
-                " (company recovery)"
-            } else {
-                ""
-            };
-            writeln!(report, "  {}{owner}{recovery}  {id}", card.state().name)?;
-        }
-        return Ok(());
+        return write_audience(&mut report, profile, &audience);
     }
 
     let out = args.out.as_deref().context("choose --out or --preview")?;
     report_company_access(profile);
     let mut stdout = io::stdout().lock();
     let dest = destination(out, &mut stdout);
-    if let Some(tree) = &collection {
+    let audience = if let Some(tree) = &collection {
         eprintln!("{} files · {} bytes", tree.file_count(), tree.byte_length());
         let device = terminal::unlock(profile)?;
         terminal::stage("Encrypting and signing the collection…");
-        profile.encrypt_collection(&device, tree, dest, name, &args.to, keep_copy)?;
+        profile.encrypt_collection(&device, tree, dest, name, &args.to, keep_copy)?
     } else {
         let device = terminal::unlock(profile)?;
         let input = file_input(first, Some(out), app::FileOperation::Protect)?;
         terminal::stage("Encrypting and signing the file…");
-        profile.encrypt(&device, input, dest, name, &args.to, keep_copy)?;
-    }
+        profile.encrypt(&device, input, dest, name, &args.to, keep_copy)?
+    };
     terminal::saved("Encrypted copy", out);
-    eprintln!("Can open");
-    if args.to.is_empty() || keep_copy {
-        eprintln!("  {} (you)", profile.card.state().name);
+    write_audience(io::stderr().lock(), profile, &audience)
+}
+
+fn write_audience(
+    mut out: impl Write,
+    profile: &Profile,
+    audience: &[EncryptionRecipient],
+) -> Result<()> {
+    writeln!(out, "Can open")?;
+    for recipient in audience {
+        let id = &recipient.fingerprint;
+        let owner = if id == profile.card.fingerprint() {
+            " (you)"
+        } else {
+            ""
+        };
+        let recovery = if profile
+            .company_policy()
+            .is_some_and(|policy| &policy.recipient == id)
+        {
+            " (company recovery)"
+        } else {
+            ""
+        };
+        writeln!(out, "  {}{owner}{recovery}  {id}", recipient.name)?;
     }
-    for recipient in &args.to {
-        let id = app::parse_fingerprint(recipient);
-        eprintln!("  {}", id.as_deref().unwrap_or(recipient));
-    }
-    if let Some(policy) = profile.company_policy() {
-        eprintln!("  {} (company recovery)", policy.name);
-    }
-    Ok(())
+    Ok(out.flush()?)
 }

@@ -69,16 +69,16 @@ fn check_input(
         ReaderIdentity::daily(daily, &terminal::unlock(daily)?)?
     }
     .with_staging_limit(source.staging.max_staging_bytes);
-    let input = file_input(&source.input, out, app::FileOperation::Decrypt)?;
+    let input = || file_input(&source.input, out, app::FileOperation::Decrypt);
     if archive {
         let profile = profile.as_ref().context("run identity recover first")?;
         report_company_access(profile);
         let device = terminal::unlock(profile)?;
         terminal::stage("Checking the encrypted archive and its signature…");
-        reader.check_archive(input, &device)
+        reader.check_archive(input()?, &device)
     } else {
         terminal::stage("Checking the encrypted file and its signature…");
-        reader.check_file(input)
+        reader.check_file(input()?)
     }
 }
 
@@ -118,14 +118,20 @@ fn save_checked(
             tree.byte_length()
         );
     }
-    loop {
+    retry_review(|| {
         let mut stdout = io::stdout().lock();
         let out = if directory {
             Destination::Directory(path)
         } else {
             destination(path, &mut stdout)
         };
-        let result = checked.save(out, |r| terminal::review(r, review));
+        checked.save(out, |r| terminal::review(r, review))
+    })
+}
+
+fn retry_review(mut save: impl FnMut() -> Result<()>) -> Result<()> {
+    loop {
+        let result = save();
         if let Err(error) = &result
             && matches!(error.downcast_ref(), Some(app::FileError::ReviewChanged))
         {
@@ -540,15 +546,27 @@ fn run(cli: Cli) -> Result<()> {
                 ensure!(!explicit_dir, "choose a new output folder");
                 ensure!(!encrypted, "choose a new archive file path");
             }
-            let checked = check_input(
+            let target = protect_for
+                .as_deref()
+                .map(|id| Profile::load(&folder, id))
+                .transpose()?;
+            // A pipe may be the user's only copy. Open the required terminal before reading it.
+            let prompt = requested
+                .is_none()
+                .then(rpassword::PathPrompt::open)
+                .transpose()
+                .context(
+                    "choosing an output requires a controlling terminal; supply --out or --out-dir",
+                )?;
+            let mut checked = check_input(
                 source,
                 &folder,
                 active_id.as_deref(),
                 requested.as_deref(),
                 archive,
             )?;
-            let directory = explicit_dir
-                || (requested.is_none() && !encrypted && checked.collection().is_some());
+            let directory =
+                explicit_dir || (prompt.is_some() && !encrypted && checked.collection().is_some());
             let kind = if encrypted {
                 "Encrypted archive"
             } else if directory {
@@ -556,26 +574,29 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 "Decrypted file"
             };
-            let dest = match requested {
-                Some(path) => path,
-                None => terminal::choose_output(&checked, &kind.to_ascii_lowercase())?,
+            let dest = match prompt {
+                Some(prompt) => {
+                    terminal::choose_output(prompt, &checked, &kind.to_ascii_lowercase())?
+                }
+                None => requested.context("choose --out or --out-dir")?,
             };
-            if let Some(id) = &protect_for {
-                let fresh = Profile::load(&folder, &app::parse_fingerprint(id)?)?;
-                let mut checked = checked;
+            if let Some(fresh) = target {
                 eprintln!(
                     "Signing identity for the new archive  {} ({})",
                     fresh.card.state().name,
                     fresh.card.fingerprint()
                 );
                 report_company_access(&fresh);
-                checked.protect_for(
-                    &fresh,
-                    &terminal::unlock(&fresh)?,
-                    &dest,
-                    replacement_authority.as_deref(),
-                    |r| terminal::review(r, review),
-                )?;
+                let device = terminal::unlock(&fresh)?;
+                retry_review(|| {
+                    checked.protect_for(
+                        &fresh,
+                        &device,
+                        &dest,
+                        replacement_authority.as_deref(),
+                        |r| terminal::review(r, review),
+                    )
+                })?;
             } else {
                 save_checked(checked, &dest, directory, review)?;
             }
@@ -599,7 +620,7 @@ fn main() -> ExitCode {
                 && app::check_name(&contact.alias).is_ok()
             {
                 eprintln!(
-                    "Ask the owner for their current device code over an independent channel. For this profile, run `mooseoft contact verify -- \"{}\"`.",
+                    "Ask the owner for their current device code over an independent channel. Keep the same --home and --identity options when running `mooseoft contact verify -- \"{}\"`.",
                     contact.alias
                 );
             }

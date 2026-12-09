@@ -40,6 +40,10 @@ use std::io::{BufRead, Write};
 
 mod config;
 mod feedback;
+#[cfg(any(unix, windows))]
+mod terminal_path;
+#[cfg(any(unix, windows))]
+pub use terminal_path::PathPrompt;
 
 #[cfg(all(target_family = "unix", not(target_family = "wasm")))]
 mod unix;
@@ -276,13 +280,6 @@ pub fn read_password() -> std::io::Result<String> {
 /// Prompts on the TTY and then reads a password from TTY
 pub fn prompt_password(prompt: impl ToString) -> std::io::Result<String> {
     prompt_password_with_config(prompt, ConfigBuilder::new().build())
-}
-
-/// Read a visible, non-secret line on the same controlling terminal as password prompts.
-pub fn prompt_visible_line(prompt: &str) -> io::Result<String> {
-    let mut config = ConfigBuilder::new().build();
-    config.password_feedback = PasswordFeedback::Visible;
-    read_with_prompt(config, Some(prompt))
 }
 
 /// Prompts and then reads a password using the given config

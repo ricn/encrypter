@@ -1,4 +1,4 @@
-// Mooseoft writes prompt and review text using the console's UTF-16 character count.
+// Mooseoft writes UTF-16 prompts and handles Ctrl-C locally while terminal echo is disabled.
 use crate::RawPasswordInput;
 use crate::config::{Config, InputTarget, OutputTarget};
 use crate::utf8::read_char;
@@ -9,7 +9,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadFile, WriteFile,
 };
 use windows_sys::Win32::System::Console::{
-    CONSOLE_MODE, CTRL_C_EVENT, ENABLE_PROCESSED_INPUT, GenerateConsoleCtrlEvent, GetConsoleMode,
+    CONSOLE_MODE, ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, GetConsoleMode,
     ReadConsoleW, SetConsoleMode, WriteConsoleW,
 };
 
@@ -184,7 +184,7 @@ fn read_char_from_file(handle: windows_sys::Win32::Foundation::HANDLE) -> io::Re
     }
 }
 
-fn write_output_to_console(
+pub(crate) fn write_output_to_console(
     handle: windows_sys::Win32::Foundation::HANDLE,
     output: &str,
 ) -> std::io::Result<()> {
@@ -403,7 +403,9 @@ impl RawPasswordInput for RawModeInput {
     fn apply_terminal_configuration(&mut self) -> io::Result<()> {
         if self.input.is_console() {
             if let Some(handle) = self.input.handle() {
-                if unsafe { SetConsoleMode(handle, ENABLE_PROCESSED_INPUT) } == 0 {
+                let mode = self.input_mode
+                    & !(ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT);
+                if unsafe { SetConsoleMode(handle, mode) } == 0 {
                     return Err(std::io::Error::last_os_error());
                 }
             }
@@ -432,12 +434,8 @@ impl RawPasswordInput for RawModeInput {
     }
 
     fn send_signal_sigint(&mut self) -> io::Result<()> {
-        // With the default CTRL_C_EVENT action, the process ends inside GenerateConsoleCtrlEvent,
-        // so Drop never runs.
-        self.restore_terminal_configuration();
-        if unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) } == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
+        // read_password returns Interrupted and drops the mode guard. A console control event
+        // would also interrupt the parent shell and other processes attached to this console.
         Ok(())
     }
 }

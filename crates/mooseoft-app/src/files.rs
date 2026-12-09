@@ -3,7 +3,7 @@ use crate::{
     *,
 };
 use anyhow::{Context, Result, ensure};
-pub use mooseoft_file::{Collection, CollectionIndex};
+pub use mooseoft_file::{Collection, CollectionIndex, EncryptionRecipient};
 use mooseoft_file::{NoMatchingRecipient, encrypt_signed, open_signed};
 use mooseoft_file::{PackageSource, VerifiedPackage, protect_payload, verify_into_staging};
 use mooseoft_identity::recipient;
@@ -135,7 +135,7 @@ impl Profile {
         name: &str,
         to: &[String],
         keep_copy: bool,
-    ) -> Result<Vec<Card>> {
+    ) -> Result<Vec<EncryptionRecipient>> {
         let _guard = lock_home(&self.home)?;
         self.check_current_policy()?;
         mooseoft_file::check_basename(name)?;
@@ -143,7 +143,7 @@ impl Profile {
         Ok(
             mooseoft_file::package_audience(&self.card, &intended, keep_copy)?
                 .into_iter()
-                .map(|(card, _)| card.clone())
+                .map(|(card, _)| card.into())
                 .collect(),
         )
     }
@@ -156,7 +156,7 @@ impl Profile {
         name: &str,
         to: &[String],
         keep_copy: bool,
-    ) -> Result<()> {
+    ) -> Result<Vec<EncryptionRecipient>> {
         self.encrypt_payload(
             device,
             PackageSource::File(&mut input),
@@ -175,7 +175,7 @@ impl Profile {
         name: &str,
         to: &[String],
         keep_copy: bool,
-    ) -> Result<()> {
+    ) -> Result<Vec<EncryptionRecipient>> {
         let path = match &out {
             Destination::File(path) => Some(*path),
             _ => None,
@@ -199,7 +199,7 @@ impl Profile {
         name: &str,
         to: &[String],
         keep_copy: bool,
-    ) -> Result<()> {
+    ) -> Result<Vec<EncryptionRecipient>> {
         ensure!(
             !matches!(out, Destination::Directory(_)),
             "choose an encrypted output file"
@@ -212,7 +212,7 @@ impl Profile {
         // The destination directory can be shared. Even its temporary files
         // must only receive ciphertext after the final trust check.
         let mut stage = private_stage()?;
-        protect_payload(
+        let recipients = protect_payload(
             input,
             DiskWriter::new(&mut stage, Location::Temporary),
             name,
@@ -239,7 +239,7 @@ impl Profile {
                 Destination::File(path).write(stage.metadata()?.len(), |file| {
                     io::copy(&mut stage, file)?;
                     Ok(())
-                })
+                })?;
             }
             Destination::Stream(stream) => {
                 let mut first = [0; 1];
@@ -250,9 +250,10 @@ impl Profile {
                 stream.flush()?;
                 drop(guard);
                 io::copy(&mut stage, stream)?;
-                Ok(stream.flush()?)
+                stream.flush()?;
             }
         }
+        Ok(recipients)
     }
 }
 
