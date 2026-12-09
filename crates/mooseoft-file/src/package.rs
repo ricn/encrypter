@@ -169,17 +169,12 @@ pub enum PackageSource<'a> {
     VerifiedCollection(&'a mut dyn Read),
 }
 
-pub fn protect_payload(
-    source: PackageSource<'_>,
-    out: impl Write,
-    name: &str,
-    sender: &Card,
-    device: &Device,
-    intended: &[Card],
+/// The canonical recipient list, including whether each card is a retained sender copy.
+pub fn package_audience<'a>(
+    sender: &'a Card,
+    intended: &'a [Card],
     keep_copy: bool,
-) -> Result<()> {
-    device.validate(sender)?;
-    check_basename(name)?;
+) -> Result<Vec<(&'a Card, bool)>> {
     ensure!(
         !intended.is_empty() && intended.len() <= MAX_AUDIENCE,
         "expected 1 to 32 recipients"
@@ -202,8 +197,23 @@ pub fn protect_payload(
         audience.len() <= MAX_AUDIENCE,
         "too many recipients including retained copy"
     );
+    Ok(audience.into_values().collect())
+}
+
+pub fn protect_payload(
+    source: PackageSource<'_>,
+    out: impl Write,
+    name: &str,
+    sender: &Card,
+    device: &Device,
+    intended: &[Card],
+    keep_copy: bool,
+) -> Result<()> {
+    device.validate(sender)?;
+    check_basename(name)?;
+    let audience = package_audience(sender, intended, keep_copy)?;
     let mut recipients = Vec::new();
-    for (card, _) in audience.values() {
+    for (card, _) in &audience {
         for key in card.signed_keys() {
             if !recipients.contains(key) {
                 recipients.push(key.clone());
@@ -211,7 +221,7 @@ pub fn protect_payload(
         }
     }
     let audience = audience
-        .into_values()
+        .into_iter()
         .map(|(card, retained)| Audience::new(card, retained))
         .collect::<Vec<_>>();
     encrypt_signed(&recipients, out, |stream| {

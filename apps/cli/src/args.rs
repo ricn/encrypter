@@ -14,6 +14,7 @@ const QUICK_START: &str = "Examples
 
 const ENCRYPT_EXAMPLES: &str = "Examples
   mooseoft encrypt report.pdf --out report.moose
+  mooseoft encrypt Photos notes.txt --to Bob --preview
   mooseoft encrypt Photos notes.txt --to Bob --out shared.moose
 
 Use `mooseoft contact list` to see which contacts are ready for sharing.";
@@ -21,8 +22,9 @@ Use `mooseoft contact list` to see which contacts are ready for sharing.";
 const DECRYPT_EXAMPLES: &str = "Examples
   mooseoft decrypt report.moose --out reopened.pdf
   mooseoft decrypt shared.moose --out-dir restored
+  mooseoft decrypt shared.moose --review
 
-Choose a new output path. Use --review to inspect sender warnings before saving.";
+With --review alone, choose the output after checking the sender and contents.";
 
 #[derive(Parser)]
 #[command(
@@ -57,65 +59,83 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Command {
     /// Show this build and its core library versions and checksums.
-    #[command(display_order = 6)]
+    #[command(display_order = 7)]
     About,
     /// Create, inspect and restore identities.
-    #[command(subcommand, display_order = 3)]
+    #[command(subcommand, display_order = 4)]
     Identity(Identity),
     /// Exchange public cards and independently verify a contact.
-    #[command(subcommand, display_order = 4)]
+    #[command(subcommand, display_order = 5)]
     Contact(Contact),
     /// Issue, install and inspect offline company recovery policies.
-    #[command(subcommand, display_order = 5)]
+    #[command(subcommand, display_order = 6)]
     Policy(Policy),
     /// Sign and encrypt for yourself or verified contacts.
     #[command(display_order = 1, after_help = ENCRYPT_EXAMPLES)]
-    Encrypt {
-        /// One or more files or folders, or - alone for stdin.
-        #[arg(required = true, num_args = 1..)]
-        inputs: Vec<PathBuf>,
-        /// New encrypted output file, or - for stdout.
-        #[arg(long)]
-        out: PathBuf,
-        /// Contact name or full fingerprint. Repeat to add recipients.
-        #[arg(long, value_name = "CONTACT")]
-        to: Vec<String>,
-        /// Omit the sender's retained copy when sharing.
-        #[arg(long)]
-        no_sender_copy: bool,
-        /// Suggested output name to sign (defaults to the input name or Files).
-        #[arg(long)]
-        name: Option<String>,
-    },
+    Encrypt(Encrypt),
+    /// Check the sender and list the signed contents without exporting them.
+    #[command(
+        display_order = 3,
+        after_help = "The report goes to stdout. Exit code 5 means the signature was checked and the sender needs review."
+    )]
+    Inspect(OpenInput),
     /// Open a signed package after verification.
     #[command(display_order = 2, after_help = DECRYPT_EXAMPLES)]
     Decrypt {
-        /// Protected input file, or - for stdin.
-        input: PathBuf,
+        #[command(flatten)]
+        source: OpenInput,
         /// New output file, or - for stdout.
-        #[arg(long, required_unless_present = "out_dir", conflicts_with = "out_dir")]
+        #[arg(long, required_unless_present_any = ["out_dir", "review"], conflicts_with = "out_dir")]
         out: Option<PathBuf>,
         /// Restore a collection into this new folder.
         #[arg(long, conflicts_with = "archive")]
         out_dir: Option<PathBuf>,
-        #[command(flatten)]
-        staging: Staging,
-        /// Open with the paper words in a private prompt.
-        #[arg(long, help_heading = "Recovery options")]
-        recovery: bool,
-        /// Review sender warnings before export.
+        /// Review sender warnings. Omit the output to inspect first and choose where to save.
         #[arg(long)]
         review: bool,
         /// Re-encrypt the original signed package for the restored device.
         #[arg(long, requires = "recovery", help_heading = "Recovery options")]
         archive: bool,
         /// Sign a new personal copy with this fresh identity. Use after recovery words were exposed.
-        #[arg(long, help_heading = "Recovery options", value_name="NEW_FINGERPRINT", requires="out", conflicts_with_all=["archive","out_dir"])]
+        #[arg(long, help_heading = "Recovery options", value_name="NEW_FINGERPRINT", conflicts_with_all=["archive","out_dir"])]
         protect_for: Option<String>,
         /// Independently confirmed new policy issuer, when replacing a retired policy-signing identity.
         #[arg(long, help_heading = "Recovery options", requires = "protect_for", value_name = "FINGERPRINT", value_parser = mooseoft_app::parse_fingerprint)]
         replacement_authority: Option<String>,
     },
+}
+
+#[derive(Args)]
+pub struct Encrypt {
+    /// One or more files or folders, or - alone for stdin.
+    #[arg(required = true, num_args = 1..)]
+    pub inputs: Vec<PathBuf>,
+    /// New encrypted output file, or - for stdout.
+    #[arg(long, required_unless_present = "preview")]
+    pub out: Option<PathBuf>,
+    /// Show the selection and everyone who could open it, without creating an archive.
+    #[arg(long)]
+    pub preview: bool,
+    /// Contact name or full fingerprint. Repeat to add recipients.
+    #[arg(long, value_name = "CONTACT")]
+    pub to: Vec<String>,
+    /// Omit the sender's retained copy when sharing.
+    #[arg(long)]
+    pub no_sender_copy: bool,
+    /// Suggested output name to sign (defaults to the input name or Files).
+    #[arg(long)]
+    pub name: Option<String>,
+}
+
+#[derive(Args)]
+pub struct OpenInput {
+    /// Protected input file, or - for stdin.
+    pub input: PathBuf,
+    /// Open with the paper words in a private prompt.
+    #[arg(long, help_heading = "Recovery options")]
+    pub recovery: bool,
+    #[command(flatten)]
+    pub staging: Staging,
 }
 
 #[derive(Args)]
@@ -150,6 +170,9 @@ pub enum Identity {
     },
     /// Mark this identity as archive-only and create fresh words after a paper backup was exposed.
     Exposed {
+        /// Display name for the replacement identity (defaults to the current name).
+        #[arg(long)]
+        name: Option<String>,
         /// Use a passphrase vault for the new installation.
         #[arg(long)]
         vault: bool,
@@ -183,7 +206,13 @@ pub enum Contact {
         alias: Option<String>,
     },
     /// List contacts, trust status and branch checkpoints.
-    List,
+    List {
+        /// Match part of a name or the start of a fingerprint.
+        query: Option<String>,
+        /// Show only contacts currently eligible for sharing.
+        #[arg(long)]
+        ready: bool,
+    },
     /// Confirm the current device code with the owner over an independent channel.
     Verify {
         contact: String,
@@ -216,12 +245,26 @@ pub enum Policy {
         #[arg(long)]
         out: PathBuf,
     },
-    /// Enroll the active profile using an independently obtained authority fingerprint.
+    /// Verify a signed policy and show who would receive recovery access.
+    #[command(visible_alias = "preview")]
+    Inspect(PolicyInput),
+    /// Enroll the active profile using a verified recovery policy.
     Install {
-        file: PathBuf,
+        #[command(flatten)]
+        source: PolicyInput,
+        /// Review the verified policy on the terminal before installing these exact bytes.
         #[arg(long)]
-        authority: String,
+        review: bool,
     },
     /// Show the recovery recipient and policy authority for the active profile.
     Show,
+}
+
+#[derive(Args)]
+pub struct PolicyInput {
+    /// Signed policy file, or - for stdin.
+    pub file: PathBuf,
+    /// Independently obtained authority fingerprint. An enrolled profile can use its pinned authority.
+    #[arg(long, value_name = "FINGERPRINT", value_parser = mooseoft_app::parse_fingerprint)]
+    pub authority: Option<String>,
 }

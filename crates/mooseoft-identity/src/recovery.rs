@@ -34,8 +34,15 @@ pub fn new_phrase() -> Result<Mnemonic> {
 }
 
 pub fn parse_phrase(text: &str) -> Result<Mnemonic> {
-    let words = Mnemonic::parse_in(Language::English, text)
-        .map_err(|_| anyhow::anyhow!("invalid English recovery words or checksum"))?;
+    let words = Mnemonic::parse_in(Language::English, text).map_err(|error| match error {
+        bip39::Error::UnknownWord(i) => {
+            anyhow::anyhow!("check the spelling of recovery word {}", i + 1)
+        }
+        bip39::Error::BadWordCount(n) => {
+            anyhow::anyhow!("recovery requires 24 words; received {n}")
+        }
+        _ => anyhow::anyhow!("invalid recovery checksum; check the words and their order"),
+    })?;
     ensure!(words.word_count() == 24, "recovery requires 24 words");
     Ok(words)
 }

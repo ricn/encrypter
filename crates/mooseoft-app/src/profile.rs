@@ -188,11 +188,7 @@ impl Profile {
     }
 
     pub fn install_company_policy(&mut self, bytes: &[u8], trusted_issuer: &str) -> Result<()> {
-        let policy = CompanyPolicy::verify(bytes)?;
-        ensure!(
-            policy.issuer == parse_fingerprint(trusted_issuer)?,
-            "policy signer differs from the independently supplied authority fingerprint"
-        );
+        let policy = CompanyPolicy::verify_authority(bytes, trusted_issuer)?;
         let _lock = lock_profile_home(&self.home)?;
         let path = self.path();
         let mut stored = read_stored(&path)?;

@@ -13,6 +13,7 @@ const INPUTS: &[&str] = &[
     "Cargo.lock",
     "rust-toolchain.toml",
     "apps",
+    "compat",
     "crates",
 ];
 

@@ -4,6 +4,9 @@ default-members = ["apps/cli"]
 resolver = "3"
 
 [patch.crates-io]
+# rpassword 7.5.5 displays the prompt before disabling terminal echo. Keep the
+# prompt inside the backend's guarded read until upstream includes this fix.
+rpassword = { path = "compat/rpassword" }
 # GPUI's zed-async-tar requires xattr 0.2, which uses the removed libc::ENOATTR on Linux.
 # Drop this compatibility package once zed-async-tar accepts xattr 1.x.
 xattr = { path = "compat/xattr-0.2" }

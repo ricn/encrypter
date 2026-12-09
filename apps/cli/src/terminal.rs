@@ -5,14 +5,65 @@ use mooseoft_app::{
 use rand::seq::index;
 use std::{
     fs::OpenOptions,
-    io::{self, IsTerminal, Write},
-    path::Path,
+    io::{self, IsTerminal, Read, Write},
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
 
 pub fn stage(message: &str) {
     if io::stderr().is_terminal() {
         eprintln!("{message}");
+    }
+}
+
+/// Count input bytes only. Verification and publication can continue after the last read.
+pub fn track_input(reader: Box<dyn Read>, total: Option<u64>) -> Box<dyn Read> {
+    if !io::stderr().is_terminal() {
+        return reader;
+    }
+    Box::new(InputProgress {
+        reader,
+        total,
+        bytes: 0,
+        last_update: Instant::now(),
+        width: 0,
+    })
+}
+
+struct InputProgress {
+    reader: Box<dyn Read>,
+    total: Option<u64>,
+    bytes: u64,
+    last_update: Instant,
+    width: usize,
+}
+
+impl Read for InputProgress {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.reader.read(buf)?;
+        self.bytes += n as u64;
+        if n > 0 && self.last_update.elapsed() >= Duration::from_millis(500) {
+            let count = self.bytes;
+            let line = match self.total {
+                Some(total) => format!("{count} of {total} bytes read"),
+                None => format!("{count} bytes read"),
+            };
+            let mut err = io::stderr().lock();
+            let _ = write!(err, "\r{line}");
+            let _ = err.flush();
+            self.width = line.len();
+            self.last_update = Instant::now();
+        }
+        Ok(n)
+    }
+}
+
+impl Drop for InputProgress {
+    fn drop(&mut self) {
+        if self.width > 0 {
+            let _ = write!(io::stderr().lock(), "\r{:width$}\r", "", width = self.width);
+        }
     }
 }
 
@@ -70,7 +121,8 @@ pub fn create_owner() -> Result<Recovery> {
 }
 
 pub fn read_paper() -> Result<Recovery> {
-    let phrase = prompt("Enter the 24 English recovery words: ")?;
+    let mut phrase = prompt("Enter the 24 English recovery words: ")?;
+    phrase.make_ascii_lowercase();
     Recovery::from_paper(&phrase)
 }
 
@@ -129,7 +181,7 @@ pub fn device_code() -> Result<String> {
     )?)
 }
 
-pub fn review(report: &Report, interactive: bool) -> Result<()> {
+fn sender_details(report: &Report) -> String {
     let status = if report.warnings.is_empty() {
         format!(
             "Verified sender  {}",
@@ -151,7 +203,111 @@ pub fn review(report: &Report, interactive: bool) -> Result<()> {
     if report.retained_copy {
         details.push_str("\nYour retained copy");
     }
+    if report.requires_review()
+        && let Some(name) = &report.trusted_name
+    {
+        details.push_str(&format!("\nKnown identity  {name}"));
+    }
+    details
+}
 
+fn inspection_summary(mut out: impl Write, checked: &mooseoft_app::CheckedExport) -> Result<()> {
+    let report = checked.report();
+    writeln!(out, "{}", sender_details(report))?;
+    writeln!(out, "Signed name  {}", report.name)?;
+    if let Some(tree) = checked.collection() {
+        writeln!(
+            out,
+            "Collection  {} files · {} bytes",
+            tree.file_count(),
+            tree.byte_length()
+        )?;
+        if tree.entries().is_empty() {
+            writeln!(out, "Empty folder")?;
+        }
+    } else {
+        writeln!(out, "File size  {} bytes", report.length)?;
+    }
+    Ok(())
+}
+
+fn contents(
+    mut out: impl Write,
+    tree: &mooseoft_app::CollectionIndex,
+    start: usize,
+    limit: usize,
+) -> Result<usize> {
+    let end = start.saturating_add(limit).min(tree.entries().len());
+    for entry in &tree.entries()[start..end] {
+        let suffix = if entry.is_dir() { "/" } else { "" };
+        writeln!(out, "  {}{suffix}", entry.path())?;
+    }
+    Ok(end)
+}
+
+pub fn inspect(mut out: impl Write, checked: &mooseoft_app::CheckedExport) -> Result<()> {
+    inspection_summary(&mut out, checked)?;
+    if let Some(tree) = checked.collection() {
+        contents(&mut out, tree, 0, tree.entries().len())?;
+    }
+    out.flush()?;
+    Ok(())
+}
+
+pub fn choose_output(checked: &mooseoft_app::CheckedExport, kind: &str) -> Result<PathBuf> {
+    let mut display = Vec::new();
+    inspection_summary(&mut display, checked)?;
+    let mut next_entry = 0;
+    let mut show_page = true;
+    loop {
+        if show_page && let Some(tree) = checked.collection() {
+            next_entry = contents(&mut display, tree, next_entry, 25)?;
+            if next_entry < tree.entries().len() {
+                writeln!(
+                    display,
+                    "Showing {next_entry} of {} entries. Type :more to continue the list.",
+                    tree.entries().len()
+                )?;
+            }
+        }
+        show_page = false;
+        write!(display, "New {kind} path (Enter to cancel): ")?;
+        let line = rpassword::prompt_visible_line(std::str::from_utf8(&display)?).context(
+            "choosing an output requires a controlling terminal; supply --out or --out-dir",
+        )?;
+        display.clear();
+        let path = Path::new(&line);
+        ensure!(!path.as_os_str().is_empty(), "operation canceled");
+        if path == Path::new(":more") && checked.collection().is_some() {
+            show_page = true;
+            continue;
+        }
+        if path == Path::new("-") {
+            writeln!(
+                display,
+                "Choose a filesystem path here. Use --out - for standard output."
+            )?;
+            continue;
+        }
+        match path.symlink_metadata() {
+            Ok(_) => writeln!(display, "That path already exists. Choose a new name.")?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let parent = path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."));
+                if parent.is_dir() {
+                    return Ok(path.to_owned());
+                }
+                writeln!(display, "Choose a path inside an existing folder.")?;
+            }
+            Err(e) => writeln!(display, "Cannot use that path: {e}")?,
+        }
+    }
+}
+
+pub fn review(report: &Report, interactive: bool) -> Result<()> {
+    let details = sender_details(report);
     if interactive && report.requires_review() {
         // The controlling terminal can differ from stderr. Keep redirected reports
         // available to callers and bind the decision to the details shown at the prompt.

@@ -28,7 +28,7 @@ pub enum FileError {
     WrongKey,
     #[error("the active identity has no signed recipient or retained-sender role")]
     WrongAudience,
-    #[error("Review this signed file before export. In the CLI, use --review.")]
+    #[error("Review this signed file before export. In the CLI, use decrypt --review.")]
     ReviewRequired,
     #[error("Sender details have changed. Review the updated report before saving this file.")]
     ReviewChanged,
@@ -127,6 +127,25 @@ impl Profile {
             }
         }
         Ok(audience)
+    }
+
+    /// Resolve a sharing draft against the current profile. Publication rechecks these decisions.
+    pub fn preview_encryption(
+        &self,
+        name: &str,
+        to: &[String],
+        keep_copy: bool,
+    ) -> Result<Vec<Card>> {
+        let _guard = lock_home(&self.home)?;
+        self.check_current_policy()?;
+        mooseoft_file::check_basename(name)?;
+        let intended = self.encryption_audience(to)?;
+        Ok(
+            mooseoft_file::package_audience(&self.card, &intended, keep_copy)?
+                .into_iter()
+                .map(|(card, _)| card.clone())
+                .collect(),
+        )
     }
 
     pub fn encrypt(

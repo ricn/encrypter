@@ -9,6 +9,7 @@ import pty
 import re
 import select
 import subprocess
+import sys
 import tempfile
 import termios
 import time
@@ -35,9 +36,9 @@ def read_terminal(terminal, suffix=None):
     return bytes(data)
 
 
-def claim_terminal():
+def claim_terminal(fd=0):
     os.setsid()
-    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+    fcntl.ioctl(fd, termios.TIOCSCTTY, 0)
 
 
 def check_export(binary, home, fixture, answer):
@@ -77,12 +78,13 @@ def check_export(binary, home, fixture, answer):
             assert b"written to standard output" not in feedback
 
 
-def run_prompted(command, replies, expected_status=0, *, redirect_stderr=False, stdout=subprocess.DEVNULL):
+def run_prompted(command, replies, expected_status=0, *, redirect_stderr=False,
+                 stdout=subprocess.DEVNULL, stdin=None):
     master, slave = pty.openpty()
     with os.fdopen(master, "r+b", buffering=0) as terminal, os.fdopen(slave, "rb") as tty:
-        with subprocess.Popen(command, stdin=tty, stdout=stdout,
+        with subprocess.Popen(command, stdin=tty if stdin is None else stdin, stdout=stdout,
                               stderr=subprocess.DEVNULL if redirect_stderr else tty,
-                              preexec_fn=claim_terminal) as child:
+                              pass_fds=(tty.fileno(),), preexec_fn=lambda: claim_terminal(tty.fileno())) as child:
             tty.close()
             try:
                 for prompt, answer in replies:
@@ -111,18 +113,96 @@ def check_collection(binary, folder, fixture):
     photos = folder / "Photos"
     (photos / "Summer" / "Empty").mkdir(parents=True)
     (photos / "Summer" / "photo.bin").write_bytes(bytes(range(256)))
+    for i in range(26):
+        (photos / f"Album {i}").mkdir()
     cipher = folder / "parcel.moose"
+    draft = subprocess.check_output(cli + ["encrypt", report, photos, "--preview", "--out", cipher])
+    assert b"2 files" in draft and b"Collection fixture (you)" in draft and not cipher.exists()
     feedback = run_prompted(cli + ["encrypt", report, photos, "--out", cipher], [(b"Vault passphrase: ", b"fixture pass")])
     assert b"Encrypted copy saved to " + os.fsencode(cipher) in feedback
     assert b"Collection fixture (you)" in feedback
+    with tempfile.TemporaryFile() as output, cipher.open("rb") as source:
+        run_prompted(cli + ["inspect", "-"], [(b"Vault passphrase: ", b"fixture pass")],
+                     stdin=source, stdout=output)
+        output.seek(0)
+        listing = output.read()
+        assert b"Verified sender  Collection fixture" in listing and b"2 files" in listing
+        assert b"Photos/Summer/Empty/" in listing and b"Photos/Summer/photo.bin" in listing
+        assert b"Hello!" not in listing
     restored = folder / "opened"
-    feedback = run_prompted([binary, "--home", folder / "fresh", "decrypt", cipher, "--out-dir", restored,
-                            "--recovery", "--review"], [paper, (b"Type yes to proceed: ", b"yes")])
+    entries = [line for line in listing.splitlines() if line.startswith(b"  ")]
+    def next_page(preview):
+        assert b"historical device status uncertain" in preview and b":more" in preview
+        assert entries[:25] == [line for line in preview.splitlines() if line.startswith(b"  ")]
+        return b":more"
+
+    def try_existing_path(preview):
+        assert entries[25:] == [line for line in preview.splitlines() if line.startswith(b"  ")]
+        assert not restored.exists()
+        return os.fsencode(photos)
+
+    def choose_path(message):
+        assert b"already exists" in message
+        return os.fsencode(restored)
+
+    prompt = b"New decrypted folder path (Enter to cancel): "
+    with subprocess.Popen(["cat", cipher], stdout=subprocess.PIPE) as source:
+        feedback = run_prompted([binary, "--home", folder / "fresh", "decrypt", "-", "--recovery", "--review"],
+                                [paper, (prompt, next_page), (prompt, try_existing_path), (prompt, choose_path),
+                                 (b"Type yes to proceed: ", b"yes")], stdin=source.stdout)
+        assert source.wait(timeout=15) == 0
     assert b"Decrypted folder saved to " + os.fsencode(restored) in feedback
     assert (restored / "Letter.txt").read_bytes() == report.read_bytes()
     assert (restored / "Photos/Summer/photo.bin").read_bytes() == bytes(range(256))
     assert list((restored / "Photos/Summer/Empty").iterdir()) == []
     return cipher
+
+
+def check_inspection_limits(binary, folder, fixture):
+    profile = Path(folder) / "inspect-with-paper"
+    archive = fixture / "packages/signed-v1.moose"
+    words = json.loads((fixture / "identity/recovery-v1.json").read_text())["mnemonic"].upper().encode()
+    paper = (b"24 English recovery words: ", words)
+    cli = [binary, "--home", profile]
+    invalid = words.split()
+    invalid[2] = b"misspelled"
+    feedback = run_prompted(cli + ["inspect", archive, "--recovery"],
+                            [(paper[0], b" ".join(invalid))], expected_status=1)
+    assert b"spelling of recovery word 3" in feedback and b"misspelled" not in feedback
+    with tempfile.TemporaryFile() as report:
+        run_prompted(cli + ["inspect", archive, "--recovery"], [paper], expected_status=5, stdout=report)
+        report.seek(0)
+        text = report.read()
+        assert b"Signed name  message.txt" in text and b"historical device status uncertain" in text
+        assert (fixture / "packages/message.txt").read_bytes() not in text
+    with tempfile.TemporaryFile() as report:
+        run_prompted(cli + ["inspect", archive, "--recovery", "--max-staging-bytes", "1"],
+                     [paper], expected_status=1, stdout=report)
+        run_prompted(cli + ["inspect", archive, "--recovery"],
+                     [(paper[0], b"zoo " * 23 + b"vote")], expected_status=3, stdout=report)
+        damaged = Path(folder) / "incomplete.moose"
+        damaged.write_bytes(archive.read_bytes()[:-1])
+        run_prompted(cli + ["inspect", damaged, "--recovery"], [paper], expected_status=1, stdout=report)
+        assert report.tell() == 0
+    run_prompted(cli + ["decrypt", archive, "--recovery", "--review"],
+                 [paper, (b"New decrypted file path (Enter to cancel): ", b"")], expected_status=1)
+
+
+def check_private_prompt_cancellation(binary, folder, fixture):
+    # Keep the terminal session alive after Ctrl-C, just as a user's shell does.
+    supervisor = """
+import signal, subprocess, sys, termios
+original = termios.tcgetattr(0)
+assert original[3] & termios.ECHO
+assert subprocess.call(sys.argv[1:]) == -signal.SIGINT
+restored = termios.tcgetattr(0)
+# Darwin sets PENDIN when pending input returns to canonical mode.
+for state in (original, restored):
+    state[3] &= ~getattr(termios, "PENDIN", 0)
+assert restored == original
+"""
+    command = [binary, "--home", folder, "inspect", fixture / "packages/signed-v1.moose", "--recovery"]
+    run_prompted([sys.executable, "-c", supervisor, *command], [(b"24 English recovery words: ", b"\x03")])
 
 
 def check_fixed_signed_recovery(binary, folder, fixture):
@@ -218,6 +298,36 @@ def cli_device_code(cli):
     return re.search(rb"(?m)^Device code  ([0-9a-f]{64})$", details)[1]
 
 
+def check_policy_preview(binary, directory, issuer, policy, authority):
+    standalone = [binary, "--home", Path(directory) / "unused", "policy", "inspect"]
+    signed = policy.read_bytes()
+    result = subprocess.run(standalone + ["-", "--authority", authority], input=signed,
+                            check=True, capture_output=True)
+    assert b"Verified policy" in result.stdout and b"Company recovery  Custodian" in result.stdout
+    assert authority.encode() in result.stdout and b"Revision  1" in result.stdout
+    for data, fingerprint in [(signed, "0" * 64), (signed[:-1], authority)]:
+        rejected = subprocess.run(standalone + ["-", "--authority", fingerprint], input=data, capture_output=True)
+        assert rejected.returncode and not rejected.stdout
+    assert not (Path(directory) / "unused").exists()
+    show = issuer + ["policy", "show"]
+    before = subprocess.check_output(show)
+    install = issuer + ["policy", "install", policy, "--authority", authority, "--review"]
+    question = b"Install this recovery policy? Type yes to proceed: "
+    run_prompted(install, [(question, b"no")], expected_status=1, redirect_stderr=True)
+    assert subprocess.check_output(show) == before
+
+    def approve(preview):
+        assert b"Install for Issuer" in preview and b"Custodian" in preview
+        assert authority.encode() in preview and b"Revision  1" in preview
+        policy.write_bytes(b"replaced after preview")
+        return b"yes"
+
+    run_prompted(install, [(question, approve)], redirect_stderr=True)
+    assert b"Company recovery  Custodian" in subprocess.check_output(show)
+    policy.write_bytes(signed)
+    assert subprocess.check_output(issuer + ["policy", "preview", policy]) == result.stdout
+
+
 def check_recovery_confirmation(binary, directory, fixture):
     vector = json.loads((fixture / "identity/recovery-v1.json").read_text())
     fingerprint = vector["fingerprint"]
@@ -261,14 +371,21 @@ def check_company_retirement_exit_status(binary, directory, fixture):
     card = Path(directory) / "custodian.contact"
     run_prompted(custodian + ["contact", "export", "--out", card], [(b"Vault passphrase: ", passphrase)])
     subprocess.run(issuer + ["contact", "import", card], check=True, capture_output=True)
+    assert b"Custodian" in subprocess.check_output(issuer + ["contact", "list", "STOD"])
+    assert not subprocess.check_output(issuer + ["contact", "list", "cust", "--ready"])
     shared = Path(directory) / "shared.moose"
     share = issuer + ["encrypt", fixture / "packages/message.txt", "--to", "Custodian", "--out", shared]
     unlock = [(b"Vault passphrase: ", passphrase)]
     blocked = run_prompted(share, unlock, expected_status=1)
     assert b'mooseoft contact verify -- "Custodian"' in blocked
     assert b"Encrypted copy saved" not in blocked and not shared.exists()
+    draft = subprocess.run(share + ["--preview"], capture_output=True)
+    assert draft.returncode == 1 and not draft.stdout and b"contact verify" in draft.stderr
     subprocess.run(issuer + ["contact", "verify", "Custodian", "--device-code", cli_device_code(custodian)],
                    check=True, capture_output=True)
+    ready = subprocess.check_output(issuer + ["contact", "list", "--ready"])
+    fingerprint = ready.split()[1].decode()
+    assert ready == subprocess.check_output(issuer + ["contact", "list", fingerprint[:4] + " " + fingerprint[4:8]])
     streamed = Path(directory) / "streamed.moose"
     original = fixture / "packages/message.txt"
     with streamed.open("xb") as out:
@@ -282,10 +399,14 @@ def check_company_retirement_exit_status(binary, directory, fixture):
     policy = Path(directory) / "company.policy"
     run_prompted(issuer + ["policy", "issue", "--recipient", "Custodian", "--revision", "1", "--out", policy],
                  [(b"24 English recovery words: ", vector["mnemonic"].encode())])
+    check_policy_preview(binary, directory, issuer, policy, vector["fingerprint"])
     for cli, guidance in [(issuer, b"new company policy authority"), (custodian, b"new recovery recipient")]:
         subprocess.run(cli + ["policy", "install", policy, "--authority", vector["fingerprint"]],
                        check=True, capture_output=True)
         if cli == issuer:
+            draft = subprocess.check_output(share + ["--preview", "--no-sender-copy", "--to", fingerprint])
+            assert draft.count(b"Custodian (company recovery)") == 1 and b"Issuer (you)" not in draft
+            assert not shared.exists()
             feedback = run_prompted(share + ["--no-sender-copy"], unlock)
             assert b"Encrypted copy saved to " + os.fsencode(shared) in feedback
             assert b"Custodian (company recovery)" in feedback and b"Issuer (you)" not in feedback
@@ -348,6 +469,8 @@ if __name__ == "__main__":
         for answer in (b"no", b"yes"):
             check_export(binary, home, fixture, answer)
         check_fixed_signed_recovery(binary, home, fixture)
+        check_inspection_limits(binary, home, fixture)
+        check_private_prompt_cancellation(binary, home, fixture)
         check_recovery_confirmation(binary, home, fixture)
         check_company_retirement_exit_status(binary, home, fixture)
         check_collection(binary, home, fixture)

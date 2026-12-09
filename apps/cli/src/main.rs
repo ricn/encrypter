@@ -1,4 +1,5 @@
 mod args;
+mod encrypt;
 mod terminal;
 
 use anyhow::{Context, Result, ensure};
@@ -24,16 +25,61 @@ fn input(path: &Path) -> Result<Box<dyn Read>> {
 }
 
 /// Use the actual opened file for the size hint. Pipes are checked as data arrives.
-fn file_input(path: &Path, out: &Path, operation: app::FileOperation) -> Result<Box<dyn Read>> {
+fn file_input(
+    path: &Path,
+    out: Option<&Path>,
+    operation: app::FileOperation,
+) -> Result<Box<dyn Read>> {
     if path == Path::new("-") {
-        return input(path);
+        return Ok(terminal::track_input(input(path)?, None));
     }
     let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
     let meta = file.metadata()?;
     if meta.is_file() {
-        operation.check_space(meta.len(), (out != Path::new("-")).then_some(out))?;
+        operation.check_space(meta.len(), out.filter(|p| *p != Path::new("-")))?;
     }
-    Ok(Box::new(file))
+    Ok(terminal::track_input(
+        Box::new(file),
+        meta.is_file().then_some(meta.len()),
+    ))
+}
+
+fn check_input(
+    source: OpenInput,
+    home: &Path,
+    active_id: Option<&str>,
+    out: Option<&Path>,
+    archive: bool,
+) -> Result<app::CheckedExport> {
+    let owner = source.recovery.then(terminal::recover_owner).transpose()?;
+    let profile = if let Some(owner) = &owner {
+        let id = owner.fingerprint();
+        ensure!(
+            active_id.is_none_or(|selected| selected == id),
+            "recovery words differ from --identity"
+        );
+        Profile::find_for_recovery(home, &id)?
+    } else {
+        Some(Profile::select(home, active_id)?)
+    };
+    let reader = if let Some(owner) = owner {
+        ReaderIdentity::recovery(owner, profile.as_ref())?.with_recovery_home(Some(home))
+    } else {
+        let daily = profile.as_ref().context("no active identity")?;
+        ReaderIdentity::daily(daily, &terminal::unlock(daily)?)?
+    }
+    .with_staging_limit(source.staging.max_staging_bytes);
+    let input = file_input(&source.input, out, app::FileOperation::Decrypt)?;
+    if archive {
+        let profile = profile.as_ref().context("run identity recover first")?;
+        report_company_access(profile);
+        let device = terminal::unlock(profile)?;
+        terminal::stage("Checking the encrypted archive and its signature…");
+        reader.check_archive(input, &device)
+    } else {
+        terminal::stage("Checking the encrypted file and its signature…");
+        reader.check_file(input)
+    }
 }
 
 fn destination<'a>(path: &'a Path, stdout: &'a mut dyn Write) -> Destination<'a> {
@@ -112,6 +158,14 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
         Identity::Show => {
             let profile = Profile::select(home, active_id)?;
             show(&profile.card);
+            println!(
+                "Device storage  {}",
+                if profile.is_vault() {
+                    "Passphrase vault"
+                } else {
+                    "System secure store"
+                }
+            );
             if profile
                 .contacts()?
                 .by_root(profile.card.fingerprint())
@@ -131,8 +185,10 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
                 &Profile::create(home, &args.name, &owner, terminal::new_vault(args.vault)?)?.card,
             );
         }
-        Identity::Exposed { vault } => {
+        Identity::Exposed { name, vault } => {
             let old = Profile::select(home, active_id)?;
+            let name = name.as_deref().unwrap_or(&old.card.state().name);
+            app::check_name(name)?;
             let steps = old.replacement_setup_guidance();
             terminal::confirm_target(
                 io::stdout(),
@@ -152,11 +208,7 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
                 return Ok(());
             }
             let owner = terminal::create_owner()?;
-            let fresh = old.create_after_exposure(
-                &old.card.state().name,
-                &owner,
-                terminal::new_vault(vault)?,
-            )?;
+            let fresh = old.create_after_exposure(name, &owner, terminal::new_vault(vault)?)?;
             show(&fresh.card);
             if fresh.company_policy().is_some() {
                 eprintln!(
@@ -210,7 +262,7 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
                 report_company_access(&profile);
                 let reader = ReaderIdentity::recovery(owner, Some(&profile))?
                     .with_staging_limit(staging.max_staging_bytes);
-                reader.check_archive(file_input(&path, &out, app::FileOperation::Decrypt)?, &device)
+                reader.check_archive(file_input(&path, Some(&out), app::FileOperation::Decrypt)?, &device)
                     .and_then(|checked| save_checked(checked, &out, false, review))
                     .context("identity restored; retry archive recovery with decrypt --recovery --archive")?;
                 terminal::saved("Encrypted archive", &out);
@@ -248,30 +300,39 @@ fn contacts(action: Contact, profile: &Profile) -> Result<()> {
                 );
             }
         }
-        Contact::List => {
+        Contact::List { query, ready } => {
             let book = profile.contacts()?;
             if book.entries().next().is_none() {
                 terminal::stage(
                     "No contacts yet. Import a contact card with `mooseoft contact import FILE`.",
                 );
             }
-            for (id, c) in book.entries() {
+            let query = query.as_deref().unwrap_or("").trim().to_lowercase();
+            let prefix: String = query.split_ascii_whitespace().collect();
+            let now = app::now()?;
+            for (id, c) in book.entries().filter(|(id, c)| {
+                id.starts_with(&prefix) || c.alias.to_lowercase().contains(&query)
+            }) {
+                let usable = c.for_encryption().is_ok();
+                if ready && !usable {
+                    continue;
+                }
                 let status = if c.retired() {
                     "retired identity"
                 } else if c.conflicted() {
                     "sending paused"
                 } else if !c.pinned() {
                     "unverified"
-                } else if !c.device_confirmed(app::now()?) {
+                } else if !c.device_confirmed(now) {
                     "confirm the device again"
-                } else if c.for_encryption().is_ok() {
+                } else if usable {
                     "confirmed"
                 } else {
                     "update contact card"
                 };
                 println!("{}  {}  {}", c.alias, id, status);
                 if let Some(at) = c.last_confirmation() {
-                    let days = app::now()?.saturating_sub(at) / 86_400;
+                    let days = now.saturating_sub(at) / 86_400;
                     println!("  independently confirmed {days} days ago");
                 }
                 for card in c.branches()? {
@@ -335,12 +396,25 @@ fn contacts(action: Contact, profile: &Profile) -> Result<()> {
     Ok(())
 }
 
+fn policy_details(p: &app::CompanyPolicy) -> String {
+    format!(
+        "Company recovery  {}\nRecipient  {}\nAuthority  {}\nRevision  {}",
+        p.name, p.recipient, p.issuer, p.revision
+    )
+}
+
+fn policy_authority(explicit: Option<&str>, profile: &Profile) -> Result<String> {
+    explicit
+        .or_else(|| profile.company_policy().map(|p| p.issuer.as_str()))
+        .map(str::to_owned)
+        .context(
+            "supply --authority with the independently obtained fingerprint for the first policy",
+        )
+}
+
 fn show_policy(profile: &Profile) -> Result<()> {
     if let Some(p) = profile.company_policy() {
-        println!(
-            "Company recovery  {}\nRecipient  {}\nAuthority  {}\nRevision  {}",
-            p.name, p.recipient, p.issuer, p.revision
-        );
+        println!("{}", policy_details(p));
         if p.recipient != profile.card.fingerprint() {
             if let Some(contact) = profile.contacts()?.by_root(&p.recipient) {
                 if let Err(e) = contact.for_encryption() {
@@ -388,144 +462,105 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Identity(action) => identity(action, &home()?, active_id.as_deref())?,
         Command::Contact(action) => contacts(action, &active()?)?,
-        Command::Policy(action) => {
-            let mut profile = active()?;
-            match action {
-                Policy::Issue {
-                    recipient,
+        Command::Policy(action) => match action {
+            Policy::Issue {
+                recipient,
+                revision,
+                out,
+            } => {
+                let profile = active()?;
+                let bytes = profile.issue_company_policy(
+                    &terminal::recover_owner()?,
+                    recipient.as_deref(),
                     revision,
-                    out,
-                } => {
-                    let bytes = profile.issue_company_policy(
-                        &terminal::recover_owner()?,
-                        recipient.as_deref(),
-                        revision,
-                    )?;
-                    app::publish(&out, |file| Ok(file.write_all(&bytes)?))?;
-                    eprintln!(
-                        "Signed policy saved. Confirm the authority fingerprint independently: {}",
-                        profile.card.fingerprint()
-                    );
-                }
-                Policy::Install { file, authority } => {
-                    profile.install_company_policy(
-                        &app::bounded_read(File::open(file)?, 65536)?,
-                        &authority,
-                    )?;
-                    show_policy(&profile)?;
-                }
-                Policy::Show => show_policy(&profile)?,
-            }
-        }
-        Command::Encrypt {
-            inputs,
-            out,
-            to,
-            no_sender_copy,
-            name,
-        } => {
-            let profile = active()?;
-            report_company_access(&profile);
-            let mut stdout = stdout.lock();
-            let dest = destination(&out, &mut stdout);
-            if let [path] = inputs.as_slice()
-                && (path == Path::new("-") || !path.is_dir())
-            {
-                let name = name
-                    .as_deref()
-                    .or_else(|| path.file_name()?.to_str().filter(|s| *s != "-"))
-                    .unwrap_or("document");
-                let device = terminal::unlock(&profile)?;
-                let input = file_input(path, &out, app::FileOperation::Protect)?;
-                terminal::stage("Encrypting and signing the file…");
-                profile.encrypt(&device, input, dest, name, &to, !no_sender_copy)?;
-            } else {
-                ensure!(
-                    !inputs.iter().any(|p| p == Path::new("-")),
-                    "standard input must be the only input"
-                );
-                let collection = app::Collection::from_paths(&inputs)?;
+                )?;
+                app::publish(&out, |file| Ok(file.write_all(&bytes)?))?;
                 eprintln!(
-                    "{} files · {} bytes",
-                    collection.file_count(),
-                    collection.byte_length()
+                    "Signed policy saved. Confirm the authority fingerprint independently: {}",
+                    profile.card.fingerprint()
                 );
-                let device = terminal::unlock(&profile)?;
-                terminal::stage("Encrypting and signing the collection…");
-                profile.encrypt_collection(
-                    &device,
-                    &collection,
-                    dest,
-                    name.as_deref().unwrap_or(collection.suggested_name()),
-                    &to,
-                    !no_sender_copy,
+            }
+            Policy::Inspect(source) => {
+                let authority = match source.authority {
+                    Some(id) => id,
+                    None => policy_authority(None, &active().context(
+                        "supply --authority to inspect a policy without selecting an enrolled profile",
+                    )?)?,
+                };
+                let bytes = app::bounded_read(input(&source.file)?, 65536)?;
+                let policy = app::CompanyPolicy::verify_authority(&bytes, &authority)?;
+                writeln!(
+                    stdout.lock(),
+                    "Verified policy\n{}",
+                    policy_details(&policy)
                 )?;
             }
-            terminal::saved("Encrypted copy", &out);
-            eprintln!("Can open");
-            if to.is_empty() || !no_sender_copy {
-                eprintln!("  {} (you)", profile.card.state().name);
+            Policy::Install { source, review } => {
+                let mut profile = active()?;
+                let authority = policy_authority(source.authority.as_deref(), &profile)?;
+                let bytes = app::bounded_read(input(&source.file)?, 65536)?;
+                if review {
+                    let policy = app::CompanyPolicy::verify_authority(&bytes, &authority)?;
+                    terminal::confirm_target(
+                        io::stderr(),
+                        &format!(
+                            "Install for {} ({})\n{}",
+                            profile.card.state().name,
+                            profile.card.fingerprint(),
+                            policy_details(&policy)
+                        ),
+                        "Install this recovery policy? Type yes to proceed: ",
+                    )?;
+                }
+                profile.install_company_policy(&bytes, &authority)?;
+                show_policy(&profile)?;
             }
-            for recipient in &to {
-                let id = app::parse_fingerprint(recipient);
-                eprintln!("  {}", id.as_deref().unwrap_or(recipient));
-            }
-            if let Some(policy) = profile.company_policy() {
-                eprintln!("  {} (company recovery)", policy.name);
-            }
+            Policy::Show => show_policy(&active()?)?,
+        },
+        Command::Encrypt(args) => encrypt::run(args, &active()?)?,
+        Command::Inspect(source) => {
+            let checked = check_input(source, &home()?, active_id.as_deref(), None, false)?;
+            terminal::inspect(stdout.lock(), &checked)?;
+            checked.report().require_verified()?;
         }
         Command::Decrypt {
-            input: path,
+            source,
             out,
             out_dir,
-            staging,
-            recovery,
             review,
             archive,
             protect_for,
             replacement_authority,
         } => {
-            let owner = recovery.then(terminal::recover_owner).transpose()?;
             let folder = home()?;
-            let profile = if let Some(owner) = &owner {
-                let id = owner.fingerprint();
-                ensure!(
-                    active_id.as_ref().is_none_or(|selected| *selected == id),
-                    "recovery words differ from --identity"
-                );
-                Profile::find_for_recovery(&folder, &id)?
+            let encrypted = archive || protect_for.is_some();
+            let explicit_dir = out_dir.is_some();
+            let requested = out.or(out_dir);
+            if requested.as_deref() == Some(Path::new("-")) {
+                ensure!(!explicit_dir, "choose a new output folder");
+                ensure!(!encrypted, "choose a new archive file path");
+            }
+            let checked = check_input(
+                source,
+                &folder,
+                active_id.as_deref(),
+                requested.as_deref(),
+                archive,
+            )?;
+            let directory = explicit_dir
+                || (requested.is_none() && !encrypted && checked.collection().is_some());
+            let kind = if encrypted {
+                "Encrypted archive"
+            } else if directory {
+                "Decrypted folder"
             } else {
-                Some(Profile::select(&folder, active_id.as_deref())?)
+                "Decrypted file"
             };
-            let reader = if let Some(owner) = owner {
-                ReaderIdentity::recovery(owner, profile.as_ref())?.with_recovery_home(Some(&folder))
-            } else {
-                let daily = profile.as_ref().context("no active identity")?;
-                ReaderIdentity::daily(daily, &terminal::unlock(daily)?)?
-            }
-            .with_staging_limit(staging.max_staging_bytes);
-            if archive && let Some(p) = &profile {
-                report_company_access(p);
-            }
-            let directory = out_dir.is_some();
-            let dest = out.or(out_dir).context("choose --out or --out-dir")?;
-            ensure!(
-                !directory || dest != Path::new("-"),
-                "choose a new output folder"
-            );
-            let checked = if archive {
-                ensure!(dest != Path::new("-"), "choose a new archive file path");
-                let p = profile.as_ref().context("run identity recover first")?;
-                let input = file_input(&path, &dest, app::FileOperation::Decrypt)?;
-                let device = terminal::unlock(p)?;
-                terminal::stage("Checking the encrypted archive and its signature…");
-                reader.check_archive(input, &device)?
-            } else {
-                terminal::stage("Checking the encrypted file and its signature…");
-                reader.check_file(file_input(&path, &dest, app::FileOperation::Decrypt)?)?
+            let dest = match requested {
+                Some(path) => path,
+                None => terminal::choose_output(&checked, &kind.to_ascii_lowercase())?,
             };
             if let Some(id) = &protect_for {
-                ensure!(dest != Path::new("-"), "choose a new archive file path");
                 let fresh = Profile::load(&folder, &app::parse_fingerprint(id)?)?;
                 let mut checked = checked;
                 eprintln!(
@@ -544,13 +579,6 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 save_checked(checked, &dest, directory, review)?;
             }
-            let kind = if archive || protect_for.is_some() {
-                "Encrypted archive"
-            } else if directory {
-                "Decrypted folder"
-            } else {
-                "Decrypted file"
-            };
             terminal::saved(kind, &dest);
         }
     }

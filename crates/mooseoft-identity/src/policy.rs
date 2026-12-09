@@ -44,6 +44,16 @@ impl Recovery {
 }
 
 impl CompanyPolicy {
+    /// Verify the signed record and match its signer to an independently trusted fingerprint.
+    pub fn verify_authority(bytes: &[u8], authority: &str) -> Result<Self> {
+        let policy = Self::verify(bytes)?;
+        ensure!(
+            policy.issuer == crate::parse_fingerprint(authority)?,
+            "policy signer differs from the independently supplied authority fingerprint"
+        );
+        Ok(policy)
+    }
+
     pub fn verify(bytes: &[u8]) -> Result<Self> {
         let signed = signed::Signed::parse(bytes)?;
         let record: Record = signed.payload_for(&[KIND])?;

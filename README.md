@@ -66,10 +66,13 @@ After exchanging cards, Alice runs the following commands. Ask Bob for the **Dev
 ```sh
 mooseoft contact import bob.contact
 mooseoft contact verify Bob
+mooseoft encrypt report.pdf --to Bob --preview
 mooseoft encrypt report.pdf --to Bob --out parcel.moose
 ```
 
 Bob imports and verifies Alice's card the same way. After receiving the ciphertext, he runs `mooseoft decrypt parcel.moose --out report.pdf`. Output paths must be new. Repeat `--to` for multiple contacts. You can also pass a full fingerprint, including its space-grouped form in quotes. Fingerprint-shaped names are reserved. Alice also receives a decryptable retained copy by default. She can omit it with `--no-sender-copy`.
+
+Use `mooseoft contact list Bob --ready` to find eligible contacts by name or fingerprint prefix. Encryption preview shows the selected inputs and the names and fingerprints of everyone who can open the planned archive, including company recovery. It also works before unlocking a passphrase vault. Encryption checks the recipients again when it writes the archive.
 
 Sharing requires a card issued within 30 days and a device code independently confirmed within 30 days. A refreshed card alone cannot renew that confirmation. A changed device pauses sending until you import its card and confirm its code. The code identifies the entire signed device record, including the owner’s root and the device keys.
 
@@ -93,10 +96,12 @@ By default the same identity signs the policy and receives recovery access. For 
 ```sh
 mooseoft contact import company.contact
 mooseoft contact verify "Company Recovery"
-mooseoft policy install company.policy --authority AUTHORITY_FINGERPRINT
+mooseoft policy install company.policy --authority AUTHORITY_FINGERPRINT --review
 mooseoft policy show
 mooseoft encrypt Project/ --out Project.moose
 ```
+
+To preview a policy on its own, run `mooseoft policy inspect company.policy --authority AUTHORITY_FINGERPRINT`. The report shows the verified signer, proposed recovery recipient and revision. An enrolled profile can use its pinned signer by omitting `--authority`. During `policy install --review`, approval applies to the signed bytes displayed in that review.
 
 **Test recovery.** On a clean offline computer, choose **Decrypt → Recovery words**, enter the company’s words, review the sender, and save the folder. The CLI equivalent is `mooseoft decrypt Project.moose --recovery --review --out-dir "Restored project"`. Files use `--out` instead. Neither the employee’s words nor a copy of their profile is needed.
 
@@ -144,6 +149,10 @@ mooseoft decrypt parcel.moose --recovery --review --out-dir "Paper restore"
 
 `--out-dir` names a new folder. For the example above, it contains `Letter.txt` and `Photos/`. When protecting just `Photos/`, the new folder contains its children directly. Hidden files and empty folders are included. Collections support ordinary files and directories with portable names. An unsupported link, special file or conflicting name stops the operation.
 
+Run `mooseoft inspect parcel.moose` to read the sender report, signed name, size and collection entries before exporting. Use `--recovery` to inspect with paper words. A valid signature with sender warnings produces the report and exit code 5. A failed integrity or recipient check stops inspection before any report is printed.
+
+To inspect and save in one operation, run `mooseoft decrypt parcel.moose --review`. Enter a new output path after reading the report, or press Enter to cancel. This also works with `mooseoft decrypt - --review` when the archive arrives on stdin. The terminal handles the questions and the CLI saves the bytes it already checked.
+
 Regular files and folders are staged privately and published to a new name. On Unix, a shared output volume needs a protected staging location on the same filesystem. On Windows, the volume must support persistent access-control lists. Choose a private output location if the volume cannot provide those protections.
 
 Collections require a version of Mooseoft that supports the signed tar payload. One regular file, including a user-supplied tar file, continues to use the original single-file format and `decrypt --out`. Opening a collection needs temporary space for its complete uncompressed tar stream and space on the destination drive for the extracted files. Recovery with `--archive` saves a new encrypted file that opens with `--out-dir` on the replacement device.
@@ -175,9 +184,9 @@ You can still export a current archive with your words when the matching local p
 
 Use `-` as the input or output path for file commands. Signed stdin defaults to the display name `document`. Override it with `encrypt --name NAME`. Signed encryption needs temporary disk space for the entire ciphertext. It rechecks the sender and recipients before copying ciphertext into the destination directory or writing the first byte to stdout. A changed recipient membership can require a retry.
 
-Decryption verifies the complete input in private staging before exporting it. Mooseoft checks free space on the temporary and destination drives. When both copies share a drive, it budgets for both. It rechecks space during writes, including for stdin. Set `--max-staging-bytes BYTES` on `decrypt` or `identity recover --file` to impose a smaller per-operation staging budget. Signed plaintext export counts the original file bytes. Archive recovery also counts framing and signatures. Allow space for the staged data and the destination copy.
+Decryption verifies the complete input in private staging before exporting it. Mooseoft checks free space on the temporary and destination drives. When both copies share a drive, it budgets for both. It rechecks space during writes, including for stdin. Set `--max-staging-bytes BYTES` on `inspect`, `decrypt` or `identity recover --file` to impose a smaller per-operation staging budget. Signed plaintext export counts the original file bytes. Archive recovery also counts framing and signatures. Allow space for the staged data and the destination copy.
 
-After encryption the CLI reports the destination and who can open the copy, including any required company recovery recipient. Completion messages, trust reports and errors go to stderr. With `--out -`, stdout carries the file bytes. Exit code 0 means success, 2 means invalid command syntax, 3 means no matching file key, 4 means the signed audience excludes the active identity, and 5 means the file needs review. Other failures use 1.
+After encryption the CLI reports the destination and who can open the copy, including any required company recovery recipient. Completion messages, export warnings and errors go to stderr. Inspection and preview commands write their reports to stdout. When exporting with `--out -`, stdout carries the file bytes. Exit code 0 means success, 2 means invalid command syntax, 3 means no matching file key, 4 means the signed audience excludes the active identity, and 5 means the file needs review. Other failures use 1.
 
 ## Workspace and verification
 

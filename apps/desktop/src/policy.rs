@@ -208,11 +208,7 @@ impl Desktop {
             cx,
             move || {
                 let bytes = core::bounded_read(File::open(path)?, 65536)?;
-                let policy = CompanyPolicy::verify(&bytes)?;
-                anyhow::ensure!(
-                    policy.issuer == core::parse_fingerprint(&authority)?,
-                    "Policy signer differs from the trusted authority."
-                );
+                let policy = CompanyPolicy::verify_authority(&bytes, &authority)?;
                 Ok((bytes, policy))
             },
             |v, verified, _, _| v.pending_policy = Some(verified),
