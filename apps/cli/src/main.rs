@@ -4,7 +4,7 @@ mod terminal;
 use anyhow::{Context, Result, ensure};
 use app::{Destination, Profile, ReaderIdentity};
 use args::*;
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 use mooseoft_app as app;
 use std::{
     fs::File,
@@ -94,6 +94,11 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
     match action {
         Identity::List => {
             let inventory = Profile::discover(home)?;
+            if inventory.available.is_empty() && inventory.unavailable.is_empty() {
+                terminal::stage(
+                    "No identities yet. Create one with `mooseoft identity create --name NAME`, or restore one with `mooseoft identity recover --name NAME`.",
+                );
+            }
             let only_unavailable =
                 inventory.available.is_empty() && !inventory.unavailable.is_empty();
             for p in inventory.available {
@@ -208,6 +213,7 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
                 reader.check_archive(file_input(&path, &out, app::FileOperation::Decrypt)?, &device)
                     .and_then(|checked| save_checked(checked, &out, false, review))
                     .context("identity restored; retry archive recovery with decrypt --recovery --archive")?;
+                terminal::saved("Encrypted archive", &out);
             }
         }
     }
@@ -243,7 +249,13 @@ fn contacts(action: Contact, profile: &Profile) -> Result<()> {
             }
         }
         Contact::List => {
-            for (id, c) in profile.contacts()?.entries() {
+            let book = profile.contacts()?;
+            if book.entries().next().is_none() {
+                terminal::stage(
+                    "No contacts yet. Import a contact card with `mooseoft contact import FILE`.",
+                );
+            }
+            for (id, c) in book.entries() {
                 let status = if c.retired() {
                     "retired identity"
                 } else if c.conflicted() {
@@ -423,14 +435,10 @@ fn run(cli: Cli) -> Result<()> {
                     .as_deref()
                     .or_else(|| path.file_name()?.to_str().filter(|s| *s != "-"))
                     .unwrap_or("document");
-                profile.encrypt(
-                    &terminal::unlock(&profile)?,
-                    file_input(path, &out, app::FileOperation::Protect)?,
-                    dest,
-                    name,
-                    &to,
-                    !no_sender_copy,
-                )?;
+                let device = terminal::unlock(&profile)?;
+                let input = file_input(path, &out, app::FileOperation::Protect)?;
+                terminal::stage("Encrypting and signing the file…");
+                profile.encrypt(&device, input, dest, name, &to, !no_sender_copy)?;
             } else {
                 ensure!(
                     !inputs.iter().any(|p| p == Path::new("-")),
@@ -442,8 +450,10 @@ fn run(cli: Cli) -> Result<()> {
                     collection.file_count(),
                     collection.byte_length()
                 );
+                let device = terminal::unlock(&profile)?;
+                terminal::stage("Encrypting and signing the collection…");
                 profile.encrypt_collection(
-                    &terminal::unlock(&profile)?,
+                    &device,
                     &collection,
                     dest,
                     name.as_deref().unwrap_or(collection.suggested_name()),
@@ -451,10 +461,17 @@ fn run(cli: Cli) -> Result<()> {
                     !no_sender_copy,
                 )?;
             }
-            if !to.is_empty() && !no_sender_copy {
-                eprintln!(
-                    "Your identity can also open this file through its retained sender copy."
-                );
+            terminal::saved("Encrypted copy", &out);
+            eprintln!("Can open");
+            if to.is_empty() || !no_sender_copy {
+                eprintln!("  {} (you)", profile.card.state().name);
+            }
+            for recipient in &to {
+                let id = app::parse_fingerprint(recipient);
+                eprintln!("  {}", id.as_deref().unwrap_or(recipient));
+            }
+            if let Some(policy) = profile.company_policy() {
+                eprintln!("  {} (company recovery)", policy.name);
             }
         }
         Command::Decrypt {
@@ -499,19 +516,20 @@ fn run(cli: Cli) -> Result<()> {
             let checked = if archive {
                 ensure!(dest != Path::new("-"), "choose a new archive file path");
                 let p = profile.as_ref().context("run identity recover first")?;
-                reader.check_archive(
-                    file_input(&path, &dest, app::FileOperation::Decrypt)?,
-                    &terminal::unlock(p)?,
-                )?
+                let input = file_input(&path, &dest, app::FileOperation::Decrypt)?;
+                let device = terminal::unlock(p)?;
+                terminal::stage("Checking the encrypted archive and its signature…");
+                reader.check_archive(input, &device)?
             } else {
+                terminal::stage("Checking the encrypted file and its signature…");
                 reader.check_file(file_input(&path, &dest, app::FileOperation::Decrypt)?)?
             };
-            if let Some(id) = protect_for {
+            if let Some(id) = &protect_for {
                 ensure!(dest != Path::new("-"), "choose a new archive file path");
-                let fresh = Profile::load(&folder, &app::parse_fingerprint(&id)?)?;
+                let fresh = Profile::load(&folder, &app::parse_fingerprint(id)?)?;
                 let mut checked = checked;
                 eprintln!(
-                    "New personal archive signed by {} ({})",
+                    "Signing identity for the new archive  {} ({})",
                     fresh.card.state().name,
                     fresh.card.fingerprint()
                 );
@@ -526,16 +544,37 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 save_checked(checked, &dest, directory, review)?;
             }
+            let kind = if archive || protect_for.is_some() {
+                "Encrypted archive"
+            } else if directory {
+                "Decrypted folder"
+            } else {
+                "Decrypted file"
+            };
+            terminal::saved(kind, &dest);
         }
     }
     Ok(())
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    let result = if std::env::args_os().len() == 1 {
+        Cli::command().print_help().map_err(Into::into)
+    } else {
+        run(Cli::parse())
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("mooseoft: {e:#}");
+            if let Some(contact) = e.downcast_ref::<app::DeviceConfirmationRequired>()
+                && app::check_name(&contact.alias).is_ok()
+            {
+                eprintln!(
+                    "Ask the owner for their current device code over an independent channel. For this profile, run `mooseoft contact verify -- \"{}\"`.",
+                    contact.alias
+                );
+            }
             ExitCode::from(match e.downcast_ref::<app::FileError>() {
                 Some(app::FileError::WrongKey) => 3,
                 Some(app::FileError::WrongAudience) => 4,

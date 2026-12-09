@@ -5,9 +5,26 @@ use mooseoft_app::{
 use rand::seq::index;
 use std::{
     fs::OpenOptions,
-    io::{IsTerminal, Write},
+    io::{self, IsTerminal, Write},
+    path::Path,
 };
 use zeroize::Zeroizing;
+
+pub fn stage(message: &str) {
+    if io::stderr().is_terminal() {
+        eprintln!("{message}");
+    }
+}
+
+pub fn saved(what: &str, path: &Path) {
+    if path == Path::new("-") {
+        eprintln!("{what} written to standard output");
+    } else if path.to_string_lossy().chars().any(char::is_control) {
+        eprintln!("{what} saved to {path:?}");
+    } else {
+        eprintln!("{what} saved to {}", path.display());
+    }
+}
 
 fn prompt(message: &str) -> Result<Zeroizing<String>> {
     Ok(Zeroizing::new(

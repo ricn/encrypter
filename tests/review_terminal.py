@@ -66,16 +66,21 @@ def check_export(binary, home, fixture, answer):
                     terminal.close()
                     child.kill()
         out.seek(0)
+        log.seek(0)
+        feedback = log.read()
+        assert b"Checking the encrypted file" not in feedback and b"\x1b" not in feedback
         if answer == b"yes":
             assert status == 0 and out.read() == (fixture / "packages/message.txt").read_bytes()
+            assert b"Decrypted file written to standard output" in feedback
         else:
             assert status != 0 and out.read() == b""
+            assert b"written to standard output" not in feedback
 
 
-def run_prompted(command, replies, expected_status=0, *, redirect_stderr=False):
+def run_prompted(command, replies, expected_status=0, *, redirect_stderr=False, stdout=subprocess.DEVNULL):
     master, slave = pty.openpty()
     with os.fdopen(master, "r+b", buffering=0) as terminal, os.fdopen(slave, "rb") as tty:
-        with subprocess.Popen(command, stdin=tty, stdout=subprocess.DEVNULL,
+        with subprocess.Popen(command, stdin=tty, stdout=stdout,
                               stderr=subprocess.DEVNULL if redirect_stderr else tty,
                               preexec_fn=claim_terminal) as child:
             tty.close()
@@ -107,10 +112,13 @@ def check_collection(binary, folder, fixture):
     (photos / "Summer" / "Empty").mkdir(parents=True)
     (photos / "Summer" / "photo.bin").write_bytes(bytes(range(256)))
     cipher = folder / "parcel.moose"
-    run_prompted(cli + ["encrypt", report, photos, "--out", cipher], [(b"Vault passphrase: ", b"fixture pass")])
+    feedback = run_prompted(cli + ["encrypt", report, photos, "--out", cipher], [(b"Vault passphrase: ", b"fixture pass")])
+    assert b"Encrypted copy saved to " + os.fsencode(cipher) in feedback
+    assert b"Collection fixture (you)" in feedback
     restored = folder / "opened"
-    run_prompted([binary, "--home", folder / "fresh", "decrypt", cipher, "--out-dir", restored,
-                  "--recovery", "--review"], [paper, (b"Type yes to proceed: ", b"yes")])
+    feedback = run_prompted([binary, "--home", folder / "fresh", "decrypt", cipher, "--out-dir", restored,
+                            "--recovery", "--review"], [paper, (b"Type yes to proceed: ", b"yes")])
+    assert b"Decrypted folder saved to " + os.fsencode(restored) in feedback
     assert (restored / "Letter.txt").read_bytes() == report.read_bytes()
     assert (restored / "Photos/Summer/photo.bin").read_bytes() == bytes(range(256))
     assert list((restored / "Photos/Summer/Empty").iterdir()) == []
@@ -253,14 +261,34 @@ def check_company_retirement_exit_status(binary, directory, fixture):
     card = Path(directory) / "custodian.contact"
     run_prompted(custodian + ["contact", "export", "--out", card], [(b"Vault passphrase: ", passphrase)])
     subprocess.run(issuer + ["contact", "import", card], check=True, capture_output=True)
+    shared = Path(directory) / "shared.moose"
+    share = issuer + ["encrypt", fixture / "packages/message.txt", "--to", "Custodian", "--out", shared]
+    unlock = [(b"Vault passphrase: ", passphrase)]
+    blocked = run_prompted(share, unlock, expected_status=1)
+    assert b'mooseoft contact verify -- "Custodian"' in blocked
+    assert b"Encrypted copy saved" not in blocked and not shared.exists()
     subprocess.run(issuer + ["contact", "verify", "Custodian", "--device-code", cli_device_code(custodian)],
                    check=True, capture_output=True)
+    streamed = Path(directory) / "streamed.moose"
+    original = fixture / "packages/message.txt"
+    with streamed.open("xb") as out:
+        feedback = run_prompted(issuer + ["encrypt", original, "--to", "Custodian", "--out", "-"],
+                                unlock, stdout=out)
+    assert b"Encrypted copy written to standard output" in feedback
+    assert b"Issuer (you)" in feedback and b"  Custodian" in feedback.splitlines()
+    reopened = Path(directory) / "reopened.txt"
+    run_prompted(issuer + ["decrypt", streamed, "--out", reopened], unlock)
+    assert reopened.read_bytes() == original.read_bytes()
     policy = Path(directory) / "company.policy"
     run_prompted(issuer + ["policy", "issue", "--recipient", "Custodian", "--revision", "1", "--out", policy],
                  [(b"24 English recovery words: ", vector["mnemonic"].encode())])
     for cli, guidance in [(issuer, b"new company policy authority"), (custodian, b"new recovery recipient")]:
         subprocess.run(cli + ["policy", "install", policy, "--authority", vector["fingerprint"]],
                        check=True, capture_output=True)
+        if cli == issuer:
+            feedback = run_prompted(share + ["--no-sender-copy"], unlock)
+            assert b"Encrypted copy saved to " + os.fsencode(shared) in feedback
+            assert b"Custodian (company recovery)" in feedback and b"Issuer (you)" not in feedback
         command = cli + ["identity", "exposed"]
         question = b"before setting up a replacement company policy? Type yes: "
         run_prompted(command, [(question, b"no")], expected_status=1)

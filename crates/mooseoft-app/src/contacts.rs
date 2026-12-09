@@ -110,6 +110,13 @@ pub struct Contact {
     retired_heads: BTreeSet<String>,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("{alias}: {reason}")]
+pub struct DeviceConfirmationRequired {
+    pub alias: String,
+    reason: &'static str,
+}
+
 impl Contact {
     fn new(alias: &str, selected: &str, pinned: bool) -> Self {
         Self {
@@ -183,17 +190,21 @@ impl Contact {
             !self.retired,
             "this identity was retired after exposure; verify a fresh identity"
         );
+        let needs_confirmation = |reason| DeviceConfirmationRequired {
+            alias: self.alias.clone(),
+            reason,
+        };
         ensure!(
             !self.conflicted,
-            "contact has conflicting membership; verify the precise branch"
+            needs_confirmation("contact has conflicting membership; verify the precise branch")
         );
         ensure!(
             self.pinned,
-            "confirm the device code with this contact before encryption"
+            needs_confirmation("confirm the device code with this contact before encryption")
         );
         ensure!(
             self.device_confirmed(at),
-            "confirm the current device code with the owner again"
+            needs_confirmation("confirm the current device code with the owner again")
         );
         let (card, expires) = self.snapshot()?;
         ensure!(

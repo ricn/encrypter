@@ -41,6 +41,8 @@ mooseoft encrypt report.pdf --out parcel.moose
 mooseoft decrypt parcel.moose --out reopened.pdf
 ```
 
+Run `mooseoft` for a command overview and everyday examples. For examples of sharing a folder or opening a collection, use `mooseoft encrypt --help` or `mooseoft decrypt --help`.
+
 Setup displays the numbered recovery words on the controlling terminal and asks you to confirm two positions. Record the fingerprint and the words privately. Anyone holding the words controls this identity and can open its recoverable archives. Keep at least one independent copy of the ciphertext.
 
 The default device store uses macOS Keychain, Windows user-scoped DPAPI or Linux Secret Service. On a headless machine, use `identity create --name Alice --vault` to choose an AES-256-GCM vault protected by scrypt. Recovery accepts the same option. Secrets are entered on a controlling terminal. The vault passphrase only unlocks that installation.
@@ -175,7 +177,7 @@ Use `-` as the input or output path for file commands. Signed stdin defaults to 
 
 Decryption verifies the complete input in private staging before exporting it. Mooseoft checks free space on the temporary and destination drives. When both copies share a drive, it budgets for both. It rechecks space during writes, including for stdin. Set `--max-staging-bytes BYTES` on `decrypt` or `identity recover --file` to impose a smaller per-operation staging budget. Signed plaintext export counts the original file bytes. Archive recovery also counts framing and signatures. Allow space for the staged data and the destination copy.
 
-The CLI writes trust reports and errors to stderr. Exit code 0 means success, 2 means invalid command syntax, 3 means no matching file key, 4 means the signed audience excludes the active identity, and 5 means the file needs review. Other failures use 1.
+After encryption the CLI reports the destination and who can open the copy, including any required company recovery recipient. Completion messages, trust reports and errors go to stderr. With `--out -`, stdout carries the file bytes. Exit code 0 means success, 2 means invalid command syntax, 3 means no matching file key, 4 means the signed audience excludes the active identity, and 5 means the file needs review. Other failures use 1.
 
 ## Workspace and verification
 

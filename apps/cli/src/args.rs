@@ -1,18 +1,54 @@
+use clap::builder::styling::{AnsiColor, Styles};
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
+
+const HELP_STYLES: Styles = Styles::styled()
+    .header(AnsiColor::Green.on_default().bold())
+    .usage(AnsiColor::Green.on_default().bold());
+
+const QUICK_START: &str = "Examples
+  mooseoft identity create --name Alice
+  mooseoft encrypt report.pdf --out report.moose
+  mooseoft encrypt report.pdf --to Bob --out shared.moose
+  mooseoft decrypt report.moose --out reopened.pdf";
+
+const ENCRYPT_EXAMPLES: &str = "Examples
+  mooseoft encrypt report.pdf --out report.moose
+  mooseoft encrypt Photos notes.txt --to Bob --out shared.moose
+
+Use `mooseoft contact list` to see which contacts are ready for sharing.";
+
+const DECRYPT_EXAMPLES: &str = "Examples
+  mooseoft decrypt report.moose --out reopened.pdf
+  mooseoft decrypt shared.moose --out-dir restored
+
+Choose a new output path. Use --review to inspect sender warnings before saving.";
 
 #[derive(Parser)]
 #[command(
     name = "mooseoft",
     version,
-    about = "Protect, share and recover files offline"
+    about = "Mooseoft Encrypter · Protect, share and recover files offline",
+    styles = HELP_STYLES,
+    after_help = QUICK_START
 )]
 pub struct Cli {
-    /// Directory containing profiles and contact pins (macOS/Linux default: ~/.mooseoft/encrypter).
-    #[arg(long, global = true, env = "MOOSEOFT_HOME", value_name = "DIR")]
+    /// Use identities and contacts from this directory.
+    #[arg(
+        long,
+        global = true,
+        help_heading = "Profile options",
+        env = "MOOSEOFT_HOME",
+        value_name = "DIR"
+    )]
     pub home: Option<PathBuf>,
-    /// Active identity's full fingerprint (required when several profiles exist).
-    #[arg(long, global = true, value_name = "FINGERPRINT")]
+    /// Choose a profile by its full fingerprint (see `identity list`).
+    #[arg(
+        long,
+        global = true,
+        help_heading = "Profile options",
+        value_name = "FINGERPRINT"
+    )]
     pub identity: Option<String>,
     #[command(subcommand)]
     pub command: Command,
@@ -21,17 +57,19 @@ pub struct Cli {
 #[derive(Subcommand)]
 pub enum Command {
     /// Show this build and its core library versions and checksums.
+    #[command(display_order = 6)]
     About,
     /// Create, inspect and restore identities.
-    #[command(subcommand)]
+    #[command(subcommand, display_order = 3)]
     Identity(Identity),
     /// Exchange public cards and independently verify a contact.
-    #[command(subcommand)]
+    #[command(subcommand, display_order = 4)]
     Contact(Contact),
     /// Issue, install and inspect offline company recovery policies.
-    #[command(subcommand)]
+    #[command(subcommand, display_order = 5)]
     Policy(Policy),
     /// Sign and encrypt for yourself or verified contacts.
+    #[command(display_order = 1, after_help = ENCRYPT_EXAMPLES)]
     Encrypt {
         /// One or more files or folders, or - alone for stdin.
         #[arg(required = true, num_args = 1..)]
@@ -40,7 +78,7 @@ pub enum Command {
         #[arg(long)]
         out: PathBuf,
         /// Contact name or full fingerprint. Repeat to add recipients.
-        #[arg(long)]
+        #[arg(long, value_name = "CONTACT")]
         to: Vec<String>,
         /// Omit the sender's retained copy when sharing.
         #[arg(long)]
@@ -50,6 +88,7 @@ pub enum Command {
         name: Option<String>,
     },
     /// Open a signed package after verification.
+    #[command(display_order = 2, after_help = DECRYPT_EXAMPLES)]
     Decrypt {
         /// Protected input file, or - for stdin.
         input: PathBuf,
@@ -62,19 +101,19 @@ pub enum Command {
         #[command(flatten)]
         staging: Staging,
         /// Open with the paper words in a private prompt.
-        #[arg(long)]
+        #[arg(long, help_heading = "Recovery options")]
         recovery: bool,
         /// Review sender warnings before export.
         #[arg(long)]
         review: bool,
         /// Re-encrypt the original signed package for the restored device.
-        #[arg(long, requires = "recovery")]
+        #[arg(long, requires = "recovery", help_heading = "Recovery options")]
         archive: bool,
         /// Sign a new personal copy with this fresh identity. Use after recovery words were exposed.
-        #[arg(long, value_name="NEW_FINGERPRINT", requires="out", conflicts_with_all=["archive","out_dir"])]
+        #[arg(long, help_heading = "Recovery options", value_name="NEW_FINGERPRINT", requires="out", conflicts_with_all=["archive","out_dir"])]
         protect_for: Option<String>,
         /// Independently confirmed new policy issuer, when replacing a retired policy-signing identity.
-        #[arg(long, requires = "protect_for", value_name = "FINGERPRINT", value_parser = mooseoft_app::parse_fingerprint)]
+        #[arg(long, help_heading = "Recovery options", requires = "protect_for", value_name = "FINGERPRINT", value_parser = mooseoft_app::parse_fingerprint)]
         replacement_authority: Option<String>,
     },
 }
