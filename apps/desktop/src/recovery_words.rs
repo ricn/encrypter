@@ -179,7 +179,8 @@ impl Render for RecoveryWords {
                 .text_color(rgb(if invalid { RED } else { MUTED }));
             let slot = div()
                 .min_w_0()
-                .debug_selector(move || format!("recovery-word-{}", i + 1))
+                .id(("recovery-word", i + 1))
+                .test_support()
                 .capture_action(cx.listener(move |entry, _: &Paste, w, cx| {
                     let Some(text) = cx
                         .read_from_clipboard()
@@ -218,7 +219,6 @@ impl Render for RecoveryWords {
             .child(
                 button("word-visibility", visibility)
                     .ghost()
-                    .debug_selector(|| "toggle-recovery-words".into())
                     .on_click(cx.listener(|entry, _, w, cx| {
                         entry.revealed = !entry.revealed;
                         for input in &entry.inputs {
@@ -240,7 +240,8 @@ impl Render for RecoveryWords {
                     v.child(
                         note(issue.message.clone())
                             .text_color(rgb(RED))
-                            .debug_selector(|| "recovery-word-error".into()),
+                            .id("recovery-word-error")
+                            .test_support(),
                     )
                 }),
         )

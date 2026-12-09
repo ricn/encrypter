@@ -546,13 +546,12 @@ impl Desktop {
                 verification = verification.child(
                     h_flex()
                         .gap_2()
-                        .debug_selector(move || {
-                            if exact_match {
-                                "fingerprints-match".into()
-                            } else {
-                                "fingerprints-differ".into()
-                            }
+                        .id(if exact_match {
+                            "fingerprints-match"
+                        } else {
+                            "fingerprints-differ"
                         })
+                        .test_support()
                         .child(identicon(&code))
                         .child(
                             note(if exact_match {
@@ -580,7 +579,7 @@ impl Desktop {
             }
             verification = verification.child(
                 h_flex().child(
-                    div().debug_selector(|| "verify-contact".into()).child(
+                    div().child(
                         button("verify", verify_label)
                             .primary()
                             .icon(IconName::Check)
@@ -597,7 +596,6 @@ impl Desktop {
                         h_flex().child(
                             button("retire-contact", "Report a lost device or exposed words…")
                                 .ghost()
-                                .debug_selector(|| "retire-contact".into())
                                 .on_click(cx.listener(|v, _, _, cx| {
                                     v.screen = Screen::RetireContact;
                                     cx.notify();
@@ -693,7 +691,8 @@ impl Desktop {
                     .border_t_1()
                     .border_color(rgb(LINE))
                     .child(symbol(IconName::Search, MUTED))
-                    .debug_selector(|| "contacts-no-results".into())
+                    .id("contacts-no-results")
+                    .test_support()
                     .child(ink("No matching contacts"))
                     .child(note("Try another name or the start of a fingerprint.")),
             );

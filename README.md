@@ -204,11 +204,8 @@ To stamp both clients with a release build number, set `MOOSEOFT_BUILD_NUMBER` w
 ```sh
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace --release --exclude mooseoft-desktop
-cargo test --locked -p mooseoft-desktop
+cargo test --locked --workspace --release
 ```
-
-The desktop workflow tests use GPUI’s debug build to locate controls and check their layout.
 
 To exercise native credential cleanup, run the following with an unlocked macOS Keychain or an unlocked Linux Secret Service in your D-Bus session. Linux also needs `gdbus`. The test interrupts a disposable enrollment after storing its credentials, checks that only the unpublished entry is removed, then uses the original device to sign and open a file. It removes its test entries on completion.
 

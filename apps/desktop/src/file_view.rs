@@ -110,13 +110,14 @@ impl Desktop {
                                 ink(filename)
                                     .min_w_0()
                                     .truncate()
-                                    .debug_selector(|| "source-name".into()),
+                                    .id("source-name")
+                                    .test_support(),
                             )
                             .when_some(length, |r, n| r.child(note(n).text_xs())),
                     )
                     .child(if path.is_some() && !is_collection {
                         source_path("source-path", detail)
-                            .debug_selector(|| "source-path".into())
+                            .test_support()
                             .into_any_element()
                     } else {
                         note(detail).into_any_element()
@@ -128,12 +129,9 @@ impl Desktop {
                     .flex_wrap()
                     .when(collecting && !is_collection && path.is_some(), |r| {
                         r.child(
-                            button("clear-file", "Remove")
-                                .debug_selector(|| "clear-file".into())
-                                .ghost()
-                                .on_click(
-                                    cx.listener(|v, _, w, cx| v.set_inputs(Vec::new(), w, cx)),
-                                ),
+                            button("clear-file", "Remove").ghost().on_click(
+                                cx.listener(|v, _, w, cx| v.set_inputs(Vec::new(), w, cx)),
+                            ),
                         )
                     })
                     .child(
@@ -151,7 +149,6 @@ impl Desktop {
                                 "Choose file…"
                             },
                         )
-                        .debug_selector(|| "choose-file".into())
                         .icon(if collecting {
                             IconName::Plus
                         } else {
@@ -197,13 +194,12 @@ impl Desktop {
                         .child(
                             source_path(("input-path", i), path.display().to_string())
                                 .flex_1()
-                                .debug_selector(|| format!("input-path-{i}")),
+                                .test_support(),
                         )
                         .child(
                             button(("remove-input", i), "Remove")
                                 .flex_none()
                                 .ghost()
-                                .debug_selector(|| format!("remove-input-{i}"))
                                 .on_click(cx.listener(move |v, _, w, cx| {
                                     let mut paths = v.draft.paths.clone();
                                     paths.remove(i);
@@ -218,8 +214,8 @@ impl Desktop {
             }
         }
         let mut document = sheet()
-            .debug_selector(|| "file-drop".into())
             .id("file-drop")
+            .test_support()
             .drag_over::<ExternalPaths>(|s, _, _, _| s.border_color(rgb(ORANGE)).bg(rgb(PEACH)))
             .child(header)
             .child(source);
@@ -237,14 +233,14 @@ impl Desktop {
                 ),
                 (Mode::Share, "shared-copy", "Colleagues"),
             ] {
-                audience = audience.child(div().debug_selector(move || id.into()).child(
-                    segment(id, label, mode == to).on_click(cx.listener(move |v, _, _, cx| {
+                audience = audience.child(div().child(segment(id, label, mode == to).on_click(
+                    cx.listener(move |v, _, _, cx| {
                         v.mode = to;
                         v.screen = Screen::File(to);
                         v.error = None;
                         cx.notify();
-                    })),
-                ));
+                    }),
+                )));
             }
             document = document.child(
                 sheet_footer()
@@ -331,7 +327,7 @@ impl Desktop {
                     .as_ref()
                     .is_some_and(|policy| policy.recipient == id);
                 let selected = required || self.draft.recipients.contains(&id);
-                let row = div().debug_selector(|| format!("recipient-{}", p.id));
+                let row = div();
                 list = list.child(
                     row.child(
                         Checkbox::new(SharedString::from(format!("to-{id}")))
@@ -521,7 +517,7 @@ impl Desktop {
                 cx,
             ))
             .child(
-                div().debug_selector(|| "file-action".into()).child(
+                div().child(
                     button("run-file", label)
                         .icon(icon)
                         .primary()
@@ -700,7 +696,6 @@ impl Desktop {
                 .child(
                     button("save-personal", "Sign and save personal copy…")
                         .icon(art::LOCK)
-                        .debug_selector(|| "save-personal".into())
                         .primary()
                         .disabled(self.copy_target.is_none())
                         .on_click(cx.listener(|v, _, w, cx| {
@@ -855,7 +850,7 @@ impl Desktop {
             .flex_wrap()
             .gap_2()
             .child(
-                div().debug_selector(|| "read-report".into()).child(
+                div().child(
                     button("read-report", "Read sender report…")
                         .on_click(cx.listener(|v, _, w, cx| v.read_report(w, cx))),
                 ),
@@ -893,7 +888,6 @@ impl Desktop {
             body = body.child(
                 button("protect-copy", "Encrypt for a fresh identity…")
                     .icon(art::LOCK)
-                    .debug_selector(|| "protect-copy".into())
                     .on_click(cx.listener(|v, _, _, cx| {
                         v.screen = Screen::ProtectCopy;
                         cx.notify();
@@ -923,7 +917,7 @@ impl Desktop {
                 actions()
                     .child(self.nav_button("decline", "Go back", Screen::Home, cx))
                     .child(
-                        div().debug_selector(|| "review-save".into()).child(
+                        div().child(
                             button(
                                 "approve",
                                 match (r.requires_review(), archive) {

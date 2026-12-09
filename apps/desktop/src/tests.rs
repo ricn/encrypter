@@ -1,12 +1,21 @@
 use crate::{Desktop, Launch, desktop, ui};
 use desktop::{KeySource, Mode, Screen};
-use gpui::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    AppContext, Bounds, ElementId, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext,
+    px, size,
+};
 use gpui_component::{Root, WindowExt};
 use mooseoft_app::{self as core, Profile, ReaderIdentity, Recovery};
 use std::{fs, path::Path};
 
-fn click(cx: &mut VisualTestContext, selector: &'static str) {
-    let area = cx.debug_bounds(selector).expect("control rendered");
+fn element_bounds(cx: &mut VisualTestContext, id: impl Into<ElementId>) -> Option<Bounds<Pixels>> {
+    cx.update(|window, _| {
+        gpui_base::test_support::find(window, &[], &id.into()).map(|element| element.bounds())
+    })
+}
+
+fn click(cx: &mut VisualTestContext, id: impl Into<ElementId>) {
+    let area = element_bounds(cx, id).expect("control rendered");
     cx.simulate_click(area.center(), Modifiers::none());
     cx.run_until_parked();
 }
@@ -60,6 +69,18 @@ fn paste_words(view: &Entity<Desktop>, cx: &mut VisualTestContext, index: usize,
 }
 
 #[gpui::test]
+fn recipient_checkboxes_use_the_desktop_accent(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ui::theme(cx);
+        let theme = gpui_component::Theme::global(cx);
+        let accent = gpui::Hsla::from(gpui::rgb(ui::ORANGE));
+        assert_eq!(theme.primary, accent);
+        assert_eq!(theme.tokens.primary, accent.into());
+        assert_eq!(gpui_base::Theme::global(cx).tokens.colors.primary, accent);
+    });
+}
+
+#[gpui::test]
 fn about_copies_build_details_and_preserves_the_open_file(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("private draft.moose");
@@ -75,9 +96,9 @@ fn about_copies_build_details_and_preserves_the_open_file(cx: &mut TestAppContex
     );
     cx.simulate_resize(size(px(570.), px(440.)));
     cx.run_until_parked();
-    let position = cx.debug_bounds("about-entry").unwrap().center();
+    let position = element_bounds(cx, "sidebar-about").unwrap().center();
     cx.simulate_mouse_move(position, None, Modifiers::none());
-    click(cx, "about-entry");
+    click(cx, "sidebar-about");
     cx.update(|w, cx| assert!(w.has_active_dialog(cx)));
     let pointer = gpui::point(px(280.), px(200.));
     cx.simulate_mouse_move(pointer, None, Modifiers::none());
@@ -87,11 +108,11 @@ fn about_copies_build_details_and_preserves_the_open_file(cx: &mut TestAppContex
         ..Default::default()
     });
     assert!(
-        cx.debug_bounds("about-libraries").unwrap().bottom()
-            <= cx.debug_bounds("about-copy").unwrap().top(),
+        element_bounds(cx, "about-libraries").unwrap().bottom()
+            <= element_bounds(cx, "copy-build-details").unwrap().top(),
         "library list scrolls above the footer"
     );
-    click(cx, "about-copy");
+    click(cx, "copy-build-details");
     assert_eq!(
         cx.read_from_clipboard()
             .and_then(|item| item.text())
@@ -110,13 +131,13 @@ fn about_copies_build_details_and_preserves_the_open_file(cx: &mut TestAppContex
     for (width, height) in [(570., 440.), (1010., 730.)] {
         cx.simulate_resize(size(px(width), px(height)));
         cx.run_until_parked();
-        let header = cx.debug_bounds("about-header").unwrap();
-        let close = cx.debug_bounds("about-close").unwrap();
+        let header = element_bounds(cx, "about-header").unwrap();
+        let close = element_bounds(cx, "close-about").unwrap();
         assert!((close.center().y - header.center().y).abs() <= px(0.5));
         assert!(header.right() - close.right() >= px(12.));
         assert!(header.right() - close.right() <= px(20.));
     }
-    click(cx, "about-close");
+    click(cx, "close-about");
     cx.update(|w, cx| assert!(!w.has_active_dialog(cx)));
 }
 
@@ -150,7 +171,7 @@ fn signed_fixture_requires_review_and_exports_the_checked_bytes(cx: &mut TestApp
     });
     cx.run_until_parked();
     paste_words(&view, cx, 0, &format!("{}art", "abandon ".repeat(23)));
-    click(cx, "file-action");
+    click(cx, "run-file");
     cx.update(|_, cx| {
         let v = view.read(cx);
         assert!(v.screen == Screen::Review, "{:?}", v.error);
@@ -165,11 +186,11 @@ fn signed_fixture_requires_review_and_exports_the_checked_bytes(cx: &mut TestApp
     assert!(!cx.did_prompt_for_new_path());
     assert!(!out.exists());
     fs::write(input, b"changed since review").unwrap();
-    click(cx, "review-save");
+    click(cx, "approve");
     cx.simulate_new_path_selection(|_| None);
     cx.run_until_parked();
     assert!(!out.exists());
-    click(cx, "review-save");
+    click(cx, "approve");
     cx.simulate_new_path_selection(|_| Some(out.clone()));
     cx.run_until_parked();
     assert_eq!(
@@ -209,7 +230,7 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     paste_words(&view, cx, 0, &format!("{}art", "abandon ".repeat(23)));
     set_field(&view, cx, "pass", "temporary fixture vault");
     set_field(&view, cx, "repeat", "temporary fixture vault");
-    click(cx, "enrollment-next");
+    click(cx, "setup-next");
     click(cx, "enroll");
     cx.update(|w, cx| {
         view.update(cx, |v, cx| {
@@ -227,7 +248,7 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
             core::EnvelopeSuite::MlKem1024P384Aes256
         )
     });
-    click(cx, "review-save");
+    click(cx, "approve");
     save_to(cx, &restored);
     cx.update(|w, cx| {
         view.update(cx, |v, cx| {
@@ -239,14 +260,14 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     });
     cx.run_until_parked();
     set_field(&view, cx, "pass", "temporary fixture vault");
-    click(cx, "file-action");
+    click(cx, "run-file");
     cx.update(|_, cx| {
         assert_eq!(
             view.read(cx).staged.as_ref().unwrap().report().envelope,
             core::EnvelopeSuite::MlKem1024P384Aes256
         )
     });
-    click(cx, "review-save");
+    click(cx, "approve");
     let plain = dir.path().join("plain.txt");
     save_to(cx, &plain);
     assert_eq!(
@@ -313,8 +334,8 @@ fn contact_retirement_shows_the_root_and_device_for_the_reused_alias(tcx: &mut T
     cx.run_until_parked();
     click(cx, "retire-contact");
     for (field, expected) in [
-        ("copy-Contact fingerprint", current.card.fingerprint()),
-        ("copy-Selected device code", current.card.head()),
+        ("Contact fingerprint", current.card.fingerprint()),
+        ("Selected device code", current.card.head()),
     ] {
         click(cx, field);
         cx.update(|_, cx| {
@@ -377,11 +398,11 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
     cx.run_until_parked();
     set_field(&view, cx, "device-code", &alice_id[..63]);
     cx.run_until_parked();
-    assert!(cx.debug_bounds("fingerprints-match").is_none());
-    assert!(cx.debug_bounds("fingerprints-differ").is_none());
+    assert!(element_bounds(cx, "fingerprints-match").is_none());
+    assert!(element_bounds(cx, "fingerprints-differ").is_none());
     set_field(&view, cx, "device-code", alice_id);
     cx.run_until_parked();
-    assert!(cx.debug_bounds("fingerprints-differ").is_some());
+    assert!(element_bounds(cx, "fingerprints-differ").is_some());
     cx.update(|w, cx| view.update(cx, |v, cx| v.verify(w, cx)));
     cx.run_until_parked();
     cx.update(|_, cx| {
@@ -393,7 +414,7 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
         view.update(cx, |v, cx| v.import_card(Some(bob_card), w, cx));
     });
     cx.run_until_parked();
-    click(cx, "verify-contact");
+    click(cx, "verify");
     cx.update(|_, cx| {
         let v = view.read(cx);
         assert!(v.value("device-code", cx).is_empty());
@@ -401,12 +422,12 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
     });
     set_field(&view, cx, "device-code", &ui::grouped(bob.card.head()));
     cx.run_until_parked();
-    assert!(cx.debug_bounds("fingerprints-match").is_some());
+    assert!(element_bounds(cx, "fingerprints-match").is_some());
     cx.update(|_, cx| assert!(view.read(cx).people.iter().all(|p| !p.usable)));
-    click(cx, "verify-contact");
+    click(cx, "verify");
     set_field(&view, cx, "contact-search", "other colleague");
     cx.run_until_parked();
-    assert!(cx.debug_bounds("contacts-no-results").is_some());
+    assert!(element_bounds(cx, "contacts-no-results").is_some());
     set_field(
         &view,
         cx,
@@ -414,7 +435,7 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
         &ui::grouped(bob.card.fingerprint()),
     );
     cx.run_until_parked();
-    assert!(cx.debug_bounds("contacts-no-results").is_none());
+    assert!(element_bounds(cx, "contacts-no-results").is_none());
     cx.update(|w, cx| {
         view.update(cx, |v, cx| {
             assert!(v.screen == Screen::People);
@@ -431,8 +452,8 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
     set_field(&view, cx, "display", "forecast.txt");
     cx.simulate_resize(size(px(570.), px(440.)));
     cx.run_until_parked();
-    let audience = cx.debug_bounds("shared-copy").unwrap();
-    let footer = cx.debug_bounds("file-action").unwrap();
+    let audience = element_bounds(cx, "shared-copy").unwrap();
+    let footer = element_bounds(cx, "run-file").unwrap();
     let pointer = gpui::point(px(300.), px(280.));
     cx.simulate_mouse_move(pointer, None, Modifiers::none());
     cx.simulate_event(gpui::ScrollEvent {
@@ -441,10 +462,10 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
         ..Default::default()
     });
     cx.run_until_parked();
-    assert!(cx.debug_bounds("shared-copy").unwrap().origin.y < audience.origin.y);
-    assert_eq!(cx.debug_bounds("file-action").unwrap(), footer);
+    assert!(element_bounds(cx, "shared-copy").unwrap().origin.y < audience.origin.y);
+    assert_eq!(element_bounds(cx, "run-file").unwrap(), footer);
     assert!(footer.bottom() <= px(440.));
-    click(cx, "file-action");
+    click(cx, "run-file");
     let out = dir.path().join("parcel.moose");
     save_to(cx, &out);
     let encrypted = fs::read(out).unwrap();
@@ -474,7 +495,7 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
     set_field(&view, cx, "pass", "temporary fixture vault");
     let audience_bounds = |cx: &mut VisualTestContext| {
         ["personal-copy", "shared-copy"].map(|id| {
-            let bounds = cx.debug_bounds(id).unwrap();
+            let bounds = element_bounds(cx, id).unwrap();
             (bounds.left(), bounds.size.width)
         })
     };
@@ -485,7 +506,7 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
         before,
         "switching audience moved the buttons"
     );
-    click(cx, "file-action");
+    click(cx, "run-file");
     let private = dir.path().join("personal.moose");
     save_to(cx, &private);
     let encrypted = fs::read(private).unwrap();
@@ -568,7 +589,7 @@ fn signed_share_reads_the_file_opened_at_selection(cx: &mut TestAppContext) {
     set_field(&view, cx, "pass", "temporary fixture vault");
     fs::rename(&input, dir.path().join("moved.txt")).unwrap();
     fs::write(&input, b"Replacement forecast").unwrap();
-    click(cx, "file-action");
+    click(cx, "run-file");
     let archive = dir.path().join("shared.moose");
     save_to(cx, &archive);
     let mut received = Vec::new();
@@ -624,7 +645,7 @@ fn restoring_during_protection_resumes_the_original_file(tcx: &mut TestAppContex
     paste_words(&view, cx, 0, &core::new_phrase().unwrap().to_string());
     set_field(&view, cx, "pass", "vault test");
     set_field(&view, cx, "repeat", "vault test");
-    click(cx, "enrollment-next");
+    click(cx, "setup-next");
     click(cx, "enroll");
     cx.update(|_, cx| {
         let v = view.read(cx);
@@ -633,7 +654,7 @@ fn restoring_during_protection_resumes_the_original_file(tcx: &mut TestAppContex
         assert!(v.restored.is_none());
     });
     set_field(&view, cx, "pass", "vault test");
-    click(cx, "file-action");
+    click(cx, "run-file");
     let protected = dir.path().join("minutes.moose");
     save_to(cx, &protected);
     let p = Profile::select(dir.path(), None).unwrap();
@@ -711,10 +732,9 @@ fn a_blocked_recipient_can_only_be_removed(cx: &mut TestAppContext) {
         })
     });
     cx.run_until_parked();
-    let row = "recipient-449361834f7b6aaae3c946ef73ae598ea480cc5e6660f7e36a774899f1ba80f9";
-    click(cx, row);
+    click(cx, format!("to-{id}"));
     cx.update(|_, cx| assert!(!view.read(cx).draft.recipients.contains(id)));
-    click(cx, row);
+    click(cx, format!("to-{id}"));
     cx.update(|_, cx| {
         let selected = &view.read(cx).draft.recipients;
         assert_eq!(selected.len(), 1);
@@ -750,7 +770,7 @@ fn stdout_requires_the_updated_sender_report_even_for_an_empty_file(cx: &mut Tes
     );
     let pipe = cx.update(|_, cx| view.read(cx).stdout.clone().unwrap());
     set_field(&view, cx, "pass", "vault test");
-    click(cx, "file-action");
+    click(cx, "run-file");
     let other_home = tempfile::tempdir().unwrap();
     let fork = Profile::create(other_home.path(), "Alice", &owner, pass()).unwrap();
     profile
@@ -760,7 +780,7 @@ fn stdout_requires_the_updated_sender_report_even_for_an_empty_file(cx: &mut Tes
         )
         .unwrap();
     assert!(!pipe.complete());
-    click(cx, "review-save");
+    click(cx, "approve");
     assert!(!pipe.complete());
     cx.update(|_, cx| {
         let v = view.read(cx);
@@ -812,7 +832,7 @@ fn desktop_opens_a_cli_collection_using_only_paper(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     paste_words(&view, cx, 0, &format!("{}art", "abandon ".repeat(23)));
-    click(cx, "file-action");
+    click(cx, "run-file");
     cx.update(|_, cx| {
         let v = view.read(cx);
         assert!(v.screen == Screen::Review, "{:?}", v.error);
@@ -827,7 +847,7 @@ fn desktop_opens_a_cli_collection_using_only_paper(cx: &mut TestAppContext) {
         );
     });
     let out = dir.path().join("Reopened");
-    click(cx, "review-save");
+    click(cx, "approve");
     save_to(cx, &out);
     assert_eq!(
         fs::read(out.join("message.txt")).unwrap(),
@@ -868,7 +888,7 @@ fn desktop_protects_files_and_folders_dropped_on_the_desk(cx: &mut TestAppContex
         assert_eq!(v.draft.collection.as_ref().unwrap().file_count(), 1);
     });
     set_field(&view, cx, "pass", "test vault");
-    click(cx, "file-action");
+    click(cx, "run-file");
     let cipher = dir.path().join("parcel.moose");
     save_to(cx, &cipher);
     let output = dir.path().join("opened");
@@ -901,7 +921,7 @@ fn paper_entry_keeps_copy_and_cut_off_the_clipboard(cx: &mut TestAppContext) {
     cx.update(|w, cx| desk.update(cx, |v, cx| v.navigate(Screen::Restore, w, cx)));
     cx.run_until_parked();
     paste_words(&desk, cx, 0, "test");
-    click(cx, "toggle-recovery-words");
+    click(cx, "word-visibility");
     cx.update(|w, cx| {
         desk.read(cx).paper.as_ref().unwrap().read(cx).inputs[0]
             .clone()
@@ -944,25 +964,13 @@ fn recovery_word_grid_keeps_paper_order_and_validates_entry(cx: &mut TestAppCont
     );
     cx.update(|w, cx| desk.update(cx, |v, cx| v.navigate(Screen::Restore, w, cx)));
 
-    for (width, columns) in [(570., 3), (1010., 4)] {
+    for (width, columns) in [(570., 3usize), (1010., 4)] {
         cx.simulate_resize(size(px(width), px(1000.)));
         cx.run_until_parked();
-        let first = cx.debug_bounds("recovery-word-1").unwrap();
-        let row_end = cx
-            .debug_bounds(if columns == 3 {
-                "recovery-word-3"
-            } else {
-                "recovery-word-4"
-            })
-            .unwrap();
-        let next = cx
-            .debug_bounds(if columns == 3 {
-                "recovery-word-4"
-            } else {
-                "recovery-word-5"
-            })
-            .unwrap();
-        let last = cx.debug_bounds("recovery-word-24").unwrap();
+        let first = element_bounds(cx, ("recovery-word", 1usize)).unwrap();
+        let row_end = element_bounds(cx, ("recovery-word", columns)).unwrap();
+        let next = element_bounds(cx, ("recovery-word", columns + 1)).unwrap();
+        let last = element_bounds(cx, ("recovery-word", 24usize)).unwrap();
         assert_eq!(first.top(), row_end.top());
         assert_eq!(first.left(), next.left());
         assert!(next.top() >= first.bottom() && last.right() <= px(width));
@@ -981,17 +989,17 @@ fn recovery_word_grid_keeps_paper_order_and_validates_entry(cx: &mut TestAppCont
         cx.update(|w, cx| inputs[i].read(cx).focus_handle(cx).is_focused(w))
     };
     set_field(&desk, cx, "name", "Restore test");
-    click(cx, "recovery-word-1");
+    click(cx, ("recovery-word", 1usize));
     cx.simulate_keystrokes("a b a n d o n tab");
     assert!(focused(cx, 1));
-    click(cx, "enrollment-next");
+    click(cx, "setup-next");
     assert!(focused(cx, 1));
-    assert!(cx.debug_bounds("recovery-word-error").is_some());
+    assert!(element_bounds(cx, "recovery-word-error").is_some());
 
     paste_words(&desk, cx, 1, "misspelled");
-    click(cx, "enrollment-next");
+    click(cx, "setup-next");
     assert!(focused(cx, 1));
-    assert!(cx.debug_bounds("recovery-word-error").is_some());
+    assert!(element_bounds(cx, "recovery-word-error").is_some());
     cx.simulate_keystrokes("shift-tab");
     assert!(focused(cx, 0));
 
@@ -1012,8 +1020,8 @@ fn recovery_word_grid_keeps_paper_order_and_validates_entry(cx: &mut TestAppCont
         (23, "two words".to_owned()),
     ] {
         paste_words(&desk, cx, index, &bad);
-        assert!(cx.debug_bounds("recovery-word-error").is_some());
-        click(cx, "enrollment-next");
+        assert!(element_bounds(cx, "recovery-word-error").is_some());
+        click(cx, "setup-next");
         assert!(focused(cx, index));
         cx.update(|_, cx| assert!(desk.read(cx).enrollment.is_none()));
         cx.update(|_, cx| {
@@ -1024,11 +1032,11 @@ fn recovery_word_grid_keeps_paper_order_and_validates_entry(cx: &mut TestAppCont
     }
 
     paste_words(&desk, cx, 0, &"abandon ".repeat(24));
-    click(cx, "enrollment-next");
-    assert!(cx.debug_bounds("recovery-word-error").is_some());
+    click(cx, "setup-next");
+    assert!(element_bounds(cx, "recovery-word-error").is_some());
     cx.update(|_, cx| assert!(desk.read(cx).enrollment.is_none()));
     paste_words(&desk, cx, 0, &backup);
-    click(cx, "enrollment-next");
+    click(cx, "setup-next");
     cx.update(|_, cx| {
         assert!(desk.read(cx).screen == Screen::Confirm);
         assert!(desk.read(cx).paper.is_none());
@@ -1116,7 +1124,7 @@ fn restore_never_overwrites_an_existing_vault(cx: &mut TestAppContext) {
     paste_words(&view, cx, 0, &words);
     set_field(&view, cx, "pass", "public fixture");
     set_field(&view, cx, "repeat", "public fixture");
-    click(cx, "enrollment-next");
+    click(cx, "setup-next");
     click(cx, "enroll");
     cx.update(|_, cx| {
         assert!(
@@ -1203,7 +1211,7 @@ fn offline_company_policy_cross_client_recovery(tcx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     set_field(&view, cx, "pass", "test vault");
-    click(cx, "file-action");
+    click(cx, "run-file");
     let desktop_archive = dir.path().join("desktop.moose");
     save_to(cx, &desktop_archive);
     let incoming = desktop_archive;
@@ -1244,9 +1252,9 @@ fn offline_company_policy_cross_client_recovery(tcx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     paste_words(&view, cx, 0, &words);
-    click(cx, "file-action");
+    click(cx, "run-file");
     let restored = dir.path().join("restored-desktop");
-    click(cx, "review-save");
+    click(cx, "approve");
     save_to(cx, &restored);
     assert_eq!(
         fs::read(restored.join("design.txt")).unwrap(),
@@ -1308,7 +1316,7 @@ fn protect_for_a_fresh_identity_after_retiring_the_policy_issuer(tcx: &mut TestA
     });
     cx.run_until_parked();
     paste_words(&view, cx, 0, &words);
-    click(cx, "file-action");
+    click(cx, "run-file");
     click(cx, "protect-copy");
     cx.update(|_, cx| {
         view.update(cx, |v, cx| {
@@ -1370,8 +1378,8 @@ fn first_identity_setup_and_external_folder_changes(cx: &mut TestAppContext) {
     );
     cx.simulate_resize(size(px(570.), px(730.)));
     cx.run_until_parked();
-    assert!(cx.debug_bounds("identity-welcome").is_some());
-    click(cx, "create-identity");
+    assert!(element_bounds(cx, "identity-welcome").is_some());
+    click(cx, "new-id");
     set_field(&view, cx, "name", "River");
     cx.update(|_, cx| {
         view.update(cx, |v, cx| {
@@ -1382,7 +1390,7 @@ fn first_identity_setup_and_external_folder_changes(cx: &mut TestAppContext) {
     cx.run_until_parked();
     set_field(&view, cx, "pass", "temporary test vault");
     set_field(&view, cx, "repeat", "temporary test vault");
-    click(cx, "enrollment-next");
+    click(cx, "setup-next");
     let answers = cx.update(|_, cx| {
         view.read(cx)
             .enrollment
@@ -1390,7 +1398,7 @@ fn first_identity_setup_and_external_folder_changes(cx: &mut TestAppContext) {
             .unwrap()
             .confirmation_words()
     });
-    click(cx, "confirm-backup");
+    click(cx, "recorded");
     click(cx, "enroll");
     cx.update(|_, cx| assert!(view.read(cx).screen == Screen::Confirm));
     assert!(!home.exists());
@@ -1398,7 +1406,7 @@ fn first_identity_setup_and_external_folder_changes(cx: &mut TestAppContext) {
         set_field(&view, cx, field, &word);
     }
     click(cx, "enroll");
-    assert!(cx.debug_bounds("active-identity").is_some());
+    assert!(element_bounds(cx, "active-identity").is_some());
     let path = cx.update(|_, cx| view.read(cx).profile().unwrap().path());
 
     let tick = |cx: &mut VisualTestContext| {
@@ -1410,14 +1418,14 @@ fn first_identity_setup_and_external_folder_changes(cx: &mut TestAppContext) {
     let aside = dir.path().join("moved.profile");
     fs::rename(&path, &aside).unwrap();
     tick(cx);
-    assert!(cx.debug_bounds("identity-welcome").is_some());
+    assert!(element_bounds(cx, "identity-welcome").is_some());
     cx.update(|_, cx| {
         let v = view.read(cx);
         assert!(v.active.is_none() && v.people.is_empty() && v.profile_error.is_none());
     });
     fs::remove_dir_all(&home).unwrap();
     tick(cx);
-    assert!(cx.debug_bounds("identity-welcome").is_some());
+    assert!(element_bounds(cx, "identity-welcome").is_some());
     fs::create_dir(&home).unwrap();
     fs::write(&path, b"incomplete profile").unwrap();
     tick(cx);
@@ -1427,7 +1435,7 @@ fn first_identity_setup_and_external_folder_changes(cx: &mut TestAppContext) {
     });
     fs::copy(aside, path).unwrap();
     tick(cx);
-    assert!(cx.debug_bounds("active-identity").is_some());
+    assert!(element_bounds(cx, "active-identity").is_some());
     cx.update(|_, cx| assert_eq!(view.read(cx).profile().unwrap().card.state().name, "River"));
 }
 
@@ -1492,8 +1500,8 @@ fn advanced_recovery_actions_fit_both_layouts(cx: &mut TestAppContext) {
     for (width, height) in [(1010., 730.), (570., 440.)] {
         cx.simulate_resize(size(px(width), px(height)));
         cx.run_until_parked();
-        let recovery = cx.debug_bounds("archive").unwrap();
-        let export = cx.debug_bounds("paper-export").unwrap();
+        let recovery = element_bounds(cx, "archive").unwrap();
+        let export = element_bounds(cx, "paper-export").unwrap();
         for action in [recovery, export] {
             assert!(action.left() >= px(0.) && action.right() <= px(width));
         }
@@ -1518,22 +1526,22 @@ fn file_desk_tasks_fit_both_layouts_and_accept_standard_input(cx: &mut TestAppCo
     };
     cx.simulate_resize(size(px(1010.), px(730.)));
     cx.run_until_parked();
-    let protect = cx.debug_bounds("desk-protect").unwrap();
-    let share = cx.debug_bounds("desk-share").unwrap();
-    let open = cx.debug_bounds("desk-open").unwrap();
+    let protect = element_bounds(cx, "desk-protect").unwrap();
+    let share = element_bounds(cx, "desk-share").unwrap();
+    let open = element_bounds(cx, "desk-open").unwrap();
     assert!(protect.right() < share.left() && share.right() < open.left());
     assert_eq!(protect.top(), open.top());
-    assert!(open.bottom() <= cx.debug_bounds("desk-drop").unwrap().top());
+    assert!(open.bottom() <= element_bounds(cx, "desk-drop").unwrap().top());
 
     cx.simulate_resize(size(px(570.), px(440.)));
     cx.run_until_parked();
-    let protect = cx.debug_bounds("desk-protect").unwrap();
-    let share = cx.debug_bounds("desk-share").unwrap();
-    let open = cx.debug_bounds("desk-open").unwrap();
+    let protect = element_bounds(cx, "desk-protect").unwrap();
+    let share = element_bounds(cx, "desk-share").unwrap();
+    let open = element_bounds(cx, "desk-open").unwrap();
     assert!(protect.bottom() < share.top() && share.bottom() < open.top());
     assert_eq!(protect.left(), open.left());
     assert!(open.right() <= px(570.));
-    assert!(cx.debug_bounds("desk-browse").unwrap().bottom() <= px(440.));
+    assert!(element_bounds(cx, "choose-desk-file").unwrap().bottom() <= px(440.));
     for (selector, mode) in [
         ("desk-protect", Mode::Protect),
         ("desk-share", Mode::Share),
@@ -1581,24 +1589,21 @@ fn long_selected_paths_leave_file_controls_visible(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
 
-        let panel = cx.debug_bounds("file-drop").unwrap();
+        let panel = element_bounds(cx, "file-drop").unwrap();
         assert!(panel.right() <= px(width));
-        for (path, remove) in [
-            ("input-path-0", "remove-input-0"),
-            ("input-path-1", "remove-input-1"),
-        ] {
-            let path = cx.debug_bounds(path).unwrap();
-            let remove = cx.debug_bounds(remove).unwrap();
+        for i in 0..2usize {
+            let path = element_bounds(cx, ("input-path", i)).unwrap();
+            let remove = element_bounds(cx, ("remove-input", i)).unwrap();
             assert!(panel.left() <= path.left() && path.size.width > px(0.));
             assert!(path.right() < remove.left() && remove.right() <= panel.right());
         }
-        click(cx, "remove-input-1");
+        click(cx, ("remove-input", 1usize));
         cx.update(|_, cx| assert_eq!(&view.read(cx).draft.paths, std::slice::from_ref(&long)));
-        let clear = cx.debug_bounds("clear-file").unwrap();
-        let add = cx.debug_bounds("choose-file").unwrap();
+        let clear = element_bounds(cx, "clear-file").unwrap();
+        let add = element_bounds(cx, "choose-file").unwrap();
         assert!(clear.right() <= add.left() && add.right() <= panel.right());
         for selector in ["source-name", "source-path"] {
-            let text = cx.debug_bounds(selector).unwrap();
+            let text = element_bounds(cx, selector).unwrap();
             assert!(panel.left() <= text.left() && text.right() <= panel.right());
             assert!(text.right() < clear.left() || text.bottom() <= clear.top());
         }

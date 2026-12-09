@@ -26,14 +26,12 @@ impl Desktop {
                 ))
                 .child(
                     actions()
-                        .child(div().debug_selector(|| "need-restore".into()).child(
-                            self.flow_setup(
-                                "need-restore",
-                                "Recover identity",
-                                Screen::Restore,
-                                cx,
-                            ),
-                        ))
+                        .child(div().child(self.flow_setup(
+                            "need-restore",
+                            "Recover identity",
+                            Screen::Restore,
+                            cx,
+                        )))
                         .child(
                             self.flow_setup("need-create", "Create identity", Screen::Create, cx)
                                 .primary(),
@@ -118,7 +116,6 @@ impl Desktop {
             )
             .child(
                 button(label, "Copy")
-                    .debug_selector(|| format!("copy-{label}"))
                     .ghost()
                     .icon(IconName::Copy)
                     .on_click(cx.listener(move |v, _, _, cx| {

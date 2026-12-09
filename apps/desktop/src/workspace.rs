@@ -211,7 +211,6 @@ impl Desktop {
         let rail = sidebar.child(library).child(div().flex_1());
         rail.child(
             nav_item("sidebar-about", "About", Icon::new(IconName::Info), false)
-                .debug_selector(|| "about-entry".into())
                 .tooltip("About Mooseoft Encrypter")
                 .mb_2()
                 .on_click(|_, w, cx| crate::about::open(w, cx)),
@@ -352,7 +351,7 @@ impl Desktop {
                 .child(note(summary).line_height(px(if narrow { 18. } else { 20. })));
             let card = div()
                 .id(id)
-                .debug_selector(move || id.into())
+                .test_support()
                 .focusable()
                 .tab_index(0)
                 .cursor_pointer()
@@ -399,7 +398,7 @@ impl Desktop {
         tasks
     }
 
-    fn desk_input(&self, narrow: bool, cx: &Context<Self>) -> Stateful<Div> {
+    fn desk_input(&self, narrow: bool, cx: &Context<Self>) -> impl IntoElement {
         let piped = self.has_piped_input();
         let (icon, title, detail) = if piped {
             (
@@ -428,7 +427,6 @@ impl Desktop {
                 "Browse files…"
             },
         )
-        .debug_selector(|| "desk-browse".into())
         .icon(if piped {
             IconName::ArrowRight
         } else {
@@ -468,7 +466,7 @@ impl Desktop {
             .child(note(detail).when(narrow, |d| d.line_height(px(18.))));
         let drop = div()
             .id("desk-drop")
-            .debug_selector(|| "desk-drop".into())
+            .test_support()
             .flex()
             .items_center()
             .gap_3()

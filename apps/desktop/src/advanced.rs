@@ -13,7 +13,7 @@ impl Desktop {
                 0xeee0bf,
             ))
             .child(h_flex().flex_wrap().gap_2().p_4()
-                .child(div().debug_selector(|| "archive".into()).child(
+                .child(div().child(
                     self.nav_button(
                         "archive",
                         if narrow { "Encrypted copy…" } else { "Recover encrypted copy…" },
@@ -24,7 +24,7 @@ impl Desktop {
                     .icon(art::LOCK)
                     .h(px(36.)),
                 ))
-                .child(div().debug_selector(|| "paper-export".into()).child(
+                .child(div().child(
                     button("paper-export", if narrow { "Unencrypted copy…" } else { "Recover unencrypted copy…" })
                         .icon(art::EXPORT)
                         .h(px(36.))

@@ -4,6 +4,7 @@ pub(crate) use crate::{
     identicon::identicon,
 };
 use gpui::{prelude::*, *};
+pub(crate) use gpui_base::TestSupportExt;
 use gpui_component::{
     Icon, Theme, ThemeMode, h_flex,
     input::{Input, InputState},
@@ -31,21 +32,22 @@ pub fn theme(cx: &mut App) {
         .text_system()
         .add_fonts(vec![Cow::Borrowed(include_bytes!("../assets/dm-sans.ttf"))]);
     Theme::change(ThemeMode::Light, None, cx);
-    let theme = Theme::global_mut(cx);
-    theme.font_family = "DM Sans".into();
-    theme.background = rgb(PAPER).into();
-    theme.foreground = rgb(INK).into();
-    theme.primary = rgb(ORANGE).into();
-    theme.primary_hover = rgb(0xa73505).into();
-    theme.primary_active = rgb(0x932e00).into();
-    theme.primary_foreground = white();
-    theme.secondary = rgb(0xf0f0ea).into();
-    theme.secondary_hover = rgb(0xe4e7df).into();
-    theme.secondary_foreground = rgb(INK).into();
-    theme.border = rgb(LINE).into();
-    theme.input = rgb(0xa59280).into();
-    theme.ring = rgb(0x1b64b0).into();
-    theme.radius = px(6.);
+    Theme::update(cx, |theme| {
+        theme.font_family = "DM Sans".into();
+        theme.background = rgb(PAPER).into();
+        theme.foreground = rgb(INK).into();
+        theme.primary = rgb(ORANGE).into();
+        theme.primary_hover = rgb(0xa73505).into();
+        theme.primary_active = rgb(0x932e00).into();
+        theme.primary_foreground = white();
+        theme.secondary = rgb(0xf0f0ea).into();
+        theme.secondary_hover = rgb(0xe4e7df).into();
+        theme.secondary_foreground = rgb(INK).into();
+        theme.border = rgb(LINE).into();
+        theme.input = rgb(0xa59280).into();
+        theme.ring = rgb(0x1b64b0).into();
+        theme.radius = px(6.);
+    });
 }
 
 pub fn ink(text: impl Into<SharedString>) -> Div {

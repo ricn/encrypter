@@ -14,6 +14,7 @@ sha2.workspace = true
 zeroize.workspace = true
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
+gpui-base = "=0.13.0"
 gpui-component = "=0.13.0"
 gpui-kit-assets = "=0.13.0"
 bip39.workspace = true
@@ -24,5 +25,6 @@ url = "2"
 libc = "0.2"
 
 [dev-dependencies]
+gpui-component = { version = "=0.13.0", features = ["test-support"] }
 gpui = { version = "=0.3.0", features = ["test-support"] }
 tempfile.workspace = true

@@ -56,7 +56,7 @@ impl Desktop {
                     )
                     .child(
                         sheet_footer().child(
-                            div().debug_selector(|| "issue-policy".into()).child(
+                            div().child(
                                 button("issue-policy", "Sign and save policy…")
                                     .icon(art::EXPORT)
                                     .primary()
@@ -104,7 +104,7 @@ impl Desktop {
                     )))
                     .child(self.fingerprint_value("Recovery identity", &p.recipient, cx))
                     .child(
-                        div().debug_selector(|| "install-policy".into()).child(
+                        div().child(
                             button("install-policy", "Install verified policy")
                                 .icon(art::IMPORT)
                                 .primary()

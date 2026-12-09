@@ -18,7 +18,8 @@ pub fn open(w: &mut Window, cx: &mut App) {
         let version = env!("CARGO_PKG_VERSION");
         let build = about::BUILD_NUMBER;
         let header = h_flex()
-            .debug_selector(|| "about-header".into())
+            .id("about-header")
+            .test_support()
             .gap_3()
             .w_full()
             .px_4()
@@ -36,7 +37,6 @@ pub fn open(w: &mut Window, cx: &mut App) {
             )
             .child(
                 Button::new("close-about")
-                    .debug_selector(|| "about-close".into())
                     .small()
                     .ghost()
                     .flex_none()
@@ -64,7 +64,8 @@ pub fn open(w: &mut Window, cx: &mut App) {
             );
         }
         let mut libraries = section()
-            .debug_selector(|| "about-libraries".into())
+            .id("about-libraries")
+            .test_support()
             .child(ink("Core libraries"))
             .child(
                 h_flex()
@@ -102,7 +103,6 @@ pub fn open(w: &mut Window, cx: &mut App) {
                 "Copy build details"
             },
         )
-        .debug_selector(|| "about-copy".into())
         .icon(if did_copy {
             IconName::Check
         } else {

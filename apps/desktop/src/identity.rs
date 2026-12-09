@@ -303,7 +303,7 @@ impl Desktop {
                     .child(form)
                     .child(
                         sheet_footer().child(self.cancel_setup(cx)).child(
-                            div().debug_selector(|| "enrollment-next".into()).child(
+                            div().child(
                                 button("setup-next", "Continue")
                                     .primary()
                                     .icon(IconName::ArrowRight)
@@ -351,7 +351,6 @@ impl Desktop {
             let next = button("recorded", "I’ve written them down")
                 .primary()
                 .icon(IconName::Check)
-                .debug_selector(|| "confirm-backup".into())
                 .on_click(cx.listener(|v, _, _, cx| {
                     v.screen = Screen::Confirm;
                     cx.notify();
@@ -395,7 +394,7 @@ impl Desktop {
                 "Confirm and restore",
             )
         };
-        let confirm = div().debug_selector(|| "enroll".into()).child(
+        let confirm = div().child(
             button("enroll", action)
                 .primary()
                 .icon(IconName::Check)
@@ -480,8 +479,7 @@ impl Desktop {
                     .primary()
                     .icon(IconName::Plus)
                     .h(px(38.))
-                    .px_4()
-                    .debug_selector(|| "create-identity".into()),
+                    .px_4(),
             )
             .child(
                 self.nav_button("restore", "Recover from paper", Screen::Restore, cx)
@@ -492,7 +490,7 @@ impl Desktop {
             )
     }
 
-    fn welcome_identity(&self, cx: &Context<Self>) -> Div {
+    fn welcome_identity(&self, cx: &Context<Self>) -> impl IntoElement {
         let title = ink("Create your first identity")
             .text_size(px(26.))
             .line_height(px(32.))
@@ -524,7 +522,8 @@ impl Desktop {
             .gap_0()
             .rounded_xl()
             .overflow_hidden()
-            .debug_selector(|| "identity-welcome".into())
+            .id("identity-welcome")
+            .test_support()
             .child(header)
             .child(
                 v_flex()
@@ -581,10 +580,11 @@ impl Desktop {
             )
     }
 
-    fn active_identity_panel(&self, profile: &Profile, cx: &Context<Self>) -> Div {
+    fn active_identity_panel(&self, profile: &Profile, cx: &Context<Self>) -> impl IntoElement {
         let mut card = self
             .identity_card(profile, cx)
-            .debug_selector(|| "active-identity".into())
+            .id("active-identity")
+            .test_support()
             .child(div().px_5().pb_3().child(self.public_value(
                 "Device code",
                 profile.card.head(),
@@ -686,7 +686,7 @@ impl Desktop {
             return body.child(section().child(ink("Replace exposed recovery words"))
                 .child(note(format!("{} · {}", p.card.state().name, grouped(&old))))
                 .child(note("Retire this identity on this computer, then record fresh words. Keep the old profile to decrypt archives. Tell contacts to retire the old fingerprint and verify your new device code. Anyone who kept the old words and ciphertext can still decrypt that copy."))
-                .child(button("confirm-exposure", action).debug_selector(|| "confirm-exposure".into()).destructive().icon(IconName::TriangleAlert).on_click(cx.listener(move |v, _, w, cx| {
+                .child(button("confirm-exposure", action).destructive().icon(IconName::TriangleAlert).on_click(cx.listener(move |v, _, w, cx| {
                     let result = v.active_profile().and_then(|p| {
                         ensure!(p.card.fingerprint() == old, "Active identity changed");
                         p.retire_exposed_identity()?;
