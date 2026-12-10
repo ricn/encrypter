@@ -4,7 +4,9 @@ Mooseoft is an offline desktop app and CLI for signing, encrypting and recoverin
 
 The GPUI desktop app targets macOS, Windows and Linux. It shares the CLI’s Rust core, local identities, contact pins and file formats. SwiftUI and Jetpack Compose mobile clients are planned. [Client architecture](ARCHITECTURE.md#components)
 
-Use disposable data while evaluating this development build. Independent review and recovery testing are release gates. Live peer-to-peer delivery, device linking and membership rotation are later milestones. [Security review and release evidence](docs/security-review-2026-12-03.md) · [Security status](SECURITY.md)
+Use disposable data while evaluating this development build. Security review and recovery testing are release gates. The published assessment is AI-assisted. Developers can contribute their own model-assisted audits, with the reviewed commit, evidence and limits recorded for each run. [Run or contribute a model-assisted audit](docs/security-audit.md) · [Review and release evidence](docs/security-review-2026-12-03.md) · [Security status](SECURITY.md)
+
+Live peer-to-peer delivery, device linking and membership rotation are later milestones.
 
 Signed files use ML-KEM-1024 with P-384 to protect a fresh 256-bit file key, and AES-256-GCM to encrypt the contents. ML-DSA-87 authenticates identities, contact cards, files and folders. The CLI and desktop app handle the keys inside contact cards. The owner keeps 24 words and confirms a single public fingerprint.
 
