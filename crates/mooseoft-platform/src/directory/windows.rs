@@ -56,6 +56,7 @@ fn win32(ok: i32) -> io::Result<()> {
 fn nt_result(status: NTSTATUS) -> io::Result<()> {
     if status < 0 {
         Err(io::Error::from_raw_os_error(
+            // SAFETY: this conversion takes only the scalar NTSTATUS.
             unsafe { RtlNtStatusToDosError(status) } as i32,
         ))
     } else {
@@ -65,7 +66,8 @@ fn nt_result(status: NTSTATUS) -> io::Result<()> {
 
 fn effective_user(user: &mut SE_TOKEN_USER) -> io::Result<()> {
     let mut returned = 0;
-    // GetCurrentThreadEffectiveToken() is a Windows SDK pseudo-handle macro.
+    // SAFETY: -6 is GetCurrentThreadEffectiveToken(). The aligned SE_TOKEN_USER
+    // output includes storage for its SID and we pass its actual size.
     unsafe {
         win32(GetTokenInformation(
             -6isize as HANDLE,
@@ -100,6 +102,7 @@ pub(crate) fn check_state_access(file: &File, ancestor: bool) -> Result<()> {
         "reparse point in profile path"
     );
     let mut flags = 0;
+    // SAFETY: file owns the live handle, flags is writable, other outputs are optional.
     unsafe {
         win32(GetVolumeInformationByHandleW(
             file.as_raw_handle(),
@@ -122,6 +125,8 @@ pub(crate) fn check_state_access(file: &File, ancestor: bool) -> Result<()> {
     let installer: [u32; 8] = [
         0x0601, 0x05000000, 80, 956008885, 3418522649, 1831038044, 1853292631, 2271478464,
     ];
+    // SAFETY: callers supply SIDs from the live security descriptor. The token SID
+    // points into user, and installer contains a complete aligned six-subauthority SID.
     let trusted = |sid| unsafe {
         EqualSid(sid, user.Anonymous1.User.Sid) != 0
             || IsWellKnownSid(sid, WinBuiltinAdministratorsSid) != 0
@@ -131,6 +136,8 @@ pub(crate) fn check_state_access(file: &File, ancestor: bool) -> Result<()> {
     let mut owner = ptr::null_mut();
     let mut acl = ptr::null_mut();
     let mut descriptor = ptr::null_mut();
+    // SAFETY: file stays open, and the three pointer outputs are writable.
+    // On success owner and acl borrow from descriptor until LocalFree below.
     let code = unsafe {
         GetSecurityInfo(
             file.as_raw_handle(),
@@ -162,11 +169,14 @@ pub(crate) fn check_state_access(file: &File, ancestor: bool) -> Result<()> {
         if !ancestor {
             writes |= FILE_WRITE_DATA | FILE_APPEND_DATA;
         }
+        // SAFETY: GetSecurityInfo succeeded and acl was checked for null above.
         for i in 0..unsafe { (*acl).AceCount } {
             let mut raw = ptr::null_mut();
+            // SAFETY: the index is within the live ACL and raw receives its borrowed entry.
             unsafe {
                 win32(GetAce(acl, i.into(), &mut raw))?;
             }
+            // SAFETY: every ACE returned by GetAce starts with this header.
             let header = unsafe { &*raw.cast::<ACE_HEADER>() };
             if u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0
                 || u32::from(header.AceType) == ACCESS_DENIED_ACE_TYPE
@@ -177,6 +187,7 @@ pub(crate) fn check_state_access(file: &File, ancestor: bool) -> Result<()> {
                 u32::from(header.AceType) == ACCESS_ALLOWED_ACE_TYPE,
                 "unsupported profile ACL entry"
             );
+            // SAFETY: the type check selects ACCESS_ALLOWED_ACE before reading its fields.
             let ace = unsafe { &*raw.cast::<ACCESS_ALLOWED_ACE>() };
             ensure!(
                 ace.Mask & writes == 0 || trusted(ptr::addr_of!(ace.SidStart).cast_mut().cast()),
@@ -185,6 +196,7 @@ pub(crate) fn check_state_access(file: &File, ancestor: bool) -> Result<()> {
         }
         Ok(())
     })();
+    // SAFETY: all borrowed SIDs and entries are out of use. Free the descriptor once.
     unsafe {
         LocalFree(descriptor);
     }
@@ -193,6 +205,7 @@ pub(crate) fn check_state_access(file: &File, ancestor: bool) -> Result<()> {
 
 fn create_private(parent: &Dir, name: &OsStr, kind: u32) -> Result<Stage> {
     let mut flags = 0;
+    // SAFETY: parent keeps the handle open and flags is the sole requested output.
     unsafe {
         win32(GetVolumeInformationByHandleW(
             parent.as_raw_handle(),
@@ -218,8 +231,8 @@ fn create_private(parent: &Dir, name: &OsStr, kind: u32) -> Result<Stage> {
     let acl = acl_storage.as_mut_ptr().cast::<ACL>();
     let mut descriptor = SECURITY_DESCRIPTOR::default();
     let sd = ptr::from_mut(&mut descriptor).cast();
-    // SE_TOKEN_USER includes aligned storage for the SID. All buffers referenced by
-    // this absolute security descriptor remain live through NtCreateFile.
+    // SAFETY: acl_storage is aligned and sized for the header, ACE and maximum SID.
+    // It and the token SID remain live through the use of this absolute descriptor.
     unsafe {
         let sid = user.Anonymous1.User.Sid;
         win32(InitializeAcl(
@@ -265,6 +278,8 @@ fn create_private(parent: &Dir, name: &OsStr, kind: u32) -> Result<Stage> {
     let mut handle = ptr::null_mut();
     // Create and open in a single operation. Denying delete sharing pins the entry
     // even if another account has delete-child rights on the destination parent.
+    // SAFETY: parent, name buffer and descriptor outlive the synchronous call.
+    // Success transfers the new handle into exactly one File.
     unsafe {
         nt_result(NtCreateFile(
             &mut handle,
@@ -333,6 +348,8 @@ fn rename_handle(handle: HANDLE, parent: &Dir, name: &OsStr, replace: bool) -> R
     // provides pointer alignment for the structure.
     let mut buffer = vec![0usize; (length as usize).div_ceil(size_of::<usize>())];
     let raw = buffer.as_mut_ptr().cast::<u8>();
+    // SAFETY: the aligned buffer covers the header and the full UTF-16 name.
+    // The source is disjoint and both allocations outlive the synchronous rename.
     unsafe {
         let info = raw.cast::<FILE_RENAME_INFORMATION>();
         (*info).Anonymous.ReplaceIfExists = replace;
@@ -374,6 +391,7 @@ impl Drop for Stage {
 
 fn delete_handle(handle: HANDLE) {
     let delete = FILE_DISPOSITION_INFORMATION { DeleteFile: true };
+    // SAFETY: Stage keeps the synchronous handle open and delete has the requested layout.
     unsafe {
         NtSetInformationFile(
             handle,
@@ -435,7 +453,8 @@ mod tests {
         let mut owner = ptr::null_mut();
         let mut acl = ptr::null_mut();
         let mut sd = ptr::null_mut();
-        // GetSecurityInfo returns pointers into one LocalAlloc-owned descriptor.
+        // SAFETY: the test keeps the handle open. GetSecurityInfo returns pointers
+        // into one owned descriptor, freed after the final ACE and SID checks.
         unsafe {
             let code = GetSecurityInfo(
                 handle,

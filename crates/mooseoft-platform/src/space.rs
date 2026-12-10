@@ -43,7 +43,8 @@ pub fn disk_space(file: &File) -> io::Result<DiskSpace> {
     };
     let mut info = FILE_FS_FULL_SIZE_INFORMATION::default();
     let mut status_block = IO_STATUS_BLOCK::default();
-    // Mooseoft opens its staging files and directories for synchronous I/O.
+    // SAFETY: the staging handle stays open for this synchronous query. The output
+    // and its byte count match FileFsFullSizeInformation.
     let status = unsafe {
         NtQueryVolumeInformationFile(
             file.as_raw_handle(),
@@ -55,6 +56,7 @@ pub fn disk_space(file: &File) -> io::Result<DiskSpace> {
     };
     if status < 0 {
         return Err(io::Error::from_raw_os_error(
+            // SAFETY: the conversion takes only the scalar NTSTATUS.
             unsafe { RtlNtStatusToDosError(status) } as i32,
         ));
     }

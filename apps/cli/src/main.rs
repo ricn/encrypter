@@ -286,7 +286,7 @@ fn contacts(action: Contact, profile: &Profile) -> Result<()> {
         }
         Contact::Import { file, alias } => {
             let card =
-                profile.import(&app::bounded_read(input(&file)?, 65536)?, alias.as_deref())?;
+                profile.import(&app::read_signed_record(input(&file)?)?, alias.as_deref())?;
             show(&card);
             let book = profile.contacts()?;
             let imported = book
@@ -319,22 +319,17 @@ fn contacts(action: Contact, profile: &Profile) -> Result<()> {
             for (id, c) in book.entries().filter(|(id, c)| {
                 id.starts_with(&prefix) || c.alias.to_lowercase().contains(&query)
             }) {
-                let usable = c.for_encryption().is_ok();
-                if ready && !usable {
+                let issue = c.sending_issue_at(now);
+                if ready && issue.is_some() {
                     continue;
                 }
-                let status = if c.retired() {
-                    "retired identity"
-                } else if c.conflicted() {
-                    "sending paused"
-                } else if !c.pinned() {
-                    "unverified"
-                } else if !c.device_confirmed(now) {
-                    "confirm the device again"
-                } else if usable {
-                    "confirmed"
-                } else {
-                    "update contact card"
+                let status = match issue {
+                    None => "confirmed",
+                    Some(app::ContactIssue::Retired) => "retired identity",
+                    Some(app::ContactIssue::Conflict) => "sending paused",
+                    Some(app::ContactIssue::Unverified) => "unverified",
+                    Some(app::ContactIssue::ConfirmationExpired) => "confirm the device again",
+                    Some(app::ContactIssue::UpdateCard(_)) => "update contact card",
                 };
                 println!("{}  {}  {}", c.alias, id, status);
                 if let Some(at) = c.last_confirmation() {
@@ -493,7 +488,7 @@ fn run(cli: Cli) -> Result<()> {
                         "supply --authority to inspect a policy without selecting an enrolled profile",
                     )?)?,
                 };
-                let bytes = app::bounded_read(input(&source.file)?, 65536)?;
+                let bytes = app::read_signed_record(input(&source.file)?)?;
                 let policy = app::CompanyPolicy::verify_authority(&bytes, &authority)?;
                 writeln!(
                     stdout.lock(),
@@ -504,7 +499,7 @@ fn run(cli: Cli) -> Result<()> {
             Policy::Install { source, review } => {
                 let mut profile = active()?;
                 let authority = policy_authority(source.authority.as_deref(), &profile)?;
-                let bytes = app::bounded_read(input(&source.file)?, 65536)?;
+                let bytes = app::read_signed_record(input(&source.file)?)?;
                 if review {
                     let policy = app::CompanyPolicy::verify_authority(&bytes, &authority)?;
                     terminal::confirm_target(

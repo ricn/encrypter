@@ -61,6 +61,18 @@ fn vault_aad(id: &str) -> Vec<u8> {
 }
 
 impl Protected {
+    /// Tags this build can decode in the local profile's externally tagged credential field.
+    pub fn recognizes_store(tag: &str) -> bool {
+        match tag {
+            "Aes256VaultV1" => true,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            "System" => true,
+            #[cfg(windows)]
+            "Dpapi" => true,
+            _ => false,
+        }
+    }
+
     pub fn is_system_entry(&self) -> bool {
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
@@ -185,7 +197,8 @@ mod dpapi {
         let input = blob(input)?;
         let context = blob(id.as_bytes())?;
         let mut out = CRYPT_INTEGER_BLOB::default();
-        // DPAPI borrows both input blobs and returns one LocalAlloc buffer.
+        // SAFETY: both slices remain live for the call, the blob lengths fit u32,
+        // and out receives the allocation owned by the caller on success.
         let ok = unsafe {
             if seal {
                 CryptProtectData(
@@ -214,6 +227,8 @@ mod dpapi {
             "Windows device protection failed: {}",
             io::Error::last_os_error()
         );
+        // SAFETY: successful DPAPI output owns cbData bytes. Copy and clear them
+        // before LocalFree, handling zero length before forming a Rust slice.
         unsafe {
             if out.cbData == 0 {
                 LocalFree(out.pbData.cast());

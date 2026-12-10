@@ -22,7 +22,7 @@ struct EnrollmentPolicy {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Stored {
+struct Stored<C = Protected> {
     evidence: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     replacement: Option<String>,
@@ -30,7 +30,7 @@ struct Stored {
     company_policy: Option<EnrollmentPolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     self_retirement: Option<Retirement>,
-    credentials: Protected,
+    credentials: C,
 }
 
 impl Stored {
@@ -40,6 +40,16 @@ impl Stored {
         } else {
             PROFILE_V1.encode(self)
         }
+    }
+}
+
+impl<C> Stored<C> {
+    fn check_policy_version(&self, version: u64) -> Result<()> {
+        ensure!(
+            self.company_policy.is_some() == (version == 2),
+            "company policy missing or inconsistent with the profile version"
+        );
+        Ok(())
     }
 
     fn policy(&self) -> Result<Option<CompanyPolicy>> {
@@ -521,24 +531,24 @@ fn read_stored(path: &Path) -> Result<Stored> {
         Err(_) if format.is_retired_profile(&bytes, version) => {
             return Err(UnsupportedLocalFormat::PrototypeProfile.into());
         }
-        Err(error) => {
-            // Distinguish an unsupported credential store from malformed policy or retirement data.
-            #[derive(Deserialize)]
-            struct CredentialField {
-                credentials: serde_json::Value,
+        Err(_) => {
+            // Only a foreign store may use the paper-only fallback. Decode the rest
+            // of the profile normally so a credential error cannot hide policy damage.
+            let raw = format.decode_version::<Stored<serde_json::Value>>(&bytes, version)?;
+            raw.check_policy_version(version)?;
+            raw.policy()?;
+            let tag = match &raw.credentials {
+                serde_json::Value::String(tag) => Some(tag),
+                serde_json::Value::Object(fields) if fields.len() == 1 => fields.keys().next(),
+                _ => None,
+            };
+            if tag.is_some_and(|t| !t.is_empty() && !Protected::recognizes_store(t)) {
+                return Err(UnsupportedCredentials.into());
             }
-            if let Ok(field) = format.decode_version::<CredentialField>(&bytes, version)
-                && serde_json::from_value::<Protected>(field.credentials).is_err()
-            {
-                return Err(error.context(UnsupportedCredentials));
-            }
-            return Err(error);
+            anyhow::bail!("invalid device credential record");
         }
     };
-    ensure!(
-        stored.company_policy.is_some() == (version == 2),
-        "company policy missing or inconsistent with the profile version"
-    );
+    stored.check_policy_version(version)?;
     Ok(stored)
 }
 

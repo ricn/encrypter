@@ -55,31 +55,29 @@ impl Person {
     pub fn load(profile: &Profile) -> Result<Vec<Self>> {
         let book = profile.contacts()?;
         let mut people = Vec::new();
+        let now = core::now()?;
         for (id, c) in book.entries() {
-            let status = if c.retired() {
-                "Retired identity"
-            } else if c.conflicted() {
-                "Sending paused"
-            } else if !c.pinned() {
-                "Needs verification"
-            } else if !c.device_confirmed(core::now()?) {
-                "Confirm device again"
-            } else if c.for_encryption().is_ok() {
-                "Verified"
-            } else {
-                "Update card"
+            let issue = c.sending_issue_at(now);
+            let usable = issue.is_none();
+            let status = match issue {
+                None => "Verified",
+                Some(core::ContactIssue::Retired) => "Retired identity",
+                Some(core::ContactIssue::Conflict) => "Sending paused",
+                Some(core::ContactIssue::Unverified) => "Needs verification",
+                Some(core::ContactIssue::ConfirmationExpired) => "Confirm device again",
+                Some(core::ContactIssue::UpdateCard(_)) => "Update card",
             };
             people.push(Self {
                 name: c.alias.clone(),
                 id: id.clone(),
                 status,
-                usable: status == "Verified",
+                usable,
                 conflict: c.conflicted(),
                 selected_head: c.selected_head().map(str::to_owned),
                 confirmed_at: c.last_confirmation(),
                 recovery_renewal: profile
                     .company_policy()
-                    .filter(|p| p.recipient == *id && status == "Verified")
+                    .filter(|p| p.recipient == *id && usable)
                     .map(|_| c.renew_before())
                     .transpose()?,
                 retired: c.retired(),
@@ -176,7 +174,7 @@ impl Desktop {
             w,
             cx,
             move || {
-                let bytes = core::bounded_read(source.open()?, 65536)?;
+                let bytes = core::read_signed_record(source.open()?)?;
                 let card =
                     profile.import(&bytes, (!alias.trim().is_empty()).then_some(alias.trim()))?;
                 let retired = profile

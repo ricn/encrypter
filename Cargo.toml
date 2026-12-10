@@ -25,7 +25,6 @@ mooseoft-app = { path = "crates/mooseoft-app" }
 secrecy = "0.10.3"
 anyhow = "1"
 bip39 = { version = "2.2", features = ["zeroize"] }
-chrono = { version = "0.4", default-features = false, features = ["std"] }
 ciborium = "0.2"
 clap = { version = "4.5", features = ["derive", "env"] }
 coset = "0.4.2"
@@ -43,4 +42,5 @@ serde_tuple = "1"
 sha2 = "0.10"
 tempfile = "3"
 thiserror = "2"
+time = { version = "0.3.55", default-features = false, features = ["large-dates"] }
 zeroize = { version = "1", features = ["derive"] }

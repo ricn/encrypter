@@ -8,7 +8,6 @@ publish.workspace = true
 [dependencies]
 secrecy.workspace = true
 anyhow.workspace = true
-chrono.workspace = true
 hex.workspace = true
 mooseoft-file.workspace = true
 mooseoft-identity.workspace = true
@@ -17,6 +16,7 @@ serde.workspace = true
 serde_bytes.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+time.workspace = true
 zeroize.workspace = true
 serde_tuple.workspace = true
 

@@ -207,6 +207,10 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --release
 ```
 
+The Rust workflow reports Linux workspace coverage in the Ubuntu job summary. Download `linux-workspace-coverage` from the workflow run and open `index.html` to see which lines the release tests and CLI interoperability checks exercised. Windows and macOS have separate test jobs. For a local report from the Rust tests, install `cargo-llvm-cov` and run `cargo llvm-cov --locked --workspace --release --html`.
+
+The Security workflow checks the locked dependency graph against RustSec on pull requests, pushes to `main`, and weekly. Known vulnerabilities fail the check. To run it locally with `cargo-deny`, use `cargo deny --workspace --locked check advisories --warn unmaintained`. On the public repository, the workflow also runs CodeQL on Rust source and sends findings to GitHub code scanning.
+
 To exercise native credential cleanup, run the following with an unlocked macOS Keychain or an unlocked Linux Secret Service in your D-Bus session. Linux also needs `gdbus`. The test interrupts a disposable enrollment after storing its credentials, checks that only the unpublished entry is removed, then uses the original device to sign and open a file. It removes its test entries on completion.
 
 ```sh

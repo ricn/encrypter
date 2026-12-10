@@ -1080,6 +1080,30 @@ fn recovery_does_not_ignore_invalid_membership_or_replace_a_working_profile() ->
         fs::write(original.path(), serde_json::to_vec(&invalid)?)?;
         assert!(Profile::find_for_recovery(home.path(), &paper.fingerprint()).is_err());
     }
+    let mut invalid = data.clone();
+    for malformed in [
+        serde_json::Value::Null,
+        serde_json::json!({"Aes256VaultV1": "disposable-marker"}),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        serde_json::json!({"System": "disposable-marker"}),
+        #[cfg(windows)]
+        serde_json::json!({"Dpapi": "disposable-marker"}),
+    ] {
+        invalid["data"]["credentials"] = malformed;
+        fs::write(original.path(), serde_json::to_vec(&invalid)?)?;
+        let error = Profile::find_for_recovery(home.path(), &paper.fingerprint())
+            .err()
+            .expect("malformed credentials accepted as an unavailable profile");
+        assert_eq!(format!("{error:#}"), "invalid device credential record");
+    }
+
+    // A foreign backend permits paper recovery only when the rest of the profile parses.
+    invalid["data"]["credentials"] = serde_json::json!({"OtherDeviceStore": []});
+    fs::write(original.path(), serde_json::to_vec(&invalid)?)?;
+    assert!(Profile::find_for_recovery(home.path(), &paper.fingerprint())?.is_none());
+    invalid["version"] = 2.into();
+    fs::write(original.path(), serde_json::to_vec(&invalid)?)?;
+    assert!(Profile::find_for_recovery(home.path(), &paper.fingerprint()).is_err());
     Ok(())
 }
 

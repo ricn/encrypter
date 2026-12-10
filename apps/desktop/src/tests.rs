@@ -147,7 +147,8 @@ fn signed_fixture_requires_review_and_exports_the_checked_bytes(cx: &mut TestApp
     let paper = Recovery::from_paper(&format!("{}art", "abandon ".repeat(23))).unwrap();
     let profile = dir.path().join(format!("{}.profile", paper.fingerprint()));
     let unavailable = br#"{"format":"mooseoft.profile","version":1,"data":{"evidence":"00","credentials":{"Vault":[]}}}"#;
-    fs::write(&profile, unavailable).unwrap();
+    let damaged = br#"{"format":"mooseoft.profile","version":1,"data":{"evidence":"00","credentials":{"Aes256VaultV1":"disposable-marker"}}}"#;
+    fs::write(&profile, damaged).unwrap();
     let input = dir.path().join("received file.moose");
     fs::write(
         &input,
@@ -170,6 +171,19 @@ fn signed_fixture_requires_review_and_exports_the_checked_bytes(cx: &mut TestApp
         })
     });
     cx.run_until_parked();
+    paste_words(&view, cx, 0, &format!("{}art", "abandon ".repeat(23)));
+    click(cx, "run-file");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.staged.is_none() && v.screen != Screen::Review);
+        let error = v.error.as_deref().unwrap();
+        assert!(
+            error.contains("invalid device credential record")
+                && !error.contains("disposable-marker")
+        );
+    });
+    assert!(!out.exists());
+    fs::write(&profile, unavailable).unwrap();
     paste_words(&view, cx, 0, &format!("{}art", "abandon ".repeat(23)));
     click(cx, "run-file");
     cx.update(|_, cx| {

@@ -113,6 +113,14 @@ fn signed_policy_pins_authority_and_recipient_and_survives_restart() -> Result<(
         Retirement::LostDevice,
     )?;
     assert!(protect(&alice, &device, &[]).is_err());
+
+    let mut stored: serde_json::Value = serde_json::from_slice(&fs::read(alice.path())?)?;
+    stored["data"]["credentials"] = "OtherNativeStore".into();
+    fs::write(alice.path(), serde_json::to_vec(&stored)?)?;
+    assert!(Profile::find_for_recovery(home.path(), &sender.fingerprint())?.is_none());
+    stored["data"]["company_policy"]["revision"] = 1.into();
+    fs::write(alice.path(), serde_json::to_vec(&stored)?)?;
+    assert!(Profile::find_for_recovery(home.path(), &sender.fingerprint()).is_err());
     Ok(())
 }
 

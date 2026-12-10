@@ -207,7 +207,7 @@ impl Desktop {
             w,
             cx,
             move || {
-                let bytes = core::bounded_read(File::open(path)?, 65536)?;
+                let bytes = core::read_signed_record(File::open(path)?)?;
                 let policy = CompanyPolicy::verify_authority(&bytes, &authority)?;
                 Ok((bytes, policy))
             },

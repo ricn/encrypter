@@ -18,7 +18,7 @@ pub fn bounded_read(mut input: impl Read, limit: usize) -> Result<Vec<u8>> {
     let mut data = Vec::new();
     input
         .by_ref()
-        .take(limit as u64 + 1)
+        .take((limit as u64).saturating_add(1))
         .read_to_end(&mut data)?;
     ensure!(data.len() <= limit, "input exceeds size limit");
     Ok(data)
@@ -47,6 +47,17 @@ pub fn private_stage() -> Result<File> {
 mod tests {
     use super::*;
     use std::thread;
+
+    #[test]
+    fn bounded_reads_accept_exact_limits_and_stop_at_the_first_excess_byte() -> Result<()> {
+        assert_eq!(bounded_read(&b"abc"[..], usize::MAX)?, b"abc");
+        assert_eq!(bounded_read(&b"abc"[..], 3)?, b"abc");
+        assert!(bounded_read(std::io::empty(), 0)?.is_empty());
+        let mut input = &b"abcde"[..];
+        assert!(bounded_read(&mut input, 3).is_err());
+        assert_eq!(input, b"e");
+        Ok(())
+    }
 
     #[test]
     fn folder_publication_cleans_up_and_respects_a_concurrent_destination() -> Result<()> {

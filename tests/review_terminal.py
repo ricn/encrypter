@@ -323,6 +323,8 @@ def check_exposed_words(binary, directory, fixture):
     retire = observer + ["contact", "retire", "Client"]
     root_prompt = b"Permanently retire this entire fingerprint? Type yes: "
     run_prompted(retire + ["--exposed-words"], [(root_prompt, b"yes")])
+    assert b"retired identity" in subprocess.check_output(observer + ["contact", "list", "Client"])
+    assert not subprocess.check_output(observer + ["contact", "list", "Client", "--ready"])
     fresh_cli = cli + ["--identity", fresh]
     new_card = home / "replacement.contact"
     run_prompted(fresh_cli + ["contact", "export", "--out", new_card], [(b"Vault passphrase: ", passphrase)])
@@ -335,6 +337,18 @@ def check_exposed_words(binary, directory, fixture):
     for cmd, question in [(retire, b"Permanently retire this lost device? Type yes: "),
                           (retire + ["--exposed-words"], root_prompt)]:
         run_prompted(cmd, [(question, decline_retirement)], expected_status=1, redirect_stderr=True)
+
+    # A restored contact book may contain two active identities with the same name.
+    subprocess.run(observer + ["contact", "verify", fresh, "--device-code", new_device],
+                   check=True, capture_output=True)
+    book_path, = (home / "observer").glob("*.contacts")
+    book = json.loads(book_path.read_bytes())
+    book["data"]["device-confirmations.v1"][old]["retired"] = False
+    book_path.write_text(json.dumps(book))
+    preview = observer + ["encrypt", fixture / "packages/message.txt", "--preview", "--to"]
+    ambiguous = subprocess.run(preview + ["Client"], capture_output=True)
+    assert ambiguous.returncode == 1 and not ambiguous.stdout and b"use the full fingerprint" in ambiguous.stderr
+    assert fresh.encode() in subprocess.check_output(preview + [fresh])
 
 
 def cli_device_code(cli):
@@ -388,6 +402,16 @@ def check_recovery_confirmation(binary, directory, fixture):
     assert b"new profile folder" in output
     check_export(binary, home, fixture, b"yes")
     assert profile.read_bytes() == original
+
+    damaged = json.loads(original)
+    damaged["data"]["credentials"] = {"Aes256VaultV1": "disposable-marker"}
+    profile.write_text(json.dumps(damaged))
+    with tempfile.TemporaryFile() as plain:
+        result = run_prompted(cli + ["decrypt", fixture / "packages/signed-v1.moose",
+                                     "--recovery", "--review", "--out", "-"],
+                              [paper], expected_status=1, stdout=plain)
+        assert b"invalid device credential record" in result and b"disposable-marker" not in result
+        assert os.fstat(plain.fileno()).st_size == 0
 
     def check_paper(prompt):
         assert fingerprint.encode() in prompt.replace(b" ", b""), prompt

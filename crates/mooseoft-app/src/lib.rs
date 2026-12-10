@@ -20,6 +20,11 @@ pub use secrecy::SecretString;
 use anyhow::Result;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Read a contact card or company policy within the signed format's wire limit.
+pub fn read_signed_record(input: impl std::io::Read) -> Result<Vec<u8>> {
+    bounded_read(input, mooseoft_identity::signed::MAX_RECORD)
+}
+
 pub fn now() -> Result<u64> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
 }

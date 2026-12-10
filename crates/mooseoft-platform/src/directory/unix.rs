@@ -31,7 +31,7 @@ fn no_extended_acl(dir: &Dir) -> Result<bool> {
         fn acl_get_fd(fd: c_int) -> *mut c_void;
         fn acl_free(acl: *mut c_void) -> c_int;
     }
-    // acl_get_fd returns an owned ACL or ENOENT when FILESEC_ACL is absent.
+    // SAFETY: dir keeps the fd open. Success transfers ownership of one ACL.
     let acl = unsafe { acl_get_fd(dir.as_raw_fd()) };
     if acl.is_null() {
         let error = io::Error::last_os_error();
@@ -40,6 +40,7 @@ fn no_extended_acl(dir: &Dir) -> Result<bool> {
         }
         return Err(error.into());
     }
+    // SAFETY: acl is the non-null allocation returned above.
     unsafe { acl_free(acl) };
     Ok(false)
 }

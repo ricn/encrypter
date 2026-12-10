@@ -117,6 +117,37 @@ pub struct DeviceConfirmationRequired {
     reason: &'static str,
 }
 
+/// Why an address-book entry cannot be selected for a new encrypted file.
+#[derive(Debug)]
+pub enum ContactIssue {
+    Retired,
+    Conflict,
+    Unverified,
+    ConfirmationExpired,
+    UpdateCard(anyhow::Error),
+}
+
+impl ContactIssue {
+    fn into_error(self, alias: &str) -> anyhow::Error {
+        let reason = match self {
+            Self::Retired => {
+                return anyhow::anyhow!(
+                    "this identity was retired after exposure; verify a fresh identity"
+                );
+            }
+            Self::Conflict => "contact has conflicting membership; verify the precise branch",
+            Self::Unverified => "confirm the device code with this contact before encryption",
+            Self::ConfirmationExpired => "confirm the current device code with the owner again",
+            Self::UpdateCard(error) => return error,
+        };
+        DeviceConfirmationRequired {
+            alias: alias.into(),
+            reason,
+        }
+        .into()
+    }
+}
+
 impl Contact {
     fn new(alias: &str, selected: &str, pinned: bool) -> Self {
         Self {
@@ -167,9 +198,14 @@ impl Contact {
             .confirmed_at
             .context("confirm the recovery device first")?;
         let deadline = expires.min(confirmed.saturating_add(VALIDITY));
-        let utc = chrono::DateTime::from_timestamp(deadline.try_into()?, 0)
+        let utc = time::UtcDateTime::from_unix_timestamp(deadline.try_into()?)
             .context("invalid contact expiry")?;
-        Ok(utc.format("%Y-%m-%d %H:%M UTC").to_string())
+        Ok(format!(
+            "{} {:02}:{:02} UTC",
+            utc.date(),
+            utc.hour(),
+            utc.minute()
+        ))
     }
     pub fn snapshot(&self) -> Result<(Card, u64)> {
         let head = self
@@ -185,36 +221,38 @@ impl Contact {
         Ok((card, expiry))
     }
     pub fn for_encryption(&self) -> Result<Card> {
-        let at = now()?;
-        ensure!(
-            !self.retired,
-            "this identity was retired after exposure; verify a fresh identity"
-        );
-        let needs_confirmation = |reason| DeviceConfirmationRequired {
-            alias: self.alias.clone(),
-            reason,
-        };
-        ensure!(
-            !self.conflicted,
-            needs_confirmation("contact has conflicting membership; verify the precise branch")
-        );
-        ensure!(
-            self.pinned,
-            needs_confirmation("confirm the device code with this contact before encryption")
-        );
-        ensure!(
-            self.device_confirmed(at),
-            needs_confirmation("confirm the current device code with the owner again")
-        );
-        let (card, expires) = self.snapshot()?;
-        ensure!(
-            !self.device_retired(card.head()),
-            "this device was reported lost"
-        );
-        ensure!(
-            Self::is_fresh(expires, at),
-            "contact needs updating; import a fresh contact card"
-        );
+        self.encryption_card_at(now()?)
+            .map_err(|issue| issue.into_error(&self.alias))
+    }
+
+    pub fn sending_issue_at(&self, at: u64) -> Option<ContactIssue> {
+        self.encryption_card_at(at).err()
+    }
+
+    fn encryption_card_at(&self, at: u64) -> Result<Card, ContactIssue> {
+        if self.retired {
+            return Err(ContactIssue::Retired);
+        }
+        if self.conflicted {
+            return Err(ContactIssue::Conflict);
+        }
+        if !self.pinned {
+            return Err(ContactIssue::Unverified);
+        }
+        if !self.device_confirmed(at) {
+            return Err(ContactIssue::ConfirmationExpired);
+        }
+        let (card, expires) = self.snapshot().map_err(ContactIssue::UpdateCard)?;
+        if self.device_retired(card.head()) {
+            return Err(ContactIssue::UpdateCard(anyhow::anyhow!(
+                "this device was reported lost"
+            )));
+        }
+        if !Self::is_fresh(expires, at) {
+            return Err(ContactIssue::UpdateCard(anyhow::anyhow!(
+                "contact needs updating; import a fresh contact card"
+            )));
+        }
         Ok(card)
     }
 }
@@ -244,6 +282,12 @@ impl Contacts {
     pub fn by_root(&self, id: &str) -> Option<&Contact> {
         self.0.get(id)
     }
+    fn active_aliases<'a>(&'a self, name: &str) -> impl Iterator<Item = (&'a String, &'a Contact)> {
+        self.0
+            .iter()
+            .filter(move |(_, c)| c.alias == name && !c.retired)
+    }
+
     pub fn resolve(&self, who: &str) -> Result<(&String, &Contact)> {
         if let Ok(id) = parse_fingerprint(who) {
             return self
@@ -251,10 +295,13 @@ impl Contacts {
                 .get_key_value(&id)
                 .context("contact fingerprint not found");
         }
-        self.0
-            .iter()
-            .find(|(_, c)| c.alias == who && !c.retired)
-            .context("contact not found")
+        let mut matches = self.active_aliases(who);
+        let contact = matches.next().context("contact not found")?;
+        ensure!(
+            matches.next().is_none(),
+            "multiple contacts have this name; use the full fingerprint"
+        );
+        Ok(contact)
     }
 }
 
@@ -496,7 +543,7 @@ impl Profile {
                 let name = intro.alias.unwrap_or(&card.state().name);
                 check_name(name)?;
                 ensure!(
-                    parse_fingerprint(name).is_err() && book.resolve(name).is_err(),
+                    parse_fingerprint(name).is_err() && book.active_aliases(name).next().is_none(),
                     "contact name already used or ambiguous; supply --as"
                 );
                 Contact::new(name, head, false)
@@ -709,6 +756,30 @@ mod tests {
     }
 
     #[test]
+    fn ambiguous_active_alias_requires_a_fingerprint() -> Result<()> {
+        let mut book = Contacts::default();
+        let first = "a".repeat(64);
+        let second = "b".repeat(64);
+        for id in [&first, &second] {
+            book.0.insert(id.clone(), Contact::new("Office", id, true));
+        }
+        assert!(book.resolve("Office").is_err());
+        assert_eq!(book.resolve(&second)?.0, &second);
+
+        let home = tempdir()?;
+        let (local, _) = create(home.path(), "Local", &Recovery::derive(&new_phrase()?)?)?;
+        let (peer, device) = create(home.path(), "Peer", &Recovery::derive(&new_phrase()?)?)?;
+        local.save_contact_state(&book)?;
+        let introduction = peer.introduction(&device)?;
+        assert!(local.import(&introduction, Some("Office")).is_err());
+        local.import(&introduction, Some("New Office"))?;
+
+        book.0.get_mut(&first).unwrap().retired = true;
+        assert_eq!(book.resolve("Office")?.0, &second);
+        Ok(())
+    }
+
+    #[test]
     fn only_independent_confirmation_extends_the_device_deadline() -> Result<()> {
         let home = tempdir()?;
         let (alice, _) = create(home.path(), "Alice", &Recovery::derive(&new_phrase()?)?)?;
@@ -724,6 +795,10 @@ mod tests {
             &device.signer()?,
         )?;
         alice.import(&intro, None)?;
+        assert!(matches!(
+            alice.contacts()?.resolve("Bob")?.1.sending_issue_at(issued),
+            Some(ContactIssue::Unverified)
+        ));
         alice.confirm_device("Bob", bob.card.head())?;
         assert!(
             alice
@@ -748,6 +823,31 @@ mod tests {
         )?;
         let mut book = alice.contacts()?;
         let peer = book.0.get_mut(bob.card.fingerprint()).unwrap();
+        // The confirmation deadline is earlier than the signed card expiry.
+        peer.confirmed_at = Some(3_661);
+        assert_eq!(peer.renew_before()?, "1970-01-31 01:01 UTC");
+        peer.confirmed_at = Some(issued);
+        assert!(peer.sending_issue_at(issued + VALIDITY - 1).is_none());
+        assert!(matches!(
+            peer.sending_issue_at(issued + VALIDITY),
+            Some(ContactIssue::ConfirmationExpired)
+        ));
+        // Confirming again extends the device check, but the original card still expires.
+        peer.confirmed_at = Some(issued + 1);
+        assert!(matches!(
+            peer.sending_issue_at(issued + VALIDITY),
+            Some(ContactIssue::UpdateCard(_))
+        ));
+        // A retained confirmation cannot reactivate a device listed as lost.
+        peer.retired_heads.insert(bob.card.head().to_owned());
+        assert_eq!(
+            peer.for_encryption()
+                .err()
+                .context("lost device accepted")?
+                .to_string(),
+            "this device was reported lost"
+        );
+        peer.retired_heads.remove(bob.card.head());
         peer.confirmed_at = Some(issued - VALIDITY);
         assert!(peer.device_confirmed(issued - 1));
         assert!(!peer.device_confirmed(issued));
