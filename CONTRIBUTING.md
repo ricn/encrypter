@@ -40,6 +40,24 @@ For changes to signed records, encrypted streams or recovery derivation, also ru
 
 **Dependencies.** When changing a dependency or the lockfile, run `cargo deny --workspace --locked check advisories --warn unmaintained` with `cargo-deny` installed. The Security workflow also runs this scan on pull requests, pushes to `main`, and weekly. Its CodeQL job runs when the repository is public. [Security workflow](.github/workflows/security.yml)
 
+### Scan for committed secrets
+
+The Secret scan workflow checks Git history on pushes and pull requests. It uses Gitleaks’ default credential rules and checks for Mooseoft recovery words in `v1:` phrases, standalone 24-word lines, and numbered CLI paper backups. To run it locally, install the Gitleaks version pinned in the workflow and run this from a full clone. [Secret scan workflow](.github/workflows/secret-scan.yml) · [Project rules](.gitleaks.toml)
+
+```sh
+gitleaks git --redact=100 --log-opts='--all --full-history --diff-merges=first-parent' .
+```
+
+Before making the repository public, scan a fresh mirror to include all branches, tags and pull-request refs advertised by GitHub. These commands use the rules in your current checkout and work on macOS and Linux.
+
+```sh
+audit_dir=$(mktemp -d)
+git clone --mirror "$(git remote get-url origin)" "$audit_dir/repository.git"
+gitleaks git --config .gitleaks.toml --redact=100 --log-opts='--all --full-history --diff-merges=first-parent' "$audit_dir/repository.git"
+```
+
+Gitleaks scans Git text patches. Review recordings and binary fixtures separately. If a finding could be a live credential or a real paper backup, share its location privately and keep the value out of issues and logs. [Private reporting](SECURITY.md#reporting-a-vulnerability)
+
 ### Measure coverage
 
 Aim for at least 90% line coverage on changed executable Rust code. Exercise both outcomes of authorization decisions. For the Linux CI report, download the `linux-workspace-coverage` artifact and open `index.html`.
