@@ -38,6 +38,14 @@ jobs:
         env:
           MOOSEOFT_TEST_CLI: ${{ github.workspace }}/target/release/mooseoft
       - run: ./target/release/mooseoft --help
+      - name: Verify the macOS bundle and license notices
+        if: runner.os == 'macOS'
+        run: |
+          bundle=$(apps/desktop/bundle-macos.sh)
+          for notice in LICENSE apps/desktop/assets/DM-Sans-LICENSE.txt apps/desktop/assets/Lucide-LICENSE.txt; do
+            cmp "$notice" "$bundle/Contents/Resources/${notice##*/}"
+          done
+          codesign --verify --strict "$bundle"
       - name: Verify terminal approval with redirected output
         if: runner.os != 'Windows'
         run: python3 tests/review_terminal.py target/release/mooseoft

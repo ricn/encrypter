@@ -20,5 +20,6 @@ plutil -insert CFBundleShortVersionString -string "$version" "$bundle/Info.plist
 plutil -insert CFBundleVersion -string "$MOOSEOFT_BUILD_NUMBER" "$bundle/Info.plist"
 cp "$out/mooseoft-desktop" "$bundle/MacOS/Mooseoft Encrypter"
 cp apps/desktop/assets/Mooseoft.icns "$bundle/Resources/"
+install -m 644 LICENSE apps/desktop/assets/DM-Sans-LICENSE.txt apps/desktop/assets/Lucide-LICENSE.txt "$bundle/Resources/"
 codesign --force --sign - "$bundle/.."
 printf '%s\n' "$out/Mooseoft Encrypter.app"

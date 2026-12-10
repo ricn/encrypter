@@ -191,3 +191,9 @@ After encryption the CLI reports the destination and who can open the copy, incl
 ## Workspace and verification
 
 To work on the CLI, desktop app or shared crates, start with the contributor guide. It covers the first test, the full release suite, code coverage and native credential checks. [Contributing](CONTRIBUTING.md) · [Workspace architecture](ARCHITECTURE.md#components)
+
+## License
+
+Mooseoft’s own code is licensed under the Apache License, Version 2.0. The vendored `rpassword` patch carries its upstream Apache-2.0 license. [Project license](LICENSE) · [rpassword license](compat/rpassword/LICENSE-APACHE)
+
+The desktop app embeds DM Sans under the SIL Open Font License 1.1 and uses Lucide icons from `gpui-kit-assets`. The Lucide notice includes the MIT terms for icons derived from Feather. The macOS app includes the project license and both asset notices in `Contents/Resources`. [DM Sans notice](apps/desktop/assets/DM-Sans-LICENSE.txt) · [Lucide and Feather notices](apps/desktop/assets/Lucide-LICENSE.txt)
