@@ -190,31 +190,4 @@ After encryption the CLI reports the destination and who can open the copy, incl
 
 ## Workspace and verification
 
-To stamp both clients with a release build number, set `MOOSEOFT_BUILD_NUMBER` when building the workspace. CI uses its workflow run number and attempt, for example `42.1`. Local builds use the Unix time when Cargo generates the build details, or `SOURCE_DATE_EPOCH` when supplied for reproducible builds. The macOS bundler also writes the version and build number into Finder’s Get Info panel.
-
-| Package | Responsibility |
-| --- | --- |
-| `mooseoft-identity` | Recovery derivation, device credentials, membership proofs and signed records |
-| `mooseoft-file` | Signed encryption, framing, digest and signature checks |
-| `mooseoft-platform` | Device stores, headless vault, staging and conditional file publication |
-| `mooseoft-app` | Profile selection, contact trust, recipient resolution, export policy and recovery |
-| `apps/desktop` | GPUI file desk, onboarding, contact verification and interactive sender review |
-| `apps/cli` | Command parsing, private prompts, streams and terminal output |
-
-```sh
-cargo fmt --all --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace --release
-```
-
-The Rust workflow reports Linux workspace coverage in the Ubuntu job summary. Download `linux-workspace-coverage` from the workflow run and open `index.html` to see which lines the release tests and CLI interoperability checks exercised. Windows and macOS have separate test jobs. For a local report from the Rust tests, install `cargo-llvm-cov` and run `cargo llvm-cov --locked --workspace --release --html`.
-
-The Security workflow checks the locked dependency graph against RustSec on pull requests, pushes to `main`, and weekly. Known vulnerabilities fail the check. To run it locally with `cargo-deny`, use `cargo deny --workspace --locked check advisories --warn unmaintained`. On the public repository, the workflow also runs CodeQL on Rust source and sends findings to GitHub code scanning.
-
-To exercise native credential cleanup, run the following with an unlocked macOS Keychain or an unlocked Linux Secret Service in your D-Bus session. Linux also needs `gdbus`. The test interrupts a disposable enrollment after storing its credentials, checks that only the unpublished entry is removed, then uses the original device to sign and open a file. It removes its test entries on completion.
-
-```sh
-cargo test --locked --release -p mooseoft-app --lib profile::native_tests::unpublished_native_enrollments_are_reconciled -- --ignored --exact --nocapture
-```
-
-The tests cover the published recovery vector, signed file and collection fixtures, duplicate enrollment, unknown versions and paper recovery. An independent test derives the ML-DSA root, checks contact and archive signatures, and exchanges encrypted streams with Tink. CI runs the workspace tests on macOS, Windows and Linux. [Identity profile](docs/formats/identity-v1.md) · [Signed package](docs/formats/package-v1.md) · [Threat model](docs/threat-model.md)
+To work on the CLI, desktop app or shared crates, start with the contributor guide. It covers the first test, the full release suite, code coverage and native credential checks. [Contributing](CONTRIBUTING.md) · [Workspace architecture](ARCHITECTURE.md#components)

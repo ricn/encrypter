@@ -43,6 +43,6 @@ cargo build --locked --release --workspace
 cargo test --locked --workspace --release
 ```
 
-For CLI/Desktop exchange tests, set `MOOSEOFT_TEST_CLI` to the absolute path of the just-built CLI before running the suite. For terminal approval, format interoperability, or native credential changes, follow the corresponding [CI steps](.github/workflows/rust.yml) and [native-store test instructions](README.md#workspace-and-verification). Check dependency changes with `cargo deny --workspace --locked check advisories --warn unmaintained`.
+For CLI/Desktop exchange tests, set `MOOSEOFT_TEST_CLI` to the absolute path of the just-built CLI before running the suite. For terminal approval, format interoperability, or native credential changes, follow the corresponding [CI steps](.github/workflows/rust.yml) and [native-store test instructions](CONTRIBUTING.md#native-credential-cleanup). Check dependency changes with `cargo deny --workspace --locked check advisories --warn unmaintained`.
 
 Aim for **at least 90% line coverage on new or changed executable Rust code**. Exercise both outcomes of every changed authorization or integrity decision. Compare the diff with the line-by-line report from `cargo llvm-cov --locked --workspace --release --html` or Linux CI. For OS-specific changes, verify the behavior on the affected OS. In the handoff, name the checks run and any meaningful paths still untested. Follow the [security reporting policy](SECURITY.md#reporting-a-vulnerability) for vulnerability details.
