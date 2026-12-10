@@ -34,11 +34,36 @@ cargo test --locked --release --workspace
 python3 tests/review_terminal.py "$MOOSEOFT_TEST_CLI"
 ```
 
-On Windows, run `cargo test --locked --release --workspace` after the build. For changes to signed records, encrypted streams or recovery derivation, also run the independent interoperability check with the pinned Python dependencies in CI. It verifies signatures and exchanges encrypted streams with Tink. [Interoperability check](tests/signature_interop.py) · [CI setup and commands](.github/workflows/rust.yml)
+On Windows, run `cargo test --locked --release --workspace` after the build. The Python terminal and CLI/desktop exchange checks run on macOS and Linux.
 
-**Coverage.** Aim for at least 90% line coverage on changed executable Rust code. Exercise both outcomes of authorization decisions. With `cargo-llvm-cov` installed, run `cargo llvm-cov --locked --workspace --release --html` for a local Rust test report. Linux CI includes terminal and interoperability checks in its report. Download the `linux-workspace-coverage` artifact and open `index.html`.
+For changes to signed records, encrypted streams or recovery derivation, also run the independent Python interoperability check. It verifies signatures and exchanges encrypted streams with Tink. The script uses Unix terminal APIs. Windows contributors can use the Linux CI job or build and test the Linux CLI inside WSL. [Interoperability check](tests/signature_interop.py) · [CI setup and pinned Python dependencies](.github/workflows/rust.yml)
 
 **Dependencies.** When changing a dependency or the lockfile, run `cargo deny --workspace --locked check advisories --warn unmaintained` with `cargo-deny` installed. The Security workflow also runs this scan on pull requests, pushes to `main`, and weekly. Its CodeQL job runs when the repository is public. [Security workflow](.github/workflows/security.yml)
+
+### Measure coverage
+
+Aim for at least 90% line coverage on changed executable Rust code. Exercise both outcomes of authorization decisions. For the Linux CI report, download the `linux-workspace-coverage` artifact and open `index.html`.
+
+To collect the same tests locally on macOS or Linux, install `cargo-llvm-cov` and activate a Python environment with the interoperability test’s dependencies (`cryptography`, `cbor2` and `tink`) at the versions pinned in the Rust workflow. Run this block from the repository root. The dedicated build directory keeps the instrumented CLI and its coverage data together. [CI tool versions](.github/workflows/rust.yml)
+
+```sh
+(
+  set -e
+  export CARGO_TARGET_DIR="$PWD/target/instrumented"
+  rustup component add llvm-tools-preview
+  coverage_env=$(cargo llvm-cov show-env --sh)
+  eval "$coverage_env"
+  cargo llvm-cov clean --locked --workspace
+  cargo build --locked --release --workspace
+  export MOOSEOFT_TEST_CLI="$CARGO_TARGET_DIR/release/mooseoft"
+  cargo test --locked --release --workspace
+  python3 -B tests/review_terminal.py "$MOOSEOFT_TEST_CLI"
+  python3 -B tests/signature_interop.py "$MOOSEOFT_TEST_CLI"
+  cargo llvm-cov report --workspace --release --html --output-dir target/coverage
+)
+```
+
+Open `target/coverage/html/index.html` to see which lines the Rust tests, CLI/desktop exchanges and Python checks exercised.
 
 ### Native credential cleanup
 

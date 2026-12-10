@@ -114,6 +114,7 @@ pub struct Contact {
 #[error("{alias}: {reason}")]
 pub struct DeviceConfirmationRequired {
     pub alias: String,
+    pub verification_target: String,
     reason: &'static str,
 }
 
@@ -128,7 +129,7 @@ pub enum ContactIssue {
 }
 
 impl ContactIssue {
-    fn into_error(self, alias: &str) -> anyhow::Error {
+    fn into_error(self, alias: &str, selector: &str) -> anyhow::Error {
         let reason = match self {
             Self::Retired => {
                 return anyhow::anyhow!(
@@ -142,6 +143,8 @@ impl ContactIssue {
         };
         DeviceConfirmationRequired {
             alias: alias.into(),
+            verification_target: parse_fingerprint(selector)
+                .unwrap_or_else(|_| selector.to_owned()),
             reason,
         }
         .into()
@@ -221,8 +224,12 @@ impl Contact {
         Ok((card, expiry))
     }
     pub fn for_encryption(&self) -> Result<Card> {
+        self.for_encryption_with_selector(&self.alias)
+    }
+
+    pub(crate) fn for_encryption_with_selector(&self, selector: &str) -> Result<Card> {
         self.encryption_card_at(now()?)
-            .map_err(|issue| issue.into_error(&self.alias))
+            .map_err(|issue| issue.into_error(&self.alias, selector))
     }
 
     pub fn sending_issue_at(&self, at: u64) -> Option<ContactIssue> {
@@ -302,6 +309,13 @@ impl Contacts {
             "multiple contacts have this name; use the full fingerprint"
         );
         Ok(contact)
+    }
+
+    pub(crate) fn recipient_card(&self, who: &str) -> Result<Card> {
+        let (root, contact) = self.resolve(who)?;
+        let card = contact.for_encryption_with_selector(who)?;
+        ensure!(root == card.fingerprint(), "contact fingerprint mismatch");
+        Ok(card)
     }
 }
 

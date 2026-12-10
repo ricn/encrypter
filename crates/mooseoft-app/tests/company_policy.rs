@@ -87,7 +87,10 @@ fn signed_policy_pins_authority_and_recipient_and_survives_restart() -> Result<(
     contacts["data"]["device-confirmations.v1"][vault.card.fingerprint()]["confirmed_at"] =
         0.into();
     fs::write(&contacts_path, serde_json::to_vec(&contacts)?)?;
-    assert!(protect(&alice, &device, &[]).is_err());
+    let error = protect(&alice, &device, &[]).unwrap_err();
+    let confirmation = error.downcast_ref::<DeviceConfirmationRequired>().unwrap();
+    assert_eq!(confirmation.alias, "Vault");
+    assert_eq!(confirmation.verification_target, vault.card.fingerprint());
     alice.confirm_device("Vault", vault.card.head())?;
     trust(&alice, &bob)?;
     let shared = protect(&alice, &device, &["Bob".into()])?;

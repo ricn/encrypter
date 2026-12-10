@@ -339,8 +339,6 @@ def check_exposed_words(binary, directory, fixture):
         run_prompted(cmd, [(question, decline_retirement)], expected_status=1, redirect_stderr=True)
 
     # A restored contact book may contain two active identities with the same name.
-    subprocess.run(observer + ["contact", "verify", fresh, "--device-code", new_device],
-                   check=True, capture_output=True)
     book_path, = (home / "observer").glob("*.contacts")
     book = json.loads(book_path.read_bytes())
     book["data"]["device-confirmations.v1"][old]["retired"] = False
@@ -348,6 +346,12 @@ def check_exposed_words(binary, directory, fixture):
     preview = observer + ["encrypt", fixture / "packages/message.txt", "--preview", "--to"]
     ambiguous = subprocess.run(preview + ["Client"], capture_output=True)
     assert ambiguous.returncode == 1 and not ambiguous.stdout and b"use the full fingerprint" in ambiguous.stderr
+    grouped = " ".join(fresh[i:i + 4].upper() for i in range(0, len(fresh), 4))
+    blocked = subprocess.run(preview + [grouped], capture_output=True)
+    assert blocked.returncode == 1 and not blocked.stdout
+    assert f'mooseoft contact verify -- "{fresh}"'.encode() in blocked.stderr, blocked.stderr
+    run_prompted(observer + ["contact", "verify", "--", fresh],
+                 [(b"device code from the owner over an independent channel: ", new_device)])
     assert fresh.encode() in subprocess.check_output(preview + [fresh])
 
 

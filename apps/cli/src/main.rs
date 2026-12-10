@@ -612,11 +612,11 @@ fn main() -> ExitCode {
         Err(e) => {
             eprintln!("mooseoft: {e:#}");
             if let Some(contact) = e.downcast_ref::<app::DeviceConfirmationRequired>()
-                && app::check_name(&contact.alias).is_ok()
+                && app::check_name(&contact.verification_target).is_ok()
             {
                 eprintln!(
                     "Ask the owner for their current device code over an independent channel. Keep the same --home and --identity options when running `mooseoft contact verify -- \"{}\"`.",
-                    contact.alias
+                    contact.verification_target
                 );
             }
             ExitCode::from(match e.downcast_ref::<app::FileError>() {
