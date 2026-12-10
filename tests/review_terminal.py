@@ -56,8 +56,12 @@ def check_export(binary, home, fixture, answer):
                 prompt = read_terminal(terminal, b"Type yes to proceed: ")
                 assert b"ML-KEM-1024 + P-384 / AES-256-GCM" in prompt
                 assert b"historical device status uncertain" in prompt
-                sender = re.search(rb"Sender fingerprint  [0-9a-f]{4}(?: [0-9a-f]{4}){15}\b", prompt)
-                assert sender and sender.group() in os.pread(log.fileno(), 8192, 0)
+                assert re.search(rb"Sender fingerprint  [0-9a-f]{4}(?: [0-9a-f]{4}){15}\b", prompt)
+                sender_details = []
+                for label in (b"Sender fingerprint", b"Signing device", b"Membership head", b"Known identity"):
+                    value = re.search(label + rb"  ([^\r\n]+)", prompt)
+                    assert value, label
+                    sender_details.append(value[1].replace(b" ", b""))
                 assert os.fstat(out.fileno()).st_size == 0
                 os.write(terminal.fileno(), answer + b"\n")
                 read_terminal(terminal)
@@ -69,6 +73,8 @@ def check_export(binary, home, fixture, answer):
         out.seek(0)
         log.seek(0)
         feedback = log.read()
+        assert all(value not in feedback.replace(b" ", b"") for value in sender_details)
+        assert b"historical device status uncertain" in feedback
         assert b"Checking the encrypted file" not in feedback and b"\x1b" not in feedback
         if answer == b"yes":
             assert status == 0 and out.read() == (fixture / "packages/message.txt").read_bytes()
@@ -78,12 +84,12 @@ def check_export(binary, home, fixture, answer):
             assert b"written to standard output" not in feedback
 
 
-def run_prompted(command, replies, expected_status=0, *, redirect_stderr=False,
+def run_prompted(command, replies, expected_status=0, *, stderr=None,
                  stdout=subprocess.DEVNULL, stdin=None):
     master, slave = pty.openpty()
     with os.fdopen(master, "r+b", buffering=0) as terminal, os.fdopen(slave, "rb") as tty:
         with subprocess.Popen(command, stdin=tty if stdin is None else stdin, stdout=stdout,
-                              stderr=subprocess.DEVNULL if redirect_stderr else tty,
+                              stderr=tty if stderr is None else stderr,
                               pass_fds=(tty.fileno(),), preexec_fn=lambda: claim_terminal(tty.fileno())) as child:
             tty.close()
             try:
@@ -175,6 +181,14 @@ def check_inspection_limits(binary, folder, fixture):
         text = report.read()
         assert b"Signed name  message.txt" in text and b"historical device status uncertain" in text
         assert (fixture / "packages/message.txt").read_bytes() not in text
+    with tempfile.TemporaryFile() as plain, tempfile.TemporaryFile() as log:
+        run_prompted(cli + ["decrypt", archive, "--recovery", "--out", "-"], [paper],
+                     expected_status=5, stdout=plain, stderr=log)
+        assert plain.tell() == 0
+        log.seek(0)
+        feedback = log.read()
+        assert b"historical device status uncertain" in feedback
+        assert b"Sender fingerprint" not in feedback and b"Your recovered identity" not in feedback
     with tempfile.TemporaryFile() as report:
         run_prompted(cli + ["inspect", archive, "--recovery", "--max-staging-bytes", "1"],
                      [paper], expected_status=1, stdout=report)
@@ -242,11 +256,15 @@ def check_piped_reprotection(binary, folder, fixture):
             (b"Vault passphrase: ", vault), (question, update_profile), (question, approve_again),
         ], stdin=pipe.stdout)
         assert pipe.wait(timeout=15) == 0
-    with tempfile.TemporaryFile() as restored:
+    with tempfile.TemporaryFile() as restored, tempfile.TemporaryFile() as log:
         run_prompted(cli + ["--identity", target, "decrypt", output, "--out", "-"],
-                     [(b"Vault passphrase: ", vault)], stdout=restored)
+                     [(b"Vault passphrase: ", vault)], stdout=restored, stderr=log)
         restored.seek(0)
         assert restored.read() == (fixture / "packages/message.txt").read_bytes()
+        log.seek(0)
+        feedback = log.read()
+        assert b"Target" not in feedback and target.encode() not in feedback.replace(b" ", b"")
+        assert b"Decrypted file written to standard output" in feedback
 
 
 def check_fixed_signed_recovery(binary, folder, fixture):
@@ -300,7 +318,7 @@ def check_exposed_words(binary, directory, fixture):
     run_prompted(cli + ["--identity", old, "identity", "exposed", "--vault"], [
         (b"create fresh recovery words? Type yes: ", confirm_exposure), (b"Type yes to show them: ", b"yes"),
         (b"Enter backup word ", confirm_word), (b"Enter backup word ", confirm_word), *set_pass,
-    ], redirect_stderr=True)
+    ], stderr=subprocess.DEVNULL)
     identities = [row.split()[0] for row in subprocess.check_output(cli + ["identity", "list"], text=True).splitlines()]
     fresh, = [fp for fp in identities if fp != old]
     archive = fixture / "packages/signed-v1.moose"
@@ -336,7 +354,7 @@ def check_exposed_words(binary, directory, fixture):
         return b"no"
     for cmd, question in [(retire, b"Permanently retire this lost device? Type yes: "),
                           (retire + ["--exposed-words"], root_prompt)]:
-        run_prompted(cmd, [(question, decline_retirement)], expected_status=1, redirect_stderr=True)
+        run_prompted(cmd, [(question, decline_retirement)], expected_status=1, stderr=subprocess.DEVNULL)
 
     # A restored contact book may contain two active identities with the same name.
     book_path, = (home / "observer").glob("*.contacts")
@@ -375,7 +393,7 @@ def check_policy_preview(binary, directory, issuer, policy, authority):
     before = subprocess.check_output(show)
     install = issuer + ["policy", "install", policy, "--authority", authority, "--review"]
     question = b"Install this recovery policy? Type yes to proceed: "
-    run_prompted(install, [(question, b"no")], expected_status=1, redirect_stderr=True)
+    run_prompted(install, [(question, b"no")], expected_status=1, stderr=subprocess.DEVNULL)
     assert subprocess.check_output(show) == before
 
     def approve(preview):
@@ -384,7 +402,7 @@ def check_policy_preview(binary, directory, issuer, policy, authority):
         policy.write_bytes(b"replaced after preview")
         return b"yes"
 
-    run_prompted(install, [(question, approve)], redirect_stderr=True)
+    run_prompted(install, [(question, approve)], stderr=subprocess.DEVNULL)
     assert b"Company recovery  Custodian" in subprocess.check_output(show)
     policy.write_bytes(signed)
     assert subprocess.check_output(issuer + ["policy", "preview", policy]) == result.stdout
@@ -424,7 +442,7 @@ def check_recovery_confirmation(binary, directory, fixture):
     empty = Path(directory) / "fresh-enrollment"
     run_prompted([binary, "--home", empty, "identity", "recover", "--name", "Fresh", "--vault"],
                  [paper, (b"Type yes to enroll a replacement: ", check_paper)],
-                 expected_status=1, redirect_stderr=True)
+                 expected_status=1, stderr=subprocess.DEVNULL)
     assert not list(empty.glob("*.profile"))
 
 
