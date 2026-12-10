@@ -135,7 +135,10 @@ pub fn read_paper() -> Result<Recovery> {
 
 pub fn recover_owner() -> Result<Recovery> {
     let owner = read_paper()?;
-    eprintln!("Recovered fingerprint  {}", grouped(&owner.fingerprint()));
+    stage(&format!(
+        "Recovered fingerprint  {}",
+        grouped(&owner.fingerprint())
+    ));
     Ok(owner)
 }
 
@@ -320,17 +323,21 @@ pub fn choose_output(
 }
 
 pub fn review(report: &Report, interactive: bool) -> Result<()> {
-    let details = sender_details(report);
-    if interactive && report.requires_review() {
-        // The controlling terminal can differ from stderr. Keep redirected reports
-        // available to callers and bind the decision to the details shown at the prompt.
-        if !std::io::stderr().is_terminal() {
-            eprintln!("{details}");
+    let needs_approval = interactive && report.requires_review();
+    let mut diagnostics = io::stderr().lock();
+    if !diagnostics.is_terminal() {
+        for warning in &report.warnings {
+            writeln!(diagnostics, "{warning}")?;
         }
-        return confirm(&format!(
-            "{details}\nApprove this export? Type yes to proceed: "
-        ));
+    } else if !needs_approval {
+        writeln!(diagnostics, "{}", sender_details(report))?;
     }
-    eprintln!("{details}");
-    report.require_verified()
+    if needs_approval {
+        confirm(&format!(
+            "{}\nApprove this export? Type yes to proceed: ",
+            sender_details(report)
+        ))
+    } else {
+        report.require_verified()
+    }
 }
