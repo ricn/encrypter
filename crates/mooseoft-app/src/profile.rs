@@ -186,12 +186,7 @@ impl Profile {
         let _lock = lock_profile_home(&self.home)?;
         let book = self.signing_contacts()?;
         let card = match recipient {
-            Some(who) => {
-                let (root, contact) = book.resolve(who)?;
-                let card = contact.for_encryption()?;
-                ensure!(root == card.fingerprint(), "contact fingerprint mismatch");
-                card
-            }
+            Some(who) => book.recipient_card(who)?,
             None => self.card.clone(),
         };
         authority.sign_company_policy(&card, revision)
@@ -237,7 +232,7 @@ impl Profile {
         } else {
             book.by_root(&policy.recipient)
                 .context("import and verify the company recovery contact card first")?
-                .for_encryption()
+                .for_encryption_with_selector(&policy.recipient)
                 .context("company recovery contact needs attention")?
         };
         policy.check_recipient(&card)?;

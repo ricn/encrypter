@@ -1,0 +1,104 @@
+# Contributing to Mooseoft Encrypter
+
+## Run your first test
+
+From the repository root, use rustup and a native C/C++ toolchain for AWS-LC. Cargo picks up the Rust version, rustfmt and Clippy from the toolchain file. For a full desktop build on Ubuntu, install the packages listed in the Rust workflow. [Pinned toolchain](rust-toolchain.toml) · [Ubuntu build dependencies](.github/workflows/rust.yml)
+
+Start with the company policy tests. They exercise recipient selection and what happens if enrollment changes during encryption. They use temporary profiles and passphrase vaults, so you can run them without configuring a system credential store.
+
+```sh
+cargo test --locked --release -p mooseoft-app --test company_policy
+```
+
+## Make a change
+
+Start in the crate that owns the behavior. For example, a change to who may receive a file belongs in `crates/mooseoft-app`. The CLI and desktop should both call that decision. The workspace guide maps the other crates and describes the test-first workflow. [Workspace guide](AGENTS.md) · [Architecture](ARCHITECTURE.md#components)
+
+For a bug fix, first run a regression test that fails on the reported behavior. Exercise the affected client as well as the shared decision. Use disposable profiles and synthetic files. Changes to a signed format or paper recovery also need compatibility checks against the published fixtures. [Identity format](docs/formats/identity-v1.md) · [Package format](docs/formats/package-v1.md) · [Threat model](docs/threat-model.md)
+
+## Verify the workspace
+
+Run these commands from the repository root. The workspace flag includes the desktop app and all four shared crates.
+
+```sh
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks
+cargo build --locked --release --workspace
+```
+
+On macOS and Linux, install Python 3 and point the desktop tests at the CLI you just built. This exercises file exchange between the two clients. Adjust the binary path if you use a custom Cargo target directory.
+
+```sh
+export MOOSEOFT_TEST_CLI="$PWD/target/release/mooseoft"
+cargo test --locked --release --workspace
+python3 tests/review_terminal.py "$MOOSEOFT_TEST_CLI"
+```
+
+On Windows, run `cargo test --locked --release --workspace` after the build. The Python terminal and CLI/desktop exchange checks run on macOS and Linux.
+
+For changes to signed records, encrypted streams or recovery derivation, also run the independent Python interoperability check. It verifies signatures and exchanges encrypted streams with Tink. The script uses Unix terminal APIs. Windows contributors can use the Linux CI job or build and test the Linux CLI inside WSL. [Interoperability check](tests/signature_interop.py) · [CI setup and pinned Python dependencies](.github/workflows/rust.yml)
+
+**Dependencies.** When changing a dependency or the lockfile, run `cargo deny --workspace --locked check advisories --warn unmaintained` with `cargo-deny` installed. The Security workflow also runs this scan on pull requests, pushes to `main`, and weekly. Its CodeQL job runs when the repository is public. [Security workflow](.github/workflows/security.yml)
+
+### Scan for committed secrets
+
+The Secret scan workflow checks Git history on pushes and pull requests. It uses Gitleaks’ default credential rules and checks for Mooseoft recovery words in `v1:` phrases, standalone 24-word lines, and numbered CLI paper backups. To run it locally, install the Gitleaks version pinned in the workflow and run this from a full clone. [Secret scan workflow](.github/workflows/secret-scan.yml) · [Project rules](.gitleaks.toml)
+
+```sh
+gitleaks git --redact=100 --log-opts='--all --full-history --diff-merges=first-parent' .
+```
+
+Before making the repository public, scan a fresh mirror to include all branches, tags and pull-request refs advertised by GitHub. These commands use the rules in your current checkout and work on macOS and Linux.
+
+```sh
+audit_dir=$(mktemp -d)
+git clone --mirror "$(git remote get-url origin)" "$audit_dir/repository.git"
+gitleaks git --config .gitleaks.toml --redact=100 --log-opts='--all --full-history --diff-merges=first-parent' "$audit_dir/repository.git"
+```
+
+Gitleaks scans Git text patches. Review recordings and binary fixtures separately. If a finding could be a live credential or a real paper backup, share its location privately and keep the value out of issues and logs. [Private reporting](SECURITY.md#reporting-a-vulnerability)
+
+### Measure coverage
+
+Aim for at least 90% line coverage on changed executable Rust code. Exercise both outcomes of authorization decisions. For the Linux CI report, download the `linux-workspace-coverage` artifact and open `index.html`.
+
+To collect the same tests locally on macOS or Linux, install `cargo-llvm-cov` and activate a Python environment with the interoperability test’s dependencies (`cryptography`, `cbor2` and `tink`) at the versions pinned in the Rust workflow. Run this block from the repository root. The dedicated build directory keeps the instrumented CLI and its coverage data together. [CI tool versions](.github/workflows/rust.yml)
+
+```sh
+(
+  set -e
+  export CARGO_TARGET_DIR="$PWD/target/instrumented"
+  rustup component add llvm-tools-preview
+  coverage_env=$(cargo llvm-cov show-env --sh)
+  eval "$coverage_env"
+  cargo llvm-cov clean --locked --workspace
+  cargo build --locked --release --workspace
+  export MOOSEOFT_TEST_CLI="$CARGO_TARGET_DIR/release/mooseoft"
+  cargo test --locked --release --workspace
+  python3 -B tests/review_terminal.py "$MOOSEOFT_TEST_CLI"
+  python3 -B tests/signature_interop.py "$MOOSEOFT_TEST_CLI"
+  cargo llvm-cov report --workspace --release --html --output-dir target/coverage
+)
+```
+
+Open `target/coverage/html/index.html` to see which lines the Rust tests, CLI/desktop exchanges and Python checks exercised.
+
+### Native credential cleanup
+
+For changes to native enrollment or cleanup, use an unlocked macOS Keychain or an unlocked Linux Secret Service in your D-Bus session. Linux also needs `gdbus`. This opt-in test interrupts a disposable enrollment, checks that the unpublished credential is removed, and uses the original device to sign and open a file.
+
+```sh
+cargo test --locked --release -p mooseoft-app --lib profile::native_tests::unpublished_native_enrollments_are_reconciled -- --ignored --exact --nocapture
+```
+
+## Send a change
+
+In the pull request, describe the user-visible behavior, the tests you ran and any platform or recovery path that still needs verification.
+
+For an ordinary bug, open a bug report and include the operating system, build details from `mooseoft about`, and steps using synthetic data. Send suspected vulnerabilities through the private channel in the security policy. [Open an issue](https://github.com/ricn/encrypter/issues/new/choose) · [Report a vulnerability](SECURITY.md#reporting-a-vulnerability)
+
+When the repository becomes public, a maintainer can enable **Private vulnerability reporting** in the repository settings and verify that **Report a vulnerability** appears on the Security Advisories page. [GitHub configuration](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository)
+
+## Build numbers
+
+Set `MOOSEOFT_BUILD_NUMBER` to stamp both clients with the same build number. CI uses its workflow run number and attempt, for example `42.1`. Local builds use the Unix time when Cargo generates the build details, or `SOURCE_DATE_EPOCH` when supplied. The macOS bundler also writes the version and build number into Finder’s Get Info panel.

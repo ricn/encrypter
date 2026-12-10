@@ -2,6 +2,14 @@
 
 Mooseoft Encrypter is a pre-release offline file encryption application. The CLI and Desktop use the same Rust implementation for signed archives, contact verification and company recovery. An archive, an authorized key and a working client are sufficient to recover the contents on a disconnected computer. There is no hosted key service or password reset. The current evidence supports evaluation with disposable data. [Security review and verification results](docs/security-review-2026-12-03.md)
 
+## Reporting a vulnerability
+
+Open the repository’s Security Advisories page and select **Report a vulnerability** when the button is available. The form sends the report privately to the maintainers. [Security Advisories](https://github.com/ricn/encrypter/security/advisories)
+
+If the form is unavailable, use the prefilled issue to ask the maintainer for a private contact. The issue may become public. Submit only the prefilled text and wait for a private channel before sending details. [Request a private contact](https://github.com/ricn/encrypter/issues/new?title=Security+contact+request&body=How+can+I+reach+the+maintainer+privately%3F)
+
+Include the operating system, the CLI or desktop build, what you expected Mooseoft to protect, and what you observed. Describe the affected workflow using disposable identities and synthetic files. Keep real recovery words, passphrases, profiles and customer archives out of the report.
+
 ## What a signed archive protects
 
 Each new signed archive gets a fresh 256-bit file key. Mooseoft wraps it for the authorized daily and paper recovery keys using hybrid ML-KEM-1024 + P-384 HPKE, then encrypts the payload with segmented AES-256-GCM. The payload authentication binds the recipient header. The hybrid encoding is pinned to revision 04 of the IETF PQ HPKE draft. [Archive specification](docs/formats/package-v1.md) · [HPKE draft](https://www.ietf.org/archive/id/draft-ietf-hpke-pq-04.html) · [Tink streaming construction](https://developers.google.com/tink/streaming-aead/aes_gcm_hkdf_streaming)
@@ -31,7 +39,3 @@ Both clients check ownership and write permissions along the profile path and op
 Desktop holds the selected single file open through signing. Renaming or replacing its directory entry leaves that selection attached to the original file. Concurrent writes to the same open file can still affect the bytes read. Desktop blocks Copy and Cut from vault passphrase fields and accepts Paste from a password manager. [Desktop file selection](apps/desktop/src/desktop.rs) · [Secret input](apps/desktop/src/ui.rs)
 
 Opening a file uses private temporary storage before releasing plaintext. Staging and output writes check available disk space and leave 1% of volume capacity free, up to 64 MiB. The CLI accepts an additional byte cap for unverified staging. Signed encryption also needs temporary space for the complete ciphertext. Exported plaintext, backups, swap, crash dumps, clipboard history and terminal scrollback can outlive an operation. Closing or deleting a file gives no guarantee of forensic erasure. [File processing](ARCHITECTURE.md#opening-and-export)
-
-## Reporting a vulnerability
-
-Use the repository’s private vulnerability reporting option if available. Otherwise, ask the maintainer for a private channel before sharing technical details. Include the revision, operating system, affected workflow and observed impact. Use disposable keys and synthetic files. Keep real recovery words, credentials and customer archives out of the report.

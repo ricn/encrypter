@@ -115,10 +115,7 @@ impl Profile {
             audience.push(self.card.clone());
         }
         for name in to {
-            let (root, contact) = book.resolve(name)?;
-            let card = contact.for_encryption()?;
-            ensure!(root == card.fingerprint(), "contact fingerprint mismatch");
-            audience.push(card);
+            audience.push(book.recipient_card(name)?);
         }
         if let Some(policy) = self.company_policy() {
             let recovery = self.resolve_company_recipient(policy, &book)?;

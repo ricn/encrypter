@@ -1,0 +1,21 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "mooseoft-versioned-recovery"
+description = "Mooseoft versioned paper recovery phrase"
+keywords = ["v1:"]
+regex = '''\bv1:\s*([a-z]{3,8}(?:\s+[a-z]{3,8}){23})\b'''
+secretGroup = 1
+
+[[rules]]
+id = "mooseoft-plain-recovery"
+description = "Standalone line of 24 possible English recovery words"
+regex = '''(?m)^[ \t]*([a-z]{3,8}(?:[ \t]+[a-z]{3,8}){23})[ \t]*\r?$'''
+secretGroup = 1
+
+[[rules]]
+id = "mooseoft-numbered-recovery"
+description = "Mooseoft CLI numbered paper backup"
+keywords = ["24."]
+regex = '''(?m)^[ \t]*1\.[ \t]+[a-z]{3,8}(?:\r?\n[ \t]*[0-9]{1,2}\.[ \t]+[a-z]{3,8}){22}\r?\n[ \t]*24\.[ \t]+[a-z]{3,8}\b'''
