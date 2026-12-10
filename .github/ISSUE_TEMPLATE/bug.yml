@@ -1,0 +1,26 @@
+name: Bug report
+description: Report a problem with the Mooseoft CLI or desktop app.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a suspected vulnerability, follow the [private reporting instructions](https://github.com/ricn/encrypter/blob/HEAD/SECURITY.md#reporting-a-vulnerability).
+
+        For ordinary bugs, use disposable identities and synthetic files. Keep recovery words, passphrases, profiles and customer archives out of the issue.
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened?
+      description: Describe what you expected and what you observed.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the CLI commands or desktop actions that led to the problem. Use example names and paths.
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and build
+      description: Include the OS version and, if available, the version and revision from desktop About or `mooseoft about`.

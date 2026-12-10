@@ -93,7 +93,11 @@ cargo test --locked --release -p mooseoft-app --lib profile::native_tests::unpub
 
 ## Send a change
 
-In the pull request, describe the user-visible behavior, the tests you ran and any platform or recovery path that still needs verification. For an ordinary bug report, include the operating system, build details from `mooseoft about`, and steps using synthetic data. Report suspected vulnerabilities through the private process in the security policy. [Reporting a vulnerability](SECURITY.md#reporting-a-vulnerability)
+In the pull request, describe the user-visible behavior, the tests you ran and any platform or recovery path that still needs verification.
+
+For an ordinary bug, open a bug report and include the operating system, build details from `mooseoft about`, and steps using synthetic data. Send suspected vulnerabilities through the private channel in the security policy. [Open an issue](https://github.com/ricn/encrypter/issues/new/choose) · [Report a vulnerability](SECURITY.md#reporting-a-vulnerability)
+
+When the repository becomes public, a maintainer can enable **Private vulnerability reporting** in the repository settings and verify that **Report a vulnerability** appears on the Security Advisories page. [GitHub configuration](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository)
 
 ## Build numbers
 
