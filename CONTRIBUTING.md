@@ -99,6 +99,10 @@ For an ordinary bug, open a bug report and include the operating system, build d
 
 When the repository becomes public, a maintainer can enable **Private vulnerability reporting** in the repository settings and verify that **Report a vulnerability** appears on the Security Advisories page. [GitHub configuration](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository)
 
+## Contribute a model-assisted security audit
+
+Use your preferred model with a clean checkout of the revision you want to review. The audit instructions include a prompt, the scope to cover, a report format and where to submit the result. Send suspected vulnerabilities privately before sharing a public report. [Audit instructions](docs/security-audit.md) · [Private reporting](SECURITY.md#reporting-a-vulnerability)
+
 ## Build numbers
 
 Set `MOOSEOFT_BUILD_NUMBER` to stamp both clients with the same build number. CI uses its workflow run number and attempt, for example `42.1`. Local builds use the Unix time when Cargo generates the build details, or `SOURCE_DATE_EPOCH` when supplied. The macOS bundler also writes the version and build number into Finder’s Get Info panel.
