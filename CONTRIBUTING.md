@@ -1,5 +1,7 @@
 # Contributing to Mooseoft Encrypter
 
+To try the application first, follow the [desktop](docs/guides/desktop.md) or [CLI](docs/guides/cli.md) guide. For changes to the workspace, start with a focused test and run the release suite before submitting your pull request.
+
 ## Run your first test
 
 From the repository root, use rustup and a native C/C++ toolchain for AWS-LC. Cargo picks up the Rust version, rustfmt and Clippy from the toolchain file. For a full desktop build on Ubuntu, install the packages listed in the Rust workflow. [Pinned toolchain](rust-toolchain.toml) · [Ubuntu build dependencies](.github/workflows/rust.yml)
@@ -48,7 +50,7 @@ The Secret scan workflow checks Git history on pushes and pull requests. It uses
 gitleaks git --redact=100 --log-opts='--all --full-history --diff-merges=first-parent' .
 ```
 
-Before making the repository public, scan a fresh mirror to include all branches, tags and pull-request refs advertised by GitHub. These commands use the rules in your current checkout and work on macOS and Linux.
+To include all branches, tags and pull-request refs advertised by GitHub, scan a fresh mirror. These commands use the rules in your current checkout and work on macOS and Linux.
 
 ```sh
 audit_dir=$(mktemp -d)
@@ -97,11 +99,9 @@ In the pull request, describe the user-visible behavior, the tests you ran and a
 
 For an ordinary bug, open a bug report and include the operating system, build details from `mooseoft about`, and steps using synthetic data. Send suspected vulnerabilities through the private channel in the security policy. [Open an issue](https://github.com/ricn/encrypter/issues/new/choose) · [Report a vulnerability](SECURITY.md#reporting-a-vulnerability)
 
-When the repository becomes public, a maintainer can enable **Private vulnerability reporting** in the repository settings and verify that **Report a vulnerability** appears on the Security Advisories page. [GitHub configuration](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository)
-
 ## Contribute a model-assisted security audit
 
-Use your preferred model with a clean checkout of the revision you want to review. The audit instructions include a prompt, the scope to cover, a report format and where to submit the result. Send suspected vulnerabilities privately before sharing a public report. [Audit instructions](docs/security-audit.md) · [Private reporting](SECURITY.md#reporting-a-vulnerability)
+Use your preferred model with a clean checkout of the revision you want to review. The audit instructions include a prompt, the scope to cover, a report format and where to submit the result. Send suspected vulnerabilities privately before sharing a public report. [Audit instructions](docs/audits/README.md#run-a-model-assisted-audit) · [Private reporting](SECURITY.md#reporting-a-vulnerability)
 
 ## Build numbers
 

@@ -1,0 +1,52 @@
+# Desktop app
+
+Use the File desk to make a signed, encrypted copy or check an archive someone sent you. The desktop app can use an identity you already created with the CLI.
+
+## Build and launch
+
+From a checkout of the repository, install Rust through rustup and a native C/C++ toolchain for AWS-LC. Run this from the repository root. Cargo uses the project's pinned Rust version.
+
+```sh
+cargo run --locked --release -p mooseoft-desktop
+```
+
+On Linux the app uses X11 or Wayland with Vulkan. File dialogs use the desktop portal. The Rust workflow lists the packages used to build the app on Ubuntu. [Linux build dependencies](../../.github/workflows/rust.yml)
+
+On macOS you can also build a local Finder app with **Open With** support for `.moose` files. The bundle includes the project, font, and icon licenses in `Contents/Resources`.
+
+```sh
+apps/desktop/bundle-macos.sh
+open "target/release/Mooseoft Encrypter.app"
+```
+
+## Try a round trip
+
+1. On first launch, choose **Create identity** and enter the name you want recipients to see. Write down the 24 numbered words and the public fingerprint, then confirm the two requested words. If an identity already exists, use the account control at the foot of the sidebar to select it.
+2. In **File desk**, drop a disposable document onto **Encrypt**, or click **Encrypt** to use the file picker. The small sample file in the repository works for this. [Sample document](../../testdata/packages/message.txt)
+3. Check **Who can decrypt this copy?**, then choose **Save encrypted copy…** and give it a new filename such as `parcel.moose`. The source document stays in place.
+4. Drop `parcel.moose` onto **Decrypt** and choose **Check file and sender**. Read the sender report, then choose **Save unencrypted copy…** and save under a new name. Open the saved file and compare it with the original.
+
+Setup can use the operating system’s credential store or a **Passphrase vault**. Anyone with the 24 words can control the identity and read archives addressed to its recovery key. Store the paper privately and keep a separate copy of the ciphertext. [Identities and storage](identities-and-contacts.md)
+
+## Share with a colleague
+
+1. In **Contacts**, each person chooses **Export my card…** and sends the public card to the other.
+2. Choose **Add from card…**. Ask the owner for the **Device code** shown in their identity view over an independent channel, such as a call to a number you already trust. Enter the full code and choose **Verify contact**. Have the other person verify your card so they can recognize your signature.
+3. In **File desk → Share**, choose the files and recipients. **Include me** keeps access for your own identity. If the work profile has a company policy, the required custodian appears in the recipient summary.
+4. Save the encrypted copy and deliver the resulting `.moose` file. The recipient can open it with either client. A valid signature from an unfamiliar sender requires a separate decision before saving. An integrity failure or a missing recipient role blocks export.
+
+For a folder or several selected items, Mooseoft creates a single collection. The recipient can choose **Show contents** before **Save unencrypted folder…**. Selecting one folder restores its children directly into the new destination. A mixed selection restores each selected item under its own name. Hidden files and empty folders are included. Links, special files, and conflicting names stop the operation.
+
+## Launcher options
+
+Pass an archive path to open it directly. With `cargo run`, put launcher arguments after `--`.
+
+```sh
+cargo run --locked --release -p mooseoft-desktop -- parcel.moose
+```
+
+Both clients accept `--home DIR`, `MOOSEOFT_HOME`, and `--identity FULL_FINGERPRINT`. The desktop launcher also accepts `-` as input and `--stdout` for file output. The window handles secrets and sender review. With `--stdout`, status 0 means the complete result was written and flushed. Closing the window early returns failure. Encrypted archive recovery saves to a new file.
+
+Open **About** in the sidebar for the build number, revision, compiler, target, and library versions. **Copy build details** includes the full checksums of the listed third-party packages.
+
+[Paper recovery](recovery.md) · [Company recovery](company-recovery.md) · [All guides](../README.md)

@@ -1,47 +1,7 @@
-# Rustastic Password
+# rpassword compatibility patch
 
-`rpassword` makes it easy to read passwords from Rust code in console applications on all platforms, Unix, Windows, WASM and more.
-It's similar to Linux's C function `getpass()` or Python's `getpass` module.
+Mooseoft vendors `rpassword` 7.5.5 for CLI prompts on the controlling terminal. This copy disables terminal echo before displaying a secret prompt. It also provides the terminal path prompt used to choose an export destination while stdin or stdout carries file data. [Patch implementation](src/lib.rs) · [Path prompt](src/terminal_path.rs)
 
-![rpassword logo and headline](rpassword.png)
+The workspace manifest selects this copy and records the condition for removing the patch. The terminal tests exercise prompts with redirected streams. [Workspace patch](../../Cargo.toml) · [Terminal tests](../../tests/review_terminal.py)
 
-## Usage
-
-Add `rpassword` as a dependency in Cargo.toml:
-
-```toml
-[dependencies]
-rpassword = "7.5"
-```
-
-Then use it in your code:
-
-```rust
-use std::io::{Cursor, Write};
-use rpassword::{ConfigBuilder};
-
-fn main() {
-    // By default, reads and writes to the console, hides password as it is typed
-    let password = rpassword::prompt_password("Your password: ").unwrap();
-    println!("Your password is {}", password);
-
-    // Behavior is customizable to accommodate custom use-cases and testing
-    // See documentation for more details
-     let config = rpassword::ConfigBuilder::new()
-         .input_data("my-password\n")
-         .output_discard()
-         .password_feedback_mask('*')
-         .build();
-
-     let password = rpassword::read_password_with_config(config).unwrap();
-     println!("Your password is {}", password);
-}
-```
-
-See examples and docs at [https://docs.rs/rpassword](https://docs.rs/rpassword).
-
-See the upgrade path in [UPGRADE.md](UPGRADE.md).
-
-## License
-
-The source code is released under the Apache 2.0 license.
+For the public crate API and original project, see the upstream documentation. The vendored source retains its Apache 2.0 license. [Upstream documentation](https://docs.rs/rpassword/7.5.5/rpassword/) · [Upstream repository](https://github.com/conradkleinespel/rpassword) · [License](LICENSE-APACHE)

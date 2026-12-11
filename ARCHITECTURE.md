@@ -1,6 +1,6 @@
 # Architecture
 
-Mooseoft Encrypter has two front ends for the same offline file workflows. A CLI-created identity, contact card, policy or archive can be used by Desktop on the same supported installation. Moving an archive between machines requires transferring the file. Moving a profile that refers to a native credential also requires access to that credential on its original system. [Operating instructions](README.md) · [Security properties](SECURITY.md)
+Mooseoft Encrypter has two front ends for the same offline file workflows. A CLI-created identity, contact card, policy or archive can be used by Desktop on the same supported installation. Moving an archive between machines requires transferring the file. Moving a profile that refers to a native credential also requires access to that credential on its original system. [User guides](docs/README.md#use-mooseoft) · [Security properties](SECURITY.md)
 
 ## Components
 
@@ -12,6 +12,8 @@ Mooseoft Encrypter has two front ends for the same offline file workflows. A CLI
 | [mooseoft-identity](crates/mooseoft-identity/src/lib.rs) | Derives paper keys, enrolls devices, checks membership and signed records, implements recipient key wrapping and verifies signed company policy. |
 | [mooseoft-file](crates/mooseoft-file/src/lib.rs) | Frames and verifies signed files and collections, encrypts and decrypts envelopes and validates archive entries. |
 | [mooseoft-platform](crates/mooseoft-platform/src/lib.rs) | Locates and locks the profile directory, accesses platform credential stores, seals portable vaults, creates temporary files and publishes completed files or directories under new names. |
+
+The workspace also carries two compatibility patches. One guards secret prompts on the controlling terminal, and one lets GPUI Kit use the same GPUI as the desktop app. The root manifest records when each patch can be removed. [Terminal patch](compat/rpassword/README.md) · [GPUI shim](compat/gpui-pre/src/lib.rs) · [Workspace manifest](Cargo.toml)
 
 ## Identity and local state
 
@@ -44,7 +46,7 @@ File operations budget against space available to the current user on the tempor
 
 The authority signs a portable public policy containing its public key, a positive revision, the recovery identity fingerprint, the digest of its permanent signed-archive reading key and a display name. Installation verifies the independently supplied authority fingerprint, resolves the recovery identity, verifies its paper key and persists the signed policy inside the work profile. A repeated identical policy is accepted. A changed policy requires the same issuer and a higher revision. An enrolled writer includes the resolved company recipient even if the caller omits it. [Policy record](crates/mooseoft-identity/src/policy.rs) · [Installation](crates/mooseoft-app/src/profile.rs)
 
-The custodian can recover contents using the company device or company paper. Ordinary plaintext export checks the original signature and reader role. Archive recovery for a restored device rewraps the verified inner package and preserves its signature. An enrolled profile can include the company in that rewrap only when the original audience authorizes the company role. Protecting a reviewed file for a fresh identity instead creates a new signed archive. It checks the source and destination policies, including independent confirmation when replacing a locally retired policy authority. [Recovery paths](crates/mooseoft-app/src/files.rs) · [Operator procedures](README.md#company-controlled-offline-recovery)
+The custodian can recover contents using the company device or company paper. Ordinary plaintext export checks the original signature and reader role. Archive recovery for a restored device rewraps the verified inner package and preserves its signature. An enrolled profile can include the company in that rewrap only when the original audience authorizes the company role. Protecting a reviewed file for a fresh identity instead creates a new signed archive. It checks the source and destination policies, including independent confirmation when replacing a locally retired policy authority. [Recovery paths](crates/mooseoft-app/src/files.rs) · [Operator procedures](docs/guides/company-recovery.md)
 
 ## Compatibility and upgrade gates
 
@@ -52,4 +54,4 @@ Both clients read and write the signed hybrid envelope. All device records use m
 
 ## Verification
 
-The workspace contains unit, integration and GPUI workflow tests. The interop tests use Python cryptography and Tink to read and write data across implementation boundaries. The CI definition selects Ubuntu, macOS and Windows. The dated review records which checks ran on which platform, their results and their limits. [CI workflow](.github/workflows/rust.yml) · [Verification commands](CONTRIBUTING.md#verify-the-workspace) · [Security assessment](docs/security-review-2026-12-03.md)
+The workspace contains unit, integration and GPUI workflow tests. The interop tests use Python cryptography and Tink to read and write data across implementation boundaries. The CI definition selects Ubuntu, macOS and Windows. The dated review records which checks ran on which platform, their results and their limits. [CI workflow](.github/workflows/rust.yml) · [Verification commands](CONTRIBUTING.md#verify-the-workspace) · [Security assessment](docs/audits/2026-12-03-offline-clients.md)

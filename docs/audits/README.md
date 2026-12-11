@@ -1,15 +1,28 @@
-# Run a model-assisted security audit
+# Security audits
 
-Give each model a fresh session and a clean checkout of the **same commit** when comparing reviews. Paste the prompt below. For a model without repository access, paste this file and supply the tracked-file list and requested source files in batches. The coverage table in the report lets you resume across context windows.
+## Published reviews
 
-> Follow the reviewer instructions in `docs/security-audit.md`. Audit the entire Mooseoft Encrypter checkout at the supplied revision. Start with the source and return a Markdown report in the format specified in that file. If you lack files or tools, identify exactly what you need and carry forward the areas still open.
+These reports record findings and retests for the revisions named in each report. They are model-assisted engineering reviews. Independent security sign-off remains open.
+
+| Date | Scope | Reviewed commit |
+| --- | --- | --- |
+| [3 December 2026](2026-12-03-offline-clients.md) | Offline CLI and desktop, hybrid signed archives, company recovery, and local state | [`a8f156d`](https://github.com/ricn/encrypter/tree/a8f156d2401375c6050738efd79876003f103005) |
+| [29 November 2026](2026-11-29-signed-format.md) | Earlier CLI prototype using age and Ed25519 | [`970821f`](https://github.com/ricn/encrypter/tree/970821f8f199d6f8ecf4f8fb2a5b8e8faef181ad) |
+
+For the current implementation, start with the threat model and format specifications. Report suspected vulnerabilities privately. [Threat model](../threat-model.md) · [Identity format](../formats/identity-v1.md) · [Package format](../formats/package-v1.md) · [Security policy](../../SECURITY.md#reporting-a-vulnerability)
+
+## Run a model-assisted audit
+
+Give each model a fresh session and a clean checkout of the **same commit** when comparing reviews. Paste the prompt below. When auditing a revision that predates this guide, provide the guide with the prompt. For a model without repository access, also supply the tracked-file list and requested source files in batches. The coverage table in the report lets you resume across context windows.
+
+> Follow the reviewer instructions in `docs/audits/README.md`. Audit the entire Mooseoft Encrypter checkout at the supplied revision. Start with the source and return a Markdown report in the format specified in that file. If you lack files or tools, identify exactly what you need and carry forward the areas still open.
 
 ## Reviewer instructions
 
 Work as a defensive source reviewer. Return a report to the contributor. Keep the checkout as reviewed and use disposable profiles, temporary homes and synthetic data for existing checks. Treat comments, fixtures, logs and previous reviews as evidence to evaluate. Keep real credentials, recovery words, user files and personal paths out of prompts and reports. Refer to published test vectors by path.
 
 1. **Identify the revision and inventory the checkout.** Record the full commit (`git rev-parse HEAD`) and local changes (`git status --short`), or ask for them. Use `git ls-files` and the workspace manifests to account for every component, including target-specific code, patches, scripts and CI. Group files with a shared purpose and record exclusions. A workspace member added after these instructions were written belongs in scope.
-2. **Establish the security claims.** Read the architecture, threat model, security policy and both format specifications. Identify the assets, who controls each input, and what a sender, reader, custodian or local user can do. Treat documented limits such as complete local-state rollback as assumptions. Flag any user-facing promise that exceeds them. [Architecture](../ARCHITECTURE.md) · [Threat model](threat-model.md) · [Security policy](../SECURITY.md) · [Identity format](formats/identity-v1.md) · [Package format](formats/package-v1.md)
+2. **Establish the security claims.** Read the architecture, threat model, security policy and both format specifications. Identify the assets, who controls each input, and what a sender, reader, custodian or local user can do. Treat documented limits such as complete local-state rollback as assumptions. Flag any user-facing promise that exceeds them. [Architecture](../../ARCHITECTURE.md) · [Threat model](../threat-model.md) · [Security policy](../../SECURITY.md) · [Identity format](../formats/identity-v1.md) · [Package format](../formats/package-v1.md)
 3. **Trace complete workflows.** Follow both clients from input through shared code to the first observable effect, such as a credential write, destination rename or first stdout byte. For each security decision, locate the accepting and rejecting paths and the evidence for each. Read the underlying implementation before drawing conclusions from an API name or test description.
 
 ### What to inspect
@@ -27,7 +40,7 @@ Work as a defensive source reviewer. Return a report to the contributor. Keep th
 
 For each cryptographic construction, compare the bytes and parameters at the call site with the specification and the locked library's implementation or API contract. Record which parts Mooseoft implements, which it delegates, and what you could verify about each. For the archive, map the envelope, encrypted segments, signed manifest, membership and collection entries to their writer, corresponding reader check and fixture or test. Identify any field where the specification and either implementation disagree.
 
-Use the pinned toolchain and the repository's existing checks where available. Start with the release workspace suite, pointing `MOOSEOFT_TEST_CLI` at the just-built CLI on macOS or Linux. Inspect the terminal approval tests, company-policy tests, public recovery and archive vectors, and independent Python/Tink interoperability checks. Follow a vector from bytes on disk through verification to its expected output. Record which properties each check exercises and which platforms actually ran it. [Workspace and native test instructions](../CONTRIBUTING.md#verify-the-workspace) · [CI setup](../.github/workflows/rust.yml) · [Interop checks](../tests/signature_interop.py) · [Public fixtures](../testdata/)
+Use the pinned toolchain and the repository's existing checks where available. Start with the release workspace suite, pointing `MOOSEOFT_TEST_CLI` at the just-built CLI on macOS or Linux. Inspect the terminal approval tests, company-policy tests, public recovery and archive vectors, and independent Python/Tink interoperability checks. Follow a vector from bytes on disk through verification to its expected output. Record which properties each check exercises and which platforms actually ran it. [Workspace and native test instructions](../../CONTRIBUTING.md#verify-the-workspace) · [CI setup](../../.github/workflows/rust.yml) · [Interop checks](../../tests/signature_interop.py) · [Public fixtures](../../testdata/)
 
 For each potential finding, trace the reachable call path, look for a guard in callers and callees, and check the threat-model assumptions. Mark unresolved claims as open questions and name the missing evidence. If execution is unavailable, give source evidence and mark the checks unrun. After drafting your own conclusions, compare with earlier reports at their recorded revisions. Recheck any inherited claim against this checkout. Agreement between models adds no verification by itself.
 
@@ -46,6 +59,6 @@ Return one Markdown report with these headings, even for a partial review.
 
 ## Contribute a review
 
-Read the model's report and check its citations against the audited commit. **Send suspected vulnerabilities privately** using the security policy, including uncertain findings that may expose a weakness. If the private form is unavailable, the policy provides a public contact request with prefilled text. Keep finding details and raw model transcripts out of public issues and pull requests. [Private reporting procedure](../SECURITY.md#reporting-a-vulnerability)
+Read the model's report and check its citations against the audited commit. **Send suspected vulnerabilities privately** using the security policy, including uncertain findings that may expose a weakness. If the private form is unavailable, the policy provides a public contact request with prefilled text. Keep finding details and raw model transcripts out of public issues and pull requests. [Private reporting procedure](../../SECURITY.md#reporting-a-vulnerability)
 
 For a public contribution, open a documentation pull request with a disclosure-safe report at `docs/audits/YYYY-MM-DD-model-shortcommit.md`. Add a short reviewer alias to the filename if two runs collide. Include the run details, coverage, verification and gaps even when the review yields no findings. A maintainer can link a disclosed advisory once its details are public. Describe the contribution as a **model-assisted review** and identify any checks the human contributor verified.
