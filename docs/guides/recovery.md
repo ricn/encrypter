@@ -1,0 +1,63 @@
+# Recover an identity or archive
+
+Gather the 24 words, the public fingerprint written with them, and a surviving encrypted archive addressed to that identity. You can restore the identity without a file and recover individual archives later. If someone else has seen the words, move to a fresh identity. [Steps after exposure](#if-someone-else-has-the-words)
+
+## Open an archive with just the paper
+
+On a clean computer, choose **File desk → Decrypt**, open the archive, and select **Recovery words**. Enter one word in each numbered box, or paste all 24 into the first box. Spaces, line breaks, and the printed `v1:` prefix are accepted. Words stay hidden until you choose **Show words**.
+
+Read the sender report before choosing a new destination. A lost contact book can leave a valid sender unrecognized. An eligible reader can approve a one-time export after verification. Damaged archives and missing reader roles block export.
+
+```sh
+mooseoft decrypt parcel.moose --recovery --review --out recovered.pdf
+```
+
+For a collection, use `--out-dir "Recovered folder"`. This one-time plaintext export can also work when the matching local profile uses an unsupported credential store. A protected copy for a replacement device requires a working profile.
+
+## Restore daily access on a new computer
+
+1. From the desktop identity view, choose **Recover from paper**. Enter the 24 words, compare the derived fingerprint with your paper, and enroll the new device. You can choose system storage or a passphrase vault.
+2. Recover an archive during setup or use **Advanced → Recover encrypted copy…** later. Review the sender and save to a new file. Mooseoft wraps the original signed package for the replacement device so you can open this copy with everyday credentials.
+3. Re-import and verify contacts to restore their trusted names. If this is a work profile, install the company policy before making new work archives. [Company recovery](company-recovery.md)
+
+On the CLI, the first command below restores the identity and makes an encrypted copy in one session. The second opens that copy with the new device credentials.
+
+```sh
+mooseoft identity recover --name Bob --file parcel.moose --out restored.moose --review
+mooseoft decrypt restored.moose --out recovered.pdf --review
+```
+
+For identity-only recovery, omit the file options. Add `--vault` during enrollment if you want a passphrase vault. If enrollment succeeds and the file step fails, the new identity is already installed. Once the device is enrolled, use the following command to recover another archive. Open a recovered collection with `decrypt --out-dir`.
+
+```sh
+mooseoft decrypt another.moose --recovery --archive --review --out restored-another.moose
+```
+
+A recovery copy preserves the original sender’s signature. An enrolled profile can include its company custodian in that copy when the original signed audience authorizes the company. For an older archive that omitted the company, export the reviewed contents and encrypt them as a new company archive.
+
+## If a device was lost
+
+If the paper is still private, restore the same identity. Enter the **Lost device code** during desktop recovery if you have it from a saved checkpoint or a contact. On the CLI, use `--replaces` during recovery in a fresh profile directory.
+
+```sh
+mooseoft identity recover --name Bob --replaces OLD_DEVICE_CODE
+mooseoft contact export --out replacement.contact
+```
+
+With the old code, the new card carries a signed retirement notice. Deliver the replacement card and confirm the new device code with each contact over an independent channel. An offline peer may still send to the old device until it receives the notice or its prior confirmation expires, up to 30 days. A contact can immediately choose **Report a lost device or exposed words…** or run `mooseoft contact retire Bob` to retire the selected device locally.
+
+## If someone else has the words
+
+1. On a trusted computer, choose **My recovery words were exposed…** in the identity view, or run `mooseoft --identity OLD_FINGERPRINT identity exposed`. This retires the old identity locally for new sharing. Create a fresh identity and paper backup. If setup is interrupted, resume with **Create identity** or `identity create`. If the old profile is unavailable, create a fresh identity directly.
+2. Send your new public card and independently confirm its device code with each contact. Have each contact retire the **entire old fingerprint** with `mooseoft contact retire OLD_FINGERPRINT --exposed-words`. They can then reuse the local name for the new identity.
+3. To protect an existing archive for the fresh identity, open it with the old words, review the sender, and choose **Encrypt for a fresh identity…**. Select the fresh profile and save to a new path. Both profiles for this operation belong in the same profile directory.
+
+```sh
+mooseoft --identity OLD_FINGERPRINT decrypt old.moose --recovery --review --protect-for NEW_FINGERPRINT --out fresh.moose
+```
+
+The fresh identity signs a new archive containing the verified file or folder. Open the copy to check it. Keep the original wherever you need its original signature. Anyone holding old ciphertext and the exposed words can still open that copy.
+
+For an enrolled profile, a replacement created through the exposure workflow carries forward its company policy and needs a freshly verified recovery contact. If you restart setup separately, enroll the replacement before creating work archives. An exposed identity that signed its own policy requires a new authority. [Replace an exposed policy authority](company-recovery.md#replace-an-exposed-policy-authority)
+
+[Identities and contacts](identities-and-contacts.md) · [All guides](../README.md)

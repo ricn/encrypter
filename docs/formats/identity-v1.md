@@ -13,13 +13,17 @@ Paper backup v1 derives the signing root and the recovery recipient with distinc
 
 The identity fingerprint is SHA-256 over the UTF-8 string `Mooseoft Encrypter identity fingerprint v1`, one zero byte and the raw 2,592-byte ML-DSA-87 root public key. Stable machine-readable identifiers use full lowercase hexadecimal. The English words alone reproduce both keys. [Public test vector](../../testdata/identity/recovery-v1.json)
 
+The paper backup identifies its recovery version alongside the fingerprint. Restore accepts the printed prefix `v1:` and the 24 English words. Unlabelled words use the v1 derivation. An unknown prefix stops recovery. [Format evolution](../../ARCHITECTURE.md#compatibility-and-upgrade-gates)
+
 ## Signed record encoding
 
 All signed payloads in this offline profile are fixed-length, definite CBOR arrays with the exact field order given below. Use RFC 8949 preferred serialization (shortest integer and length representations), UTF-8 text, byte strings, unsigned integers and CBOR booleans as specified. The envelope is an untagged COSE_Sign1 array with attached payload, empty unprotected map and empty external AAD. The protected header bytes are exactly `a1 01 38 31`, an algorithm map selecting ML-DSA-87 (−50). The signature covers the deterministic CBOR encoding of `["Signature1", h'a1013831', h'', payload_bstr]`. Use pure ML-DSA-87 with an empty ML-DSA context and a 4,627-byte signature as specified in [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html). Reject additional fields, duplicate keys, alternate encodings, tags and trailing bytes. Each complete signed record is at most 65,536 bytes.
 
+The first item of each signed record is its type and version, encoded as 1–64 lowercase ASCII letters, digits, dots or hyphens. Readers inspect that field before decoding the remaining items and require the fixed v1 signature suite.
+
 ## Single-device membership
 
-New devices sign this four-field record with the root key.
+At enrollment, the identity root signs this four-field device membership record.
 
 ```text
 ["mooseoft.membership.mlkem1024.v2",
@@ -54,7 +58,7 @@ The authorized device signing key signs this array.
 ["mooseoft.contact.v1", issued, expires, membership_evidence_bstr]
 ```
 
-Times are unsigned Unix seconds. The validity interval is half-open and lasts exactly 2,592,000 seconds. Evidence is the full root-signed membership record as a CBOR byte string. Verify both signatures before accepting the card. Import preserves local names and verifies future issue times. For new encryption the sender must also have confirmed that exact device code independently within the previous 2,592,000 seconds according to the local clock. The local interval is half-open. Future-dated confirmations fail. Receiving a card updates only its signed issue and expiry evidence. A newly observed conflicting authorized branch pauses sending until independent confirmation. Selecting a replacement permanently retires the previous pinned head locally. Earlier local pins require a new device confirmation. The contact-book envelope uses the v1 data member `device-confirmations.v1` so prototype readers cannot silently discard retirement decisions.
+Times are unsigned Unix seconds. The validity interval is half-open and lasts exactly 2,592,000 seconds. Evidence is the full root-signed membership record as a CBOR byte string. Verify both signatures before accepting the card. Import preserves local names and rejects future issue times. For new encryption the sender must also have confirmed that exact device code independently within the previous 2,592,000 seconds according to the local clock. The local interval is half-open. Future-dated confirmations fail. Receiving a card updates only its signed issue and expiry evidence. A newly observed conflicting authorized branch pauses sending until independent confirmation. Selecting a replacement permanently retires the previous pinned head locally. Earlier local pins require a new device confirmation. The contact-book envelope uses the v1 data member `device-confirmations.v1` so prototype readers cannot silently discard retirement decisions.
 
 The optional replacement card is device-signed with the same suite as an ordinary card. Its final byte string is a separate root-signed record. Both digests are canonical lowercase hex.
 
@@ -65,6 +69,4 @@ The optional replacement card is device-signed with the same suite as an ordinar
 
 Check the root signature against the root in the verified membership and require the replacement digest to equal the exact attached membership head. The heads must differ. Import retires the named old head for that root and records the new evidence in one locked update. An already retired identity stays retired. Replaying a recognized old card cannot reactivate it. A notice cannot independently confirm a replacement for sending. Historical archive verification keeps applicable sender warnings.
 
-This profile has no network addresses. The signed formats are development formats. The November review covers the earlier classical prototype. Independent review of the v1 identity and archive formats remains open. [Signed format review](../signed-format-review-2026-11-29.md)
-
-The first item of each signed record is its type and version, encoded as 1–64 lowercase ASCII letters, digits, dots or hyphens. Readers inspect that field before decoding the remaining items and require the fixed v1 signature suite. The paper backup identifies its recovery version alongside the fingerprint. Restore accepts the printed prefix `v1:` and the 24 English words. Unlabelled words use the v1 derivation. An unknown prefix stops recovery. [Format evolution](../../ARCHITECTURE.md#compatibility-and-upgrade-gates)
+This profile has no network addresses. The signed formats are development formats. Independent review of the v1 identity and archive formats remains open. The audit index distinguishes the classical prototype review from the later assessment of hybrid signed archives. [Published reviews](../audits/README.md#published-reviews)

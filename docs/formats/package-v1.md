@@ -10,6 +10,8 @@ Readers require the signed envelope and the ML-KEM-1024 file or collection manif
 
 ## Signed payload
 
+The first seven inner bytes identify the package family, and the eighth selects its framing version. The reader rejects unknown versions before processing content frames. The signed manifest selects file or collection semantics. The outer envelope version and suite have independent selectors.
+
 All block lengths below are unsigned 32-bit big-endian integers.
 
 | Bytes in order | Meaning |
@@ -21,7 +23,7 @@ All block lengths below are unsigned 32-bit big-endian integers.
 | Membership evidence | Length followed by one root-signed COSE_Sign1, at most 65,536 bytes |
 | EOF | Required after the evidence and authenticated final segment |
 
-Compute SHA-256 and a checked unsigned 64-bit length over the concatenated content. The signed manifest payload is the fixed-order CBOR array below. Record encoding and signature inputs are specified in the identity profile.
+Compute SHA-256 and a checked unsigned 64-bit length over the concatenated content. The signed manifest payload is the fixed-order CBOR array below. The identity profile specifies the record encoding and signature inputs. [Signed record encoding](identity-v1.md#signed-record-encoding)
 
 ```text
 ["mooseoft.file.mlkem1024.v1", package_id, sender_root_fp, signing_device, membership_head,
@@ -64,5 +66,3 @@ The public recovery fixture opens the following archives.
 | [collection-v1.moose](../../testdata/packages/collection-v1.moose) | Current signed collection containing `message.txt` |
 
 Both archives use membership v2 and can be opened with the public recovery words. [Original bytes](../../testdata/packages/message.txt) · [Recovery vector](../../testdata/identity/recovery-v1.json) · [Identity and COSE encoding](identity-v1.md)
-
-The first seven inner bytes identify the package family, and the eighth selects its framing version. The reader rejects unknown versions before processing content frames. The signed manifest selects file or collection semantics. The outer envelope version and suite have independent selectors.
