@@ -24,4 +24,4 @@
 
 Start with the [contributor guide](../CONTRIBUTING.md) for builds, tests, and pull requests. The [workspace instructions](../AGENTS.md) cover crate ownership and test-first changes.
 
-For security work, read the [security and reporting policy](../SECURITY.md). The [audit guide and published reviews](audits/README.md) identify the revision each review examined and the evidence still needed.
+For security work, read the [security and reporting policy](../SECURITY.md). The [audit guide](audits/README.md) links to the published review and explains how to contribute one.

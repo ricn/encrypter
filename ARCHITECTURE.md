@@ -54,4 +54,4 @@ Both clients read and write the signed hybrid envelope. All device records use m
 
 ## Verification
 
-The workspace contains unit, integration and GPUI workflow tests. The interop tests use Python cryptography and Tink to read and write data across implementation boundaries. The CI definition selects Ubuntu, macOS and Windows. The dated review records which checks ran on which platform, their results and their limits. [CI workflow](.github/workflows/rust.yml) · [Verification commands](CONTRIBUTING.md#verify-the-workspace) · [Security assessment](docs/audits/2026-12-03-offline-clients.md)
+The workspace contains unit, integration and GPUI workflow tests. The interop tests use Python cryptography and Tink to read and write data across implementation boundaries. The CI definition selects Ubuntu, macOS and Windows. The [6.3 Astra Ultra report](docs/audits/2026-12-11-6.3-astra-ultra-80bf463.md#verification) records which checks ran on macOS, their results and their limits. [CI workflow](.github/workflows/rust.yml) · [Verification commands](CONTRIBUTING.md#verify-the-workspace)
