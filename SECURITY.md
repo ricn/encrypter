@@ -1,6 +1,6 @@
 # Security
 
-Mooseoft Encrypter is a pre-release application for offline file encryption. Use disposable data when evaluating it. The published assessments are model-assisted reviews of specific revisions. Independent protocol review and recovery drills on packaged builds remain open. [Published reviews and their scope](docs/audits/README.md#published-reviews)
+Mooseoft Encrypter is a pre-release application for offline file encryption. Use disposable data when evaluating it. The [model-assisted review](docs/audits/README.md#published-reviews) covers commit `80bf463`. Independent protocol review and recovery drills on packaged builds remain open.
 
 ## Reporting a vulnerability
 
@@ -16,4 +16,4 @@ A signed archive binds the contents, original name, sender’s device, and inten
 
 Anyone with an identity’s 24 recovery words can authorize a replacement device and open any surviving archive addressed to its paper key. On an enrolled work profile, the company’s recovery identity can also open new archives. Keep recovery paper private and a separate backup of the ciphertext. An offline policy change or retirement cannot recall a copy someone already holds. [Paper recovery](docs/guides/recovery.md) · [Company recovery](docs/guides/company-recovery.md)
 
-For the cryptographic constructions and compatibility vectors, see the identity and package specifications. The December review records which interoperability tests ran and what evidence is still needed for a production decision. [Identity format](docs/formats/identity-v1.md) · [Package format](docs/formats/package-v1.md) · [Release evidence](docs/audits/2026-12-03-offline-clients.md#evidence-still-needed-for-a-production-decision)
+For the cryptographic constructions and compatibility vectors, see the [identity](docs/formats/identity-v1.md) and [package](docs/formats/package-v1.md) specifications. The 6.3 Astra Ultra report records the [interoperability checks that ran](docs/audits/2026-12-11-6.3-astra-ultra-80bf463.md#verification) and the [checks still needed](docs/audits/2026-12-11-6.3-astra-ultra-80bf463.md#open-questions-and-follow-up).

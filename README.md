@@ -8,9 +8,17 @@ Mooseoft Encrypter signs and encrypts files and folders offline. Save a private 
 
 The desktop app and CLI run on macOS, Windows, and Linux. They share the same local identities, verified contacts, and archive format. You can create an archive in one client and open it in the other.
 
-**Project status.** This is a pre-release build for evaluation with disposable data. The published reviews are model-assisted. Independent security review and recovery testing of packaged builds remain open. [Security status](SECURITY.md)
+**Project status.** This is a pre-release build. Use disposable data for evaluation. [Security policy](SECURITY.md)
 
-**[Get started with the desktop app](docs/guides/desktop.md)** · **[Use the CLI](docs/guides/cli.md)** · **[Browse the documentation](docs/README.md)**
+## Latest security audit
+
+**[6.3 Astra Ultra report](docs/audits/2026-12-11-6.3-astra-ultra-80bf463.md)** · 11 December 2026 · [Commit `80bf463`](https://github.com/ricn/encrypter/tree/80bf463a11acb02089e5d882f3f8f166171ceaac)
+
+This model-assisted review covered the desktop app, CLI, shared Rust crates, and file format interoperability. The report lists [four low-severity findings](docs/audits/2026-12-11-6.3-astra-ultra-80bf463.md#findings). [Independent security review and recovery testing of packaged builds](docs/audits/2026-12-11-6.3-astra-ultra-80bf463.md#open-questions-and-follow-up) remain open.
+
+## Get started
+
+**[Desktop app](docs/guides/desktop.md)** · **[CLI](docs/guides/cli.md)** · **[All documentation](docs/README.md)**
 
 ![The desktop File desk on macOS, with Encrypt, Share, and Decrypt actions and a place to drop files or folders.](docs/images/file-desk.webp)
 

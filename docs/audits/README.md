@@ -2,13 +2,11 @@
 
 ## Published reviews
 
-These reports record findings and retests for the revisions named in each report. They are model-assisted engineering reviews. Independent security sign-off remains open.
+The model-assisted review below applies to the listed commit. Independent security review remains open.
 
 | Date | Scope | Reviewed commit |
 | --- | --- | --- |
 | [11 December 2026](2026-12-11-6.3-astra-ultra-80bf463.md) | **6.3 Astra Ultra** · Full checkout, including both clients, shared crates, format interoperability and release checks | [`80bf463`](https://github.com/ricn/encrypter/tree/80bf463a11acb02089e5d882f3f8f166171ceaac) |
-| [3 December 2026](2026-12-03-offline-clients.md) | Offline CLI and desktop, hybrid signed archives, company recovery, and local state | [`a8f156d`](https://github.com/ricn/encrypter/tree/a8f156d2401375c6050738efd79876003f103005) |
-| [29 November 2026](2026-11-29-signed-format.md) | Earlier CLI prototype using age and Ed25519 | [`970821f`](https://github.com/ricn/encrypter/tree/970821f8f199d6f8ecf4f8fb2a5b8e8faef181ad) |
 
 For the current implementation, start with the threat model and format specifications. Report suspected vulnerabilities privately. [Threat model](../threat-model.md) · [Identity format](../formats/identity-v1.md) · [Package format](../formats/package-v1.md) · [Security policy](../../SECURITY.md#reporting-a-vulnerability)
 
