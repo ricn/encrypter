@@ -6,6 +6,7 @@ These reports record findings and retests for the revisions named in each report
 
 | Date | Scope | Reviewed commit |
 | --- | --- | --- |
+| [11 December 2026](2026-12-11-6.3-astra-ultra-80bf463.md) | **6.3 Astra Ultra** · Full checkout, including both clients, shared crates, format interoperability and release checks | [`80bf463`](https://github.com/ricn/encrypter/tree/80bf463a11acb02089e5d882f3f8f166171ceaac) |
 | [3 December 2026](2026-12-03-offline-clients.md) | Offline CLI and desktop, hybrid signed archives, company recovery, and local state | [`a8f156d`](https://github.com/ricn/encrypter/tree/a8f156d2401375c6050738efd79876003f103005) |
 | [29 November 2026](2026-11-29-signed-format.md) | Earlier CLI prototype using age and Ed25519 | [`970821f`](https://github.com/ricn/encrypter/tree/970821f8f199d6f8ecf4f8fb2a5b8e8faef181ad) |
 
