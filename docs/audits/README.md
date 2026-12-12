@@ -49,7 +49,7 @@ Return one Markdown report with these headings, even for a partial review.
 
 | Heading | Required contents |
 | --- | --- |
-| Run details | Full commit, checkout changes, date, model/provider and version as displayed, contributor or reviewer alias, available tools, OS/target and toolchain. Mark unknown values explicitly. Identify any prior reports supplied to the model. |
+| Run details | Full commit, checkout changes, date, contributor or reviewer alias, available tools, OS/target and toolchain. Mark unknown values explicitly. If you used a model, include its provider, name and version as displayed, and identify any prior reports you supplied to it. |
 | Summary | Most consequential findings, security properties supported by evidence, and limitations that affect the conclusion. If you found no supported defect, say so within the stated coverage. |
 | Coverage | One row per area above and any additional component. Record paths and symbols read, workflows traced, evidence from code or tests, and gaps. Mark each area reviewed, partial or unreviewed. |
 | Findings | Give each supported finding an ID and title. Rate severity (critical, high, medium or low) based on impact and prerequisites. Rate confidence separately (high, medium or low) and explain the evidence. Include entry point, file and symbol or line at the reviewed commit, actor, expected property, observed behavior, consequence, and a suggested correction or regression assertion. Distinguish source observations from executed checks. |
@@ -58,6 +58,9 @@ Return one Markdown report with these headings, even for a partial review.
 
 ## Contribute a review
 
-Read the model's report and check its citations against the audited commit. **Send suspected vulnerabilities privately** using the security policy, including uncertain findings that may expose a weakness. If the private form is unavailable, the policy provides a public contact request with prefilled text. Keep finding details and raw model transcripts out of public issues and pull requests. [Private reporting procedure](../../SECURITY.md#reporting-a-vulnerability)
+Check the report’s citations against the audited commit. **Send suspected vulnerabilities privately** using the security policy, including uncertain findings that may expose a weakness. If the private form is unavailable, the policy provides a public contact request with prefilled text. Keep finding details and raw model transcripts out of public issues and pull requests. [Private reporting procedure](../../SECURITY.md#reporting-a-vulnerability)
 
-For a public contribution, open a documentation pull request with a disclosure-safe report at `docs/audits/YYYY-MM-DD-model-shortcommit.md`. Add a short reviewer alias to the filename if two runs collide. Include the run details, coverage, verification and gaps even when the review yields no findings. A maintainer can link a disclosed advisory once its details are public. Describe the contribution as a **model-assisted review** and identify any checks the human contributor verified.
+Open a documentation pull request with a report that’s safe to publish. Include the run details, coverage, verification and gaps even when the review yields no findings. A maintainer can link a disclosed advisory once its details are public.
+
+- For a manual review, use your name or reviewer alias in `docs/audits/YYYY-MM-DD-reviewer-shortcommit.md`.
+- If you used a model, use `docs/audits/YYYY-MM-DD-model-shortcommit.md` and add a short reviewer alias if two runs collide. Label the report a **model-assisted review** and identify the checks you verified yourself.
