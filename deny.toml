@@ -1,0 +1,3 @@
+[advisories]
+# Check direct and transitive dependencies. The CLI sets only these notices to warnings.
+unmaintained = "all"
