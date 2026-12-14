@@ -118,6 +118,10 @@ pub struct DeviceConfirmationRequired {
     reason: &'static str,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("Signing paused because of a device conflict on your own identity.")]
+pub struct OwnDeviceConflict;
+
 /// Why an address-book entry cannot be selected for a new encrypted file.
 #[derive(Debug)]
 pub enum ContactIssue {
@@ -324,11 +328,16 @@ impl Profile {
         let book = self.contacts()?;
         if let Some(own) = book.by_root(self.card.fingerprint()) {
             ensure!(
-                !own.retired()
-                    && !own.device_retired(self.card.head())
-                    && !own.conflicted()
-                    && own.selected_head() == Some(self.card.head()),
-                "this identity is retired or has a device conflict; choose a current identity before signing"
+                !own.retired(),
+                "This identity was permanently retired. Use a fresh identity to sign."
+            );
+            ensure!(
+                !own.device_retired(self.card.head()),
+                "This device was permanently retired. Use a current device to sign."
+            );
+            ensure!(
+                !own.conflicted() && own.selected_head() == Some(self.card.head()),
+                OwnDeviceConflict
             );
         }
         Ok(book)

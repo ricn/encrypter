@@ -611,6 +611,11 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("mooseoft: {e:#}");
+            if e.is::<app::OwnDeviceConflict>() {
+                eprintln!(
+                    "Keep the same --home and --identity options. Check your fingerprint and device code with `mooseoft identity show`. Review the devices with `mooseoft contact list`. If you recognize them all, run `mooseoft contact verify YOUR_FINGERPRINT` and enter the current device code. Stop if any device is unfamiliar."
+                );
+            }
             if let Some(contact) = e.downcast_ref::<app::DeviceConfirmationRequired>()
                 && app::check_name(&contact.verification_target).is_ok()
             {

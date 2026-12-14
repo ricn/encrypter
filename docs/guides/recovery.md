@@ -35,6 +35,20 @@ mooseoft decrypt another.moose --recovery --archive --review --out restored-anot
 
 A recovery copy preserves the original sender’s signature. An enrolled profile can include its company custodian in that copy when the original signed audience authorizes the company. For an older archive that omitted the company, export the reviewed contents and encrypt them as a new company archive.
 
+### If signing pauses after recovery
+
+For example, opening a file you signed on your previous computer can reveal two devices for your fingerprint. Opening the archive or approving its export never confirms a device. Compare the fingerprint with your paper and check the full device code on the trusted computer you just enrolled. **Stop if any device is unfamiliar** or the fingerprint differs. Never choose a code just because it appears in an archive.
+
+In **Identities & recovery**, find the active identity’s **Device code**. In **Contacts**, open your own fingerprint, enter that current code and choose **Verify contact**. On the CLI, keep the same home and identity options and replace `YOUR_FINGERPRINT` with the full fingerprint from the first command.
+
+```sh
+mooseoft identity show
+mooseoft contact list
+mooseoft contact verify YOUR_FINGERPRINT
+```
+
+Enter the current device code at the prompt. Cancelling leaves signing paused. After confirmation, retry signing. Verification cannot restore a retired device or identity.
+
 ## If a device was lost
 
 If the paper is still private, restore the same identity. Enter the **Lost device code** during desktop recovery if you have it from a saved checkpoint or a contact. On the CLI, use `--replaces` during recovery in a fresh profile directory.

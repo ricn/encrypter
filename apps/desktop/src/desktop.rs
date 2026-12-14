@@ -401,6 +401,10 @@ impl Desktop {
             Some(core::FileError::WrongKey | core::FileError::WrongAudience)
         ) {
             "This identity can’t decrypt this file. Choose another identity or ask the sender for a new copy.".into()
+        } else if e.is::<core::OwnDeviceConflict>() {
+            format!(
+                "{detail} Check your fingerprint and device code in Identities & recovery. In Contacts, open your fingerprint and verify the current code. Stop if any device is unfamiliar."
+            )
         } else if detail == "destination already exists" {
             "A file already has that name. Choose a new name or another folder.".into()
         } else if e
