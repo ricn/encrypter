@@ -378,6 +378,64 @@ def cli_device_code(cli):
     return re.search(rb"(?m)^Device code  ([0-9a-f]{64})$", details)[1]
 
 
+def check_restored_signing(binary, directory, fixture):
+    vector = json.loads((fixture / "identity/recovery-v1.json").read_text())
+    home = [binary, "--home", Path(directory) / "restored-signing"]
+    root = vector["fingerprint"]
+    paper = (b"24 English recovery words: ", vector["mnemonic"].encode())
+
+    def enroll(name, words):
+        run_prompted(home + ["identity", "recover", "--name", name, "--vault"], [
+            words, (b"Type yes to enroll a replacement: ", b"yes"),
+            (b"Choose a vault passphrase: ", b"fixture pass"), (b"Repeat the vault passphrase: ", b"fixture pass"),
+        ])
+
+    enroll("Owner", paper)
+    cli = home + ["--identity", root]
+    current = cli_device_code(cli)
+    # Checking a historical signature records the conflict even when export is declined.
+    output = Path(directory) / "declined-file"
+    run_prompted(cli + ["decrypt", fixture / "packages/signed-v1.moose", "--recovery",
+                        "--review", "--out", output], [paper, (b"Type yes to proceed: ", b"no")], 1)
+    assert not output.exists()
+    signed = Path(directory) / "resumed.moose"
+    encrypt = cli + ["encrypt", fixture / "packages/message.txt", "--out", signed]
+    unlock = [(b"Vault passphrase: ", b"fixture pass")]
+    verify = cli + ["contact", "verify", root]
+    prompt = b"device code from the owner over an independent channel: "
+    run_prompted(verify, [(prompt, b"")], 1)
+    paused = run_prompted(encrypt, unlock, 1)
+    assert b"device conflict" in paused and b"identity show" in paused and b"contact verify" in paused
+    assert not signed.exists()
+
+    # A different profile reads the input. All three commands must select the signer.
+    enroll("Reader", (b"24 English recovery words: ", b"zoo " * 23 + b"vote"))
+    identities = subprocess.check_output(home + ["identity", "list"], text=True).splitlines()
+    reader, = [row.split()[0] for row in identities if row.split()[0] != root]
+    source = home + ["--identity", reader]
+    original = Path(directory) / "reader.moose"
+    run_prompted(source + ["encrypt", fixture / "packages/message.txt", "--out", original], unlock)
+    copy = Path(directory) / "personal-copy.moose"
+    protect = source + ["decrypt", original, "--protect-for", root, "--out", copy]
+    blocked = run_prompted(protect, unlock * 2, 1)
+    assert not copy.exists()
+    for command in ["identity show", f"contact list {root}", f"contact verify {root}"]:
+        assert f"--identity {root} {command}".encode() in blocked
+    assert b"list may be incomplete" in blocked and b"cannot explain the conflict" in blocked
+    assert current not in blocked and f"--identity {reader}".encode() not in blocked
+    run_prompted(verify, [(prompt, current)])
+    run_prompted(protect, unlock * 2)
+    assert copy.is_file()
+    run_prompted(encrypt, unlock)
+    assert signed.is_file()
+    signed.unlink()
+    run_prompted(cli + ["contact", "retire", root], [(b"retire this lost device? Type yes: ", b"yes")])
+    run_prompted(verify, [(prompt, current)], 1)
+    retired = run_prompted(encrypt, unlock, 1)
+    assert b"permanently retired" in retired and b"contact verify" not in retired
+    assert not signed.exists()
+
+
 def check_policy_preview(binary, directory, issuer, policy, authority):
     standalone = [binary, "--home", Path(directory) / "unused", "policy", "inspect"]
     signed = policy.read_bytes()
@@ -566,3 +624,4 @@ if __name__ == "__main__":
         check_company_retirement_exit_status(binary, home, fixture)
         check_collection(binary, home, fixture)
         check_exposed_words(binary, home, fixture)
+        check_restored_signing(binary, home, fixture)

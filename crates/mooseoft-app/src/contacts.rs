@@ -118,6 +118,15 @@ pub struct DeviceConfirmationRequired {
     reason: &'static str,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "Signing paused because of a device conflict on your own identity. The device list may be incomplete. Stop if any device is unfamiliar or you cannot explain the conflict."
+)]
+pub struct OwnDeviceConflict {
+    /// The profile that must sign, which can differ from the archive reader.
+    pub fingerprint: String,
+}
+
 /// Why an address-book entry cannot be selected for a new encrypted file.
 #[derive(Debug)]
 pub enum ContactIssue {
@@ -324,11 +333,18 @@ impl Profile {
         let book = self.contacts()?;
         if let Some(own) = book.by_root(self.card.fingerprint()) {
             ensure!(
-                !own.retired()
-                    && !own.device_retired(self.card.head())
-                    && !own.conflicted()
-                    && own.selected_head() == Some(self.card.head()),
-                "this identity is retired or has a device conflict; choose a current identity before signing"
+                !own.retired(),
+                "This identity was permanently retired. Use a fresh identity to sign."
+            );
+            ensure!(
+                !own.device_retired(self.card.head()),
+                "This device was permanently retired. Use a current device to sign."
+            );
+            ensure!(
+                !own.conflicted() && own.selected_head() == Some(self.card.head()),
+                OwnDeviceConflict {
+                    fingerprint: self.card.fingerprint().to_owned(),
+                }
             );
         }
         Ok(book)
@@ -1014,7 +1030,17 @@ mod tests {
         let (_, own_fork) = Device::enroll(&own_root, "Replacement")?;
         assert!(!alice.record_branch(&own_fork, None, book_size)?);
         let reopened = Profile::load(home.path(), alice.card.fingerprint())?;
-        assert!(reopened.introduction(&alice_device).is_err());
+        let contacts = reopened.contacts()?;
+        let own = contacts.by_root(alice.card.fingerprint()).unwrap();
+        assert!(own.conflicted());
+        let visible = own.branches()?;
+        assert_eq!(visible.len(), 1);
+        assert!(visible[0].head() == alice.card.head());
+        let error = reopened.introduction(&alice_device).unwrap_err();
+        let conflict = error.downcast_ref::<OwnDeviceConflict>().unwrap();
+        assert_eq!(conflict.fingerprint, alice.card.fingerprint());
+        assert!(error.to_string().contains("list may be incomplete"));
+        assert!(error.to_string().contains("cannot explain the conflict"));
         reopened.confirm_device(alice.card.fingerprint(), alice.card.head())?;
         assert!(reopened.introduction(&alice_device).is_ok());
         Ok(())

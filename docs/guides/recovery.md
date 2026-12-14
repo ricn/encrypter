@@ -35,6 +35,24 @@ mooseoft decrypt another.moose --recovery --archive --review --out restored-anot
 
 A recovery copy preserves the original sender’s signature. An enrolled profile can include its company custodian in that copy when the original signed audience authorizes the company. For an older archive that omitted the company, export the reviewed contents and encrypt them as a new company archive.
 
+### If signing pauses after recovery
+
+Opening a file you signed on your previous computer can reveal a second device. Opening the archive or approving export never confirms a device. A full contact book can record the conflict without saving the other device’s details. **Stop if you cannot explain the conflict, even if you recognize every listed device.**
+
+Check the **signing identity** shown in the warning. For **Encrypt for a fresh identity…** or `--protect-for`, this is the identity signing the new copy. Stop if a device is unfamiliar or the signer’s full fingerprint differs from your paper. Get the current device code from the trusted computer you enrolled. Never choose a code just because it appears in an archive.
+
+In **Identities & recovery**, select the signer with **Use identity** if needed and check its **Device code**. In **Contacts**, open that same fingerprint, enter the current code and choose **Verify contact**.
+
+On the CLI, keep the same `--home` option and replace `SIGNER` throughout with the signer’s full fingerprint. For example, after `--identity OLD ... --protect-for NEW`, use `NEW` for these checks.
+
+```sh
+mooseoft --identity SIGNER identity show
+mooseoft --identity SIGNER contact list SIGNER
+mooseoft --identity SIGNER contact verify SIGNER
+```
+
+Enter the current device code at the prompt. Cancelling leaves signing paused. After confirmation, retry the original command unchanged. Verification cannot restore a retired device or identity.
+
 ## If a device was lost
 
 If the paper is still private, restore the same identity. Enter the **Lost device code** during desktop recovery if you have it from a saved checkpoint or a contact. On the CLI, use `--replaces` during recovery in a fresh profile directory.

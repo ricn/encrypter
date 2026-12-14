@@ -1140,7 +1140,12 @@ fn restored_profile_remembers_retirement_without_its_contacts() -> Result<()> {
         fs::copy(&name, backup.path().join(name.file_name().unwrap()))?;
         let restored = Profile::load(backup.path(), alice.card.fingerprint())?;
         let restored_device = restored.unlock(pass())?;
-        assert!(restored.introduction(&restored_device).is_err());
+        let error = restored.introduction(&restored_device).unwrap_err();
+        let reason = match retirement {
+            Retirement::ExposedIdentity => "identity was permanently retired",
+            Retirement::LostDevice => "device was permanently retired",
+        };
+        assert!(error.to_string().contains(reason));
         let mut output = Vec::new();
         assert!(
             restored

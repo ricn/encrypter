@@ -611,6 +611,16 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("mooseoft: {e:#}");
+            if let Some(conflict) = e.downcast_ref::<app::OwnDeviceConflict>() {
+                let signer = &conflict.fingerprint;
+                eprintln!(
+                    "Keep the same --home option. Check the signing identity on your trusted device.\n  \
+                     mooseoft --identity {signer} identity show\n  \
+                     mooseoft --identity {signer} contact list {signer}\n\
+                     If you can explain the conflict, enter the current device code when prompted.\n  \
+                     mooseoft --identity {signer} contact verify {signer}"
+                );
+            }
             if let Some(contact) = e.downcast_ref::<app::DeviceConfirmationRequired>()
                 && app::check_name(&contact.verification_target).is_ok()
             {

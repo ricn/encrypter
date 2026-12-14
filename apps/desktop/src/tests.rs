@@ -1657,3 +1657,138 @@ fn file_desk_routes_targeted_and_automatic_drops(cx: &mut TestAppContext) {
         })
     });
 }
+
+#[gpui::test]
+fn restored_signing_needs_explicit_confirmation_of_the_current_device(tcx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let pass = || Some("fixture pass".into());
+    let owner = Recovery::from_paper(&format!("{}art", "abandon ".repeat(23))).unwrap();
+    let profile = Profile::create(dir.path(), "Owner", &owner, pass()).unwrap();
+    let id = profile.card.fingerprint();
+    let code = profile.card.head();
+    let reader = ReaderIdentity::recovery(owner, Some(&profile)).unwrap();
+    let archive = include_bytes!("../../../testdata/packages/signed-v1.moose");
+    assert!(
+        reader
+            .check_file(&archive[..])
+            .unwrap()
+            .report()
+            .requires_review()
+    );
+    let (view, cx) = desk(
+        tcx,
+        Launch {
+            home: Some(dir.path().into()),
+            file: None,
+            identity: None,
+            stdout: false,
+        },
+    );
+    cx.simulate_resize(size(px(1150.), px(1300.)));
+    let out = dir.path().join("signed.contact");
+    let export = |cx: &mut VisualTestContext| {
+        cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::ExportCard, w, cx)));
+        cx.run_until_parked();
+        set_field(&view, cx, "card-pass", "fixture pass");
+        click(cx, "export");
+        save_to(cx, &out);
+        cx.update(|_, cx| view.read(cx).error.clone())
+    };
+    let paused = export(cx).unwrap();
+    assert!(
+        paused.contains("device conflict")
+            && paused.contains("Identities")
+            && paused.contains("Contacts")
+    );
+    assert!(!out.exists());
+    let compare = |cx: &mut VisualTestContext| {
+        cx.update(|w, cx| {
+            view.update(cx, |v, cx| {
+                v.navigate(Screen::People, w, cx);
+                v.selected_person = Some(id.to_owned());
+                v.screen = Screen::Verify;
+            })
+        });
+        cx.run_until_parked();
+        set_field(&view, cx, "device-code", code);
+        cx.run_until_parked();
+    };
+    compare(cx);
+    click(cx, "card-back");
+    assert_eq!(export(cx).unwrap(), paused);
+    assert!(!out.exists());
+    compare(cx);
+    click(cx, "verify");
+    assert!(export(cx).is_none());
+    assert!(out.is_file());
+    fs::remove_file(&out).unwrap();
+    profile
+        .retire_checked(id, code, core::Retirement::LostDevice)
+        .unwrap();
+    compare(cx);
+    click(cx, "verify");
+    let retired = export(cx).unwrap();
+    assert!(retired.contains("permanently retired") && !retired.contains("Contacts"));
+    assert!(!out.exists());
+}
+
+#[gpui::test]
+fn personal_copy_conflict_identifies_the_signer_while_the_reader_stays_active(
+    tcx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let pass = || Some("fixture pass".into());
+    let owner = Recovery::from_paper(&format!("{}art", "abandon ".repeat(23))).unwrap();
+    let signer = Profile::create(dir.path(), "Signer", &owner, pass()).unwrap();
+    let archive = include_bytes!("../../../testdata/packages/signed-v1.moose");
+    ReaderIdentity::recovery(owner, Some(&signer))
+        .unwrap()
+        .check_file(&archive[..])
+        .unwrap();
+
+    let other = Recovery::derive(&core::new_phrase().unwrap()).unwrap();
+    let reader = Profile::create(dir.path(), "Reader", &other, pass()).unwrap();
+    let input = dir.path().join("input.moose");
+    reader
+        .encrypt(
+            &reader.unlock(pass()).unwrap(),
+            &b"test"[..],
+            core::Destination::File(&input),
+            "input",
+            &[],
+            true,
+        )
+        .unwrap();
+    let (view, cx) = desk(
+        tcx,
+        Launch {
+            home: Some(dir.path().into()),
+            identity: Some(other.fingerprint()),
+            file: Some(input),
+            stdout: false,
+        },
+    );
+    cx.simulate_resize(size(px(1100.), px(1300.)));
+    set_field(&view, cx, "pass", "fixture pass");
+    click(cx, "run-file");
+    click(cx, "protect-copy");
+    let id = signer.card.fingerprint();
+    click(cx, format!("target-{id}"));
+    set_field(&view, cx, "copy-pass", "fixture pass");
+    click(cx, "save-personal");
+    let out = dir.path().join("copy.moose");
+    save_to(cx, &out);
+    assert!(!out.exists());
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::Review && v.staged.is_some());
+        assert_eq!(v.active.as_deref(), Some(reader.card.fingerprint()));
+        let message = v.error.as_deref().unwrap();
+        assert!(message.contains(&ui::grouped(id)));
+        assert!(
+            message.contains("list may be incomplete")
+                && message.contains("cannot explain the conflict")
+        );
+        assert!(!message.contains(&ui::grouped(signer.card.head())));
+    });
+}
