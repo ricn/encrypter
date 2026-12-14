@@ -17,6 +17,7 @@
 | [Architecture](../ARCHITECTURE.md) | The two clients, the four shared crates, and the decisions made when creating or opening an archive. |
 | [Threat model](threat-model.md) | What the offline design protects and which risks depend on the device, clock, backups, and recipients. |
 | [Identity format](formats/identity-v1.md) | Recovery derivation, device membership, contact cards, and company policy records. |
+| [Passphrase vault](formats/vault-upgrades.md) | Retained v1 settings and a plan for upgrading local credentials. |
 | [Package format](formats/package-v1.md) | The encrypted envelope, signed payload, collection rules, and interoperability fixtures. |
 | [Desktop design](desktop-design.md) | Interaction and accessibility guidance for contributors working on the desktop app. |
 
