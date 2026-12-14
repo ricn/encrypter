@@ -4,8 +4,8 @@ on:
     paths:
       - '.github/workflows/linux-native.yml'
       - 'Cargo.*'
-      - 'crates/mooseoft-app/**'
-      - 'crates/mooseoft-platform/**'
+      - 'rust-toolchain.toml'
+      - 'crates/**'
   workflow_dispatch:
 
 permissions:
@@ -29,20 +29,25 @@ jobs:
       - name: Verify enrollment and recovery in a private bus session
         shell: bash
         run: |
-          HOME=$(mktemp -d)
-          XDG_RUNTIME_DIR=$(mktemp -d)
-          export HOME XDG_RUNTIME_DIR
+          session_dir=$(mktemp -d "$RUNNER_TEMP/enrollment.XXXXXXXX")
+          trap 'rm -rf -- "$session_dir"' EXIT
+          export HOME="$session_dir" XDG_RUNTIME_DIR="$session_dir/run"
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
           export XDG_DATA_HOME="$HOME/.local/share"
           export XDG_CONFIG_HOME="$HOME/.config"
           TEST_BINARY=$(cat "$RUNNER_TEMP/test-path")
           export TEST_BINARY
-          dbus-run-session -- bash -euo pipefail <<'SESSION'
-          openssl rand -hex 32 | gnome-keyring-daemon --unlock --components=secrets >/dev/null
-          gnome-keyring-daemon --start --components=secrets >/dev/null
-          # Keep native diagnostics and worker output off the public log.
-          "$TEST_BINARY" --ignored --exact profile::native_tests::unpublished_native_enrollments_are_reconciled >"$HOME/result" 2>&1
-          grep -q '^test result: ok. 1 passed' "$HOME/result"
+          # Keep diagnostics from the entire session, including startup, out of public logs.
+          if ! dbus-run-session -- bash -euo pipefail >/dev/null 2>&1 <<'SESSION'
+          openssl rand -hex 32 | gnome-keyring-daemon --unlock --components=secrets
+          gnome-keyring-daemon --start --components=secrets
+          "$TEST_BINARY" --ignored --exact profile::native_tests::unpublished_native_enrollments_are_reconciled |
+            grep -E '^test result: ok\. 1 passed; 0 failed;'
           SESSION
+          then
+            echo '::error::The private Linux enrollment session failed or did not run exactly one test.'
+            exit 1
+          fi
           {
             echo "Passed on $(git rev-parse HEAD), $(lsb_release -ds), $(uname -m)"
             dpkg-query -W gnome-keyring dbus-daemon

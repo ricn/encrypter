@@ -5,22 +5,26 @@ const WORKER_HOME: &str = "MOOSE_NATIVE_ENROLLMENT_TEST_HOME";
 const TEST: &str = "profile::native_tests::unpublished_native_enrollments_are_reconciled";
 
 thread_local! {
-    static INTERRUPT: Cell<Option<&'static str>> = const { Cell::new(None) };
+    static AFTER_SEAL: Cell<Option<fn(&Card)>> = const { Cell::new(None) };
 }
 
-pub(super) fn interrupt_at(phase: &str) {
-    if INTERRUPT.get() == Some(phase) {
-        Command::new("sh")
-            .args([
-                "-c",
-                "kill -KILL \"$1\"",
-                "sh",
-                &std::process::id().to_string(),
-            ])
-            .status()
-            .expect("signal the disposable enrollment worker");
-        panic!("enrollment worker survived SIGKILL");
+pub(super) fn after_native_seal(card: &Card) {
+    if let Some(action) = AFTER_SEAL.take() {
+        action(card);
     }
+}
+
+fn interrupt_worker(_: &Card) {
+    Command::new("sh")
+        .args([
+            "-c",
+            "kill -KILL \"$1\"",
+            "sh",
+            &std::process::id().to_string(),
+        ])
+        .status()
+        .expect("signal the disposable enrollment worker");
+    panic!("enrollment worker survived SIGKILL");
 }
 
 struct TestAccount(Card);
@@ -81,7 +85,7 @@ fn native_entry(card: &Card) -> Result<bool> {
 fn unpublished_native_enrollments_are_reconciled() -> Result<()> {
     let owner = Recovery::derive(&new_phrase()?)?;
     if let Some(home) = env::var_os(WORKER_HOME) {
-        INTERRUPT.set(Some("after native seal"));
+        AFTER_SEAL.set(Some(interrupt_worker));
         Profile::create(Path::new(&home), "Interrupted", &owner, None)?;
         anyhow::bail!("worker was not interrupted");
     }
@@ -92,9 +96,19 @@ fn unpublished_native_enrollments_are_reconciled() -> Result<()> {
     // An ordinary no-clobber publication failure must remove only the new entry.
     let (device, card) = Device::enroll(&owner, "Duplicate")?;
     let _lock = lock_profile_home(home)?;
-    assert!(Profile::install(home, device, card.clone(), None, None, None).is_err());
-    assert!(!native_entry(&card)?);
+    let duplicate = TestAccount(card.clone());
+    AFTER_SEAL.set(Some(|candidate| {
+        assert!(native_entry(candidate).expect("check the unpublished credential"));
+    }));
+    assert!(Profile::install(home, device, card, None, None, None).is_err());
+    assert!(
+        AFTER_SEAL.take().is_none(),
+        "enrollment failed before the duplicate credential was stored"
+    );
+    assert!(!native_entry(&duplicate.0)?);
+    assert!(!home.join(".native-enrollment").try_exists()?);
     assert!(native_entry(&installed.0)?);
+    drop(duplicate);
     drop(_lock);
 
     // Abrupt termination leaves a durable intent. Reopening the home reconciles it.
