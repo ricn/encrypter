@@ -40,7 +40,7 @@ On Windows, run `cargo test --locked --release --workspace` after the build. The
 
 For changes to signed records, encrypted streams or recovery derivation, also run the independent Python interoperability check. It verifies signatures and exchanges encrypted streams with Tink. The script uses Unix terminal APIs. Windows contributors can use the Linux CI job or build and test the Linux CLI inside WSL. [Interoperability check](tests/signature_interop.py) · [CI setup and pinned Python dependencies](.github/workflows/rust.yml)
 
-**Dependencies.** When changing a dependency or the lockfile, run `cargo deny --workspace --locked check advisories --warn unmaintained` with `cargo-deny` installed. The Security workflow also runs this scan on pull requests, pushes to `main`, and weekly. Its CodeQL job runs when the repository is public. [Security workflow](.github/workflows/security.yml)
+**Dependencies.** When changing a dependency or the lockfile, run `cargo deny --workspace --locked check advisories --warn unmaintained` from the repository root with `cargo-deny 0.22.3`. [deny.toml](deny.toml) includes transitive dependencies in the [unmaintained check](https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html#unmaintained). Only these notices are downgraded to warnings. When upgrading the scanner, compare the RustSec IDs from both versions with the same lockfile and cached advisory database by adding `--offline` before `check`. The Security workflow also runs this scan on pull requests, pushes to `main`, and weekly. Its CodeQL job runs when the repository is public. [Security workflow](.github/workflows/security.yml)
 
 ### Scan for committed secrets
 
