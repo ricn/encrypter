@@ -12,6 +12,18 @@ Start with the company policy tests. They exercise recipient selection and what 
 cargo test --locked --release -p mooseoft-app --test company_policy
 ```
 
+### Replay archive parser mutations
+
+The [replay tests](crates/mooseoft-file/tests/parser_replay.rs) use public v1 fixtures and synthetic data. The release suite runs 64 cases per target with seed 0. To repeat a [scheduled run](.github/workflows/parser-replay.yml), check out the tested revision, use its pinned dependencies and substitute the logged decimal seed and target (`envelope`, `package` or `collection`). Once dependencies are cached, run offline.
+
+```sh
+MOOSEOFT_FUZZ_SEED=712 MOOSEOFT_FUZZ_CASES=2048 cargo test --offline --locked --release -p mooseoft-file --test parser_replay -- envelope --exact
+```
+
+The weekly job uses its run number as the seed, 2,048 cases per target, 90 seconds and 2 GiB of virtual memory per test process. Local runs accept 1–4,096 cases. A panic, timeout or failed assertion fails the job. The envelope must authenticate through EOF. The package checks signatures and content even when the frame split changes. A tar index checks structure only, so changing a file body can leave the index valid while invalidating a signed package.
+
+Minimize confirmed failures into focused tests beside the affected parser. Use only public or synthetic inputs, keep bytes and secrets out of diagnostics and follow [private reporting](SECURITY.md#reporting-a-vulnerability) for suspected vulnerabilities.
+
 ## Make a change
 
 Start in the crate that owns the behavior. For example, a change to who may receive a file belongs in `crates/mooseoft-app`. The CLI and desktop should both call that decision. The workspace guide maps the other crates and describes the test-first workflow. [Workspace guide](AGENTS.md) · [Architecture](ARCHITECTURE.md#components)

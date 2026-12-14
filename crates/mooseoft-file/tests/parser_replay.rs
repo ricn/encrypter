@@ -1,0 +1,149 @@
+//! Bounded mutation tests using only the public v1 fixtures and synthetic data.
+use anyhow::Result;
+use mooseoft_file::{CollectionIndex, open_signed, verify_into_staging};
+use mooseoft_identity::Recovery;
+use rand::{Rng, SeedableRng, rngs::StdRng};
+use std::io::{Cursor, Read};
+
+const FILE: &[u8] = include_bytes!("../../../testdata/packages/signed-v1.moose");
+const COLLECTION: &[u8] = include_bytes!("../../../testdata/packages/collection-v1.moose");
+
+fn campaign(mut check: impl FnMut(&mut StdRng)) {
+    let seed = std::env::var("MOOSEOFT_FUZZ_SEED")
+        .map_or(0, |s| s.parse::<u64>().expect("expected a decimal seed"));
+    let cases = std::env::var("MOOSEOFT_FUZZ_CASES")
+        .map_or(64, |s| s.parse::<usize>().expect("expected a case count"));
+    assert!((1..=4096).contains(&cases));
+    eprintln!("seed={seed} cases={cases}");
+    let mut rng = StdRng::seed_from_u64(seed);
+    for _ in 0..cases {
+        check(&mut rng);
+    }
+}
+
+fn mutate(input: &[u8], rng: &mut StdRng) -> Vec<u8> {
+    let mut bytes = input.to_vec();
+    let at = rng.gen_range(0..bytes.len());
+    match rng.gen_range(0..5) {
+        0 => bytes.truncate(at),
+        1 => bytes.push(rng.r#gen()),
+        2 => {
+            bytes.remove(at);
+        }
+        3 => bytes.insert(at, rng.r#gen()),
+        _ => bytes[at] ^= 1 << rng.gen_range(0..8),
+    }
+    bytes
+}
+
+fn public_reader() -> Result<Recovery> {
+    Recovery::from_paper(&format!("{}art", "abandon ".repeat(23)))
+}
+
+fn open(bytes: &[u8], owner: &Recovery) -> Result<Vec<u8>> {
+    // Constructing the reader only checks the header. Require authenticated EOF.
+    let mut inner = Vec::new();
+    open_signed(bytes, &owner.signed_reading)?.read_to_end(&mut inner)?;
+    Ok(inner)
+}
+
+#[test]
+fn envelope() -> Result<()> {
+    let owner = public_reader()?;
+    for bytes in [FILE, COLLECTION] {
+        assert!(open(bytes, &owner).is_ok());
+    }
+    campaign(|rng| {
+        let bytes = if rng.gen_bool(0.5) { FILE } else { COLLECTION };
+        assert!(open(&mutate(bytes, rng), &owner).is_err());
+    });
+    Ok(())
+}
+
+#[test]
+fn package() -> Result<()> {
+    let owner = public_reader()?;
+    let file = open(FILE, &owner)?;
+    let collection = open(COLLECTION, &owner)?;
+    let mut tar = Vec::new();
+    assert!(verify_into_staging(&collection[..], &mut tar)?.is_collection());
+    let mut content = Vec::new();
+    assert!(!verify_into_staging(&file[..], &mut content)?.is_collection());
+    // The fixture uses one frame. Changing the split keeps the signed content intact.
+    assert!(file[12..12 + content.len()] == content);
+    campaign(|rng| {
+        let original = if rng.gen_bool(0.5) {
+            &file
+        } else {
+            &collection
+        };
+        let changed = mutate(original, rng);
+        assert!(verify_into_staging(&changed[..], std::io::sink()).is_err());
+
+        let mut reframed = file[..8].to_vec();
+        for part in content.chunks(rng.gen_range(1..=content.len())) {
+            reframed.extend_from_slice(&(part.len() as u32).to_be_bytes());
+            reframed.extend_from_slice(part);
+        }
+        reframed.extend_from_slice(&file[12 + content.len()..]);
+        let mut staged = Vec::new();
+        assert!(verify_into_staging(&reframed[..], &mut staged).is_ok());
+        assert!(staged == content);
+    });
+    Ok(())
+}
+
+fn indexes_agree(bytes: &[u8]) -> bool {
+    let len = bytes.len() as u64;
+    let streaming = CollectionIndex::read(bytes, len);
+    let seekable = CollectionIndex::read_seekable(Cursor::new(bytes), len);
+    match (streaming, seekable) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.file_count(), b.file_count());
+            assert_eq!(a.byte_length(), b.byte_length());
+            assert_eq!(a.entries().len(), b.entries().len());
+            for (a, b) in a.entries().iter().zip(b.entries()) {
+                assert!(a.path() == b.path() && a.is_dir() == b.is_dir());
+            }
+            true
+        }
+        (Err(_), Err(_)) => false,
+        _ => panic!("collection indexers disagree"),
+    }
+}
+
+#[test]
+fn collection() -> Result<()> {
+    let inner = open(COLLECTION, &public_reader()?)?;
+    let mut tar = Vec::new();
+    assert!(verify_into_staging(&inner[..], &mut tar)?.is_collection());
+    assert!(indexes_agree(&tar));
+    // Indexing only checks structure. Changing a member body preserves the tree.
+    let mut changed = tar.clone();
+    changed[512] ^= 1;
+    assert!(indexes_agree(&changed));
+    let mut package = inner;
+    package[12 + 512] ^= 1;
+    assert!(verify_into_staging(&package[..], std::io::sink()).is_err());
+
+    let mut builder = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_size(1);
+    builder.append_data(&mut header, "x".repeat(120), &[42][..])?;
+    let synthetic = builder.into_inner()?;
+    assert!(indexes_agree(&synthetic));
+    campaign(|rng| {
+        let original = if rng.gen_bool(0.5) { &tar } else { &synthetic };
+        let mut changed = mutate(original, rng);
+        if changed.len() >= 512 && rng.gen_bool(0.5) {
+            // Exercise path and type validation behind the tar checksum.
+            let field = rng.gen_range(0..100);
+            changed[field] = rng.r#gen();
+            let mut header = tar::Header::from_byte_slice(&changed[..512]).clone();
+            header.set_cksum();
+            changed[..512].copy_from_slice(header.as_bytes());
+        }
+        indexes_agree(&changed);
+    });
+    Ok(())
+}

@@ -1,0 +1,40 @@
+name: Archive parser replay
+on:
+  schedule:
+    - cron: '41 3 * * 3'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/parser-replay.yml'
+      - 'crates/mooseoft-file/tests/parser_replay.rs'
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Build the locked replay test
+        shell: bash
+        run: |
+          cargo test --locked --release -p mooseoft-file --test parser_replay --no-run --message-format=json |
+            jq -er 'select(.profile.test and .target.name == "parser_replay" and .executable) | .executable' > "$RUNNER_TEMP/test-path"
+      - name: Replay mutations with per-target time and memory limits
+        shell: bash
+        env:
+          MOOSEOFT_FUZZ_SEED: ${{ github.run_number }}
+          MOOSEOFT_FUZZ_CASES: 2048
+        run: |
+          binary=$(cat "$RUNNER_TEMP/test-path")
+          ulimit -c 0
+          ulimit -v 2097152
+          for target in envelope package collection; do
+            echo "target=$target seed=$MOOSEOFT_FUZZ_SEED cases=$MOOSEOFT_FUZZ_CASES"
+            timeout -k 5s 90s "$binary" --exact "$target" | tee "$RUNNER_TEMP/replay-result"
+            grep -q '^test result: ok. 1 passed' "$RUNNER_TEMP/replay-result"
+          done
