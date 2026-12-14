@@ -141,13 +141,25 @@ fn about_copies_build_details_and_preserves_the_open_file(cx: &mut TestAppContex
     cx.update(|w, cx| assert!(!w.has_active_dialog(cx)));
 }
 
+fn set_staging_limit(view: &Entity<Desktop>, cx: &mut VisualTestContext, value: &str) {
+    cx.update(|w, cx| {
+        let input = view
+            .read(cx)
+            .draft
+            .staging_limit
+            .clone()
+            .expect("staging limit rendered");
+        input.update(cx, |s, cx| s.set_value(value.to_owned(), w, cx));
+    });
+}
+
 fn retry_at_exact_staging_limit(
     view: &Entity<Desktop>,
     cx: &mut VisualTestContext,
     out: &Path,
     bytes: usize,
 ) {
-    set_field(view, cx, "staging-limit", &(bytes - 1).to_string());
+    set_staging_limit(view, cx, &(bytes - 1).to_string());
     click(cx, "run-file");
     cx.update(|_, cx| {
         let v = view.read(cx);
@@ -160,9 +172,116 @@ fn retry_at_exact_staging_limit(
         );
     });
     assert!(!cx.did_prompt_for_new_path() && !out.exists());
-    set_field(view, cx, "staging-limit", &bytes.to_string());
+    set_staging_limit(view, cx, &bytes.to_string());
     click(cx, "run-file");
     cx.update(|_, cx| assert!(view.read(cx).screen == Screen::Review));
+}
+
+#[gpui::test]
+fn staging_limit_survives_identity_setup_for_the_selected_file(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("received.moose");
+    fs::write(
+        &file,
+        include_bytes!("../../../testdata/packages/signed-v1.moose"),
+    )
+    .unwrap();
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(dir.path().into()),
+            file: Some(file.clone()),
+            identity: None,
+            stdout: true,
+        },
+    );
+    cx.simulate_resize(size(px(1100.), px(1300.)));
+    click(cx, "Recovery words");
+    set_staging_limit(&view, cx, "0");
+    click(cx, "This device");
+    click(cx, "need-restore");
+    click(cx, "cancel-setup");
+    click(cx, "Recovery words");
+    cx.update(|_, cx| assert_eq!(view.read(cx).draft.staging_limit_text(cx), "0"));
+
+    click(cx, "This device");
+    click(cx, "need-restore");
+    click(cx, "vault");
+    set_field(&view, cx, "name", "Restored identity");
+    paste_words(&view, cx, 0, &format!("{}art", "abandon ".repeat(23)));
+    set_field(&view, cx, "pass", "fixture vault");
+    set_field(&view, cx, "repeat", "fixture vault");
+    click(cx, "setup-next");
+    click(cx, "enroll");
+    click(cx, "run-file");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert_eq!(v.draft.paths, [file]);
+        assert!(v.screen == Screen::File(Mode::Open) && v.staged.is_none());
+        assert!(
+            v.error
+                .as_deref()
+                .unwrap()
+                .contains("staging byte limit exceeded")
+        );
+        assert!(!v.stdout.as_ref().unwrap().complete());
+    });
+    assert!(!cx.did_prompt_for_new_path());
+    set_staging_limit(&view, cx, "");
+    click(cx, "run-file");
+    cx.update(|_, cx| assert!(view.read(cx).screen == Screen::Review));
+}
+
+#[gpui::test]
+fn archive_validation_keeps_standard_input_available_for_retry(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let words = format!("{}art", "abandon ".repeat(23));
+    let owner = Recovery::from_paper(&words).unwrap();
+    Profile::create(dir.path(), "Reader", &owner, Some("fixture vault".into())).unwrap();
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(dir.path().into()),
+            file: Some("-".into()),
+            identity: None,
+            stdout: false,
+        },
+    );
+    cx.simulate_resize(size(px(1100.), px(1300.)));
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::File(Mode::Archive), w, cx)));
+    cx.run_until_parked();
+    paste_words(&view, cx, 0, &words);
+    set_field(&view, cx, "pass", "wrong passphrase");
+    set_staging_limit(&view, cx, "18446744073709551616");
+    click(cx, "run-file");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.error.as_deref().unwrap().contains("whole number"));
+        assert!(v.has_piped_input());
+    });
+    set_staging_limit(&view, cx, "123");
+    click(cx, "run-file");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.error.as_deref().unwrap().contains("could not unlock"));
+        assert!(v.has_piped_input(), "vault failure consumed the pipe");
+        assert!(v.staged.is_none() && v.screen == Screen::File(Mode::Archive));
+        assert_eq!(v.draft.staging_limit_text(cx), "123");
+        // Once a check actually reads the pipe it cannot be rewound.
+        v.piped_consumed
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    click(cx, "run-file");
+    cx.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("Restart the pipeline")
+        )
+    });
+    assert!(!cx.did_prompt_for_new_path());
 }
 
 #[gpui::test]
@@ -284,7 +403,7 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     });
     cx.run_until_parked();
     let restored = dir.path().join("restored.moose");
-    set_field(&view, cx, "staging-limit", "1 MB");
+    set_staging_limit(&view, cx, "1 MB");
     click(cx, "run-file");
     cx.update(|_, cx| {
         assert!(
@@ -316,7 +435,7 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     cx.run_until_parked();
     set_field(&view, cx, "pass", "temporary fixture vault");
     let plain = dir.path().join("plain.txt");
-    cx.update(|_, cx| assert!(view.read(cx).value("staging-limit", cx).is_empty()));
+    cx.update(|_, cx| assert!(view.read(cx).draft.staging_limit_text(cx).is_empty()));
     retry_at_exact_staging_limit(
         &view,
         cx,
@@ -893,7 +1012,9 @@ fn desktop_opens_a_cli_collection_using_only_paper(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     paste_words(&view, cx, 0, &format!("{}art", "abandon ".repeat(23)));
-    click(cx, "run-file");
+    let out = dir.path().join("Reopened");
+    // The full tar stream counts, including headers and padding around the 21-byte file.
+    retry_at_exact_staging_limit(&view, cx, &out, 2_048);
     cx.update(|_, cx| {
         let v = view.read(cx);
         assert!(v.screen == Screen::Review, "{:?}", v.error);
@@ -907,7 +1028,6 @@ fn desktop_opens_a_cli_collection_using_only_paper(cx: &mut TestAppContext) {
             1
         );
     });
-    let out = dir.path().join("Reopened");
     click(cx, "approve");
     save_to(cx, &out);
     assert_eq!(

@@ -94,7 +94,9 @@ impl FileKey {
                     let profile = profile.as_ref().context(
                         "Restore this identity on this computer before preparing an encrypted copy.",
                     )?;
-                    reader.check_archive(source.open()?, &profile.unlock(pass)?)
+                    // Opening standard input claims it for the rest of the session.
+                    let device = profile.unlock(pass)?;
+                    reader.check_archive(source.open()?, &device)
                 } else {
                     reader.check_file(source.open()?)
                 }
@@ -138,7 +140,11 @@ impl Desktop {
     fn begin_file(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         ensure!(
             !self.draft.paths.is_empty() || self.has_piped_input(),
-            "Choose a file first."
+            if self.stdin {
+                "Standard input was already read. Restart the pipeline or choose a file."
+            } else {
+                "Choose a file first."
+            }
         );
         let mode = self.mode;
         if mode == Mode::Share {
@@ -149,7 +155,7 @@ impl Desktop {
             );
         }
         if matches!(mode, Mode::Open | Mode::Archive) {
-            let limit = self.value("staging-limit", cx);
+            let limit = self.draft.staging_limit_text(cx);
             let staging_limit = match limit.trim() {
                 "" => core::DEFAULT_MAX_STAGING_BYTES,
                 value => value.parse::<u64>().context(
@@ -190,7 +196,7 @@ impl Desktop {
                     v.screen = Screen::Review;
                     v.paper = None;
                     v.fields.remove("pass");
-                    v.fields.remove("staging-limit");
+                    v.draft.staging_limit = None;
                     v.public_details = false;
                 },
             );

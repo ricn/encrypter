@@ -26,9 +26,9 @@ open "target/release/Mooseoft Encrypter.app"
 3. Check **Who can decrypt this copy?**, then choose **Save encrypted copy…** and give it a new filename such as `parcel.moose`. The source document stays in place.
 4. Drop `parcel.moose` onto **Decrypt** and choose **Check file and sender**. Read the sender report, then choose **Save unencrypted copy…** and save under a new name. Open the saved file and compare it with the original.
 
-Before **Check file and sender**, you can set a **Staging limit (bytes)** for this operation. Enter a whole number such as `1048576` for 1 MiB. Decrypt counts the file content or the entire collection stream. **Recover encrypted copy** also counts the original framing and signatures. Leaving the field blank keeps the usual free-space checks without an additional cap.
+Before **Check file and sender**, you can set a **Staging limit (bytes)** for this operation. Enter a whole number such as `1048576` for 1 MiB. Decrypt counts the file content or the entire collection stream. **Recover encrypted copy** also counts the original framing and signatures. Leaving the field blank keeps the usual free-space checks without an additional cap. The limit stays with the selected file through identity setup. A new operation starts with a blank limit.
 
-If the limit is too small, no sender review or save dialog opens. Raise or clear the limit and check again. For piped input, restart the pipe to supply the bytes again.
+If the limit is too small, no sender review or save dialog opens. For a file, raise or clear the limit and check again. For piped input, restart the pipeline and set the new limit before checking. You can correct an invalid limit or vault passphrase in the same window because Desktop checks both before reading the pipe.
 
 Setup can use the operating system’s credential store or a **Passphrase vault**. Anyone with the 24 words can control the identity and read archives addressed to its recovery key. Store the paper privately and keep a separate copy of the ciphertext. [Identities and storage](identities-and-contacts.md)
 

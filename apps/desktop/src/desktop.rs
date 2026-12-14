@@ -56,6 +56,8 @@ pub struct Draft {
     pub paths: Vec<PathBuf>,
     pub file: Option<std::fs::File>,
     pub collection: Option<std::sync::Arc<core::Collection>>,
+    // Identity setup clears the form fields while keeping the selected file and its budget.
+    pub staging_limit: Option<Entity<InputState>>,
     pub page: usize,
     pub show_contents: bool,
     pub recipients: BTreeSet<String>,
@@ -63,12 +65,21 @@ pub struct Draft {
     pub key: KeySource,
     pub details: bool,
 }
+impl Draft {
+    pub fn staging_limit_text(&self, cx: &App) -> SharedString {
+        self.staging_limit
+            .as_ref()
+            .map(|field| field.read(cx).value())
+            .unwrap_or_default()
+    }
+}
 impl Default for Draft {
     fn default() -> Self {
         Self {
             paths: Vec::new(),
             file: None,
             collection: None,
+            staging_limit: None,
             page: 0,
             show_contents: false,
             recipients: BTreeSet::new(),
