@@ -37,17 +37,21 @@ A recovery copy preserves the original sender’s signature. An enrolled profile
 
 ### If signing pauses after recovery
 
-For example, opening a file you signed on your previous computer can reveal two devices for your fingerprint. Opening the archive or approving its export never confirms a device. Compare the fingerprint with your paper and check the full device code on the trusted computer you just enrolled. **Stop if any device is unfamiliar** or the fingerprint differs. Never choose a code just because it appears in an archive.
+Opening a file you signed on your previous computer can reveal a second device. Opening the archive or approving export never confirms a device. A full contact book can record the conflict without saving the other device’s details. **Stop if you cannot explain the conflict, even if you recognize every listed device.**
 
-In **Identities & recovery**, find the active identity’s **Device code**. In **Contacts**, open your own fingerprint, enter that current code and choose **Verify contact**. On the CLI, keep the same home and identity options and replace `YOUR_FINGERPRINT` with the full fingerprint from the first command.
+Check the **signing identity** shown in the warning. For **Encrypt for a fresh identity…** or `--protect-for`, this is the identity signing the new copy. Stop if a device is unfamiliar or the signer’s full fingerprint differs from your paper. Get the current device code from the trusted computer you enrolled. Never choose a code just because it appears in an archive.
+
+In **Identities & recovery**, select the signer with **Use identity** if needed and check its **Device code**. In **Contacts**, open that same fingerprint, enter the current code and choose **Verify contact**.
+
+On the CLI, keep the same `--home` option and replace `SIGNER` throughout with the signer’s full fingerprint. For example, after `--identity OLD ... --protect-for NEW`, use `NEW` for these checks.
 
 ```sh
-mooseoft identity show
-mooseoft contact list
-mooseoft contact verify YOUR_FINGERPRINT
+mooseoft --identity SIGNER identity show
+mooseoft --identity SIGNER contact list SIGNER
+mooseoft --identity SIGNER contact verify SIGNER
 ```
 
-Enter the current device code at the prompt. Cancelling leaves signing paused. After confirmation, retry signing. Verification cannot restore a retired device or identity.
+Enter the current device code at the prompt. Cancelling leaves signing paused. After confirmation, retry the original command unchanged. Verification cannot restore a retired device or identity.
 
 ## If a device was lost
 

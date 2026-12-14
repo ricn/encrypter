@@ -1731,3 +1731,64 @@ fn restored_signing_needs_explicit_confirmation_of_the_current_device(tcx: &mut 
     assert!(retired.contains("permanently retired") && !retired.contains("Contacts"));
     assert!(!out.exists());
 }
+
+#[gpui::test]
+fn personal_copy_conflict_identifies_the_signer_while_the_reader_stays_active(
+    tcx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let pass = || Some("fixture pass".into());
+    let owner = Recovery::from_paper(&format!("{}art", "abandon ".repeat(23))).unwrap();
+    let signer = Profile::create(dir.path(), "Signer", &owner, pass()).unwrap();
+    let archive = include_bytes!("../../../testdata/packages/signed-v1.moose");
+    ReaderIdentity::recovery(owner, Some(&signer))
+        .unwrap()
+        .check_file(&archive[..])
+        .unwrap();
+
+    let other = Recovery::derive(&core::new_phrase().unwrap()).unwrap();
+    let reader = Profile::create(dir.path(), "Reader", &other, pass()).unwrap();
+    let input = dir.path().join("input.moose");
+    reader
+        .encrypt(
+            &reader.unlock(pass()).unwrap(),
+            &b"test"[..],
+            core::Destination::File(&input),
+            "input",
+            &[],
+            true,
+        )
+        .unwrap();
+    let (view, cx) = desk(
+        tcx,
+        Launch {
+            home: Some(dir.path().into()),
+            identity: Some(other.fingerprint()),
+            file: Some(input),
+            stdout: false,
+        },
+    );
+    cx.simulate_resize(size(px(1100.), px(1300.)));
+    set_field(&view, cx, "pass", "fixture pass");
+    click(cx, "run-file");
+    click(cx, "protect-copy");
+    let id = signer.card.fingerprint();
+    click(cx, format!("target-{id}"));
+    set_field(&view, cx, "copy-pass", "fixture pass");
+    click(cx, "save-personal");
+    let out = dir.path().join("copy.moose");
+    save_to(cx, &out);
+    assert!(!out.exists());
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::Review && v.staged.is_some());
+        assert_eq!(v.active.as_deref(), Some(reader.card.fingerprint()));
+        let message = v.error.as_deref().unwrap();
+        assert!(message.contains(&ui::grouped(id)));
+        assert!(
+            message.contains("list may be incomplete")
+                && message.contains("cannot explain the conflict")
+        );
+        assert!(!message.contains(&ui::grouped(signer.card.head())));
+    });
+}

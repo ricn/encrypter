@@ -380,13 +380,18 @@ def cli_device_code(cli):
 
 def check_restored_signing(binary, directory, fixture):
     vector = json.loads((fixture / "identity/recovery-v1.json").read_text())
-    cli = [binary, "--home", Path(directory) / "restored-signing"]
+    home = [binary, "--home", Path(directory) / "restored-signing"]
     root = vector["fingerprint"]
     paper = (b"24 English recovery words: ", vector["mnemonic"].encode())
-    run_prompted(cli + ["identity", "recover", "--name", "Owner", "--vault"], [
-        paper, (b"Type yes to enroll a replacement: ", b"yes"),
-        (b"Choose a vault passphrase: ", b"fixture pass"), (b"Repeat the vault passphrase: ", b"fixture pass"),
-    ])
+
+    def enroll(name, words):
+        run_prompted(home + ["identity", "recover", "--name", name, "--vault"], [
+            words, (b"Type yes to enroll a replacement: ", b"yes"),
+            (b"Choose a vault passphrase: ", b"fixture pass"), (b"Repeat the vault passphrase: ", b"fixture pass"),
+        ])
+
+    enroll("Owner", paper)
+    cli = home + ["--identity", root]
     current = cli_device_code(cli)
     # Checking a historical signature records the conflict even when export is declined.
     output = Path(directory) / "declined-file"
@@ -402,7 +407,25 @@ def check_restored_signing(binary, directory, fixture):
     paused = run_prompted(encrypt, unlock, 1)
     assert b"device conflict" in paused and b"identity show" in paused and b"contact verify" in paused
     assert not signed.exists()
+
+    # A different profile reads the input. All three commands must select the signer.
+    enroll("Reader", (b"24 English recovery words: ", b"zoo " * 23 + b"vote"))
+    identities = subprocess.check_output(home + ["identity", "list"], text=True).splitlines()
+    reader, = [row.split()[0] for row in identities if row.split()[0] != root]
+    source = home + ["--identity", reader]
+    original = Path(directory) / "reader.moose"
+    run_prompted(source + ["encrypt", fixture / "packages/message.txt", "--out", original], unlock)
+    copy = Path(directory) / "personal-copy.moose"
+    protect = source + ["decrypt", original, "--protect-for", root, "--out", copy]
+    blocked = run_prompted(protect, unlock * 2, 1)
+    assert not copy.exists()
+    for command in ["identity show", f"contact list {root}", f"contact verify {root}"]:
+        assert f"--identity {root} {command}".encode() in blocked
+    assert b"list may be incomplete" in blocked and b"cannot explain the conflict" in blocked
+    assert current not in blocked and f"--identity {reader}".encode() not in blocked
     run_prompted(verify, [(prompt, current)])
+    run_prompted(protect, unlock * 2)
+    assert copy.is_file()
     run_prompted(encrypt, unlock)
     assert signed.is_file()
     signed.unlink()
