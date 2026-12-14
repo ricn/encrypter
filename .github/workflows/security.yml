@@ -17,11 +17,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # cargo-deny falls back to direct dependencies for maintenance notices if deny.toml is missing.
+      - name: Require maintenance checks for direct and transitive dependencies
+        shell: python3 {0}
+        run: |
+          import tomllib
+
+          with open("deny.toml", "rb") as policy:
+              scope = tomllib.load(policy).get("advisories", {}).get("unmaintained")
+          if scope != "all":
+              raise SystemExit('Expected unmaintained = "all" under [advisories] in deny.toml')
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-deny@0.22.3
           fallback: none
-      - name: Check advisories and warn about unmaintained direct and transitive dependencies
+      - name: Check advisories and warn about unmaintained dependencies
         run: cargo deny --workspace --locked check advisories --warn unmaintained
 
   codeql:
