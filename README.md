@@ -27,7 +27,7 @@ The desktop app and CLI run on macOS, Windows, and Linux. They share the same lo
 
 ## Command line
 
-The [CLI guide](docs/guides/cli.md) covers setup and contact verification. Alex runs `mooseoft encrypt Fieldwork --to "Maya Chen" --preview` to check the recipients, then replaces `--preview` with `--out fieldwork.moose` to create the archive.
+After [verifying Maya’s device](docs/guides/cli.md#share-a-file), Alex runs `mooseoft encrypt Fieldwork --to "Maya Chen" --preview` to see who could open the archive. To create it, Alex runs the command again with `--out fieldwork.moose` in place of `--preview`. The second command checks the current contacts and company policy again to decide who gets access.
 
 ![The mooseoft encrypt command lists Alex Morgan and Maya Chen as recipients and confirms that it saved fieldwork.moose.](docs/images/cli-encrypt.webp)
 
