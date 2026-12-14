@@ -30,13 +30,27 @@ mooseoft contact export --out alice.contact
 mooseoft contact import bob.contact
 mooseoft contact verify Bob
 mooseoft contact list Bob --ready
-mooseoft encrypt report.pdf --to Bob --preview
-mooseoft encrypt report.pdf --to Bob --out shared.moose
 ```
 
-Preview lists the inputs and everyone who can open the archive, including any required company recovery recipient. It works before unlocking a vault. The writer checks those recipients again before publication. Repeat `--to` for additional recipients. You can use a full fingerprint, including a space-grouped fingerprint in quotes. The sender retains access by default when sharing. Use `--no-sender-copy` to omit that copy.
+Alice can use `--to Bob` if the name is unambiguous. To select his root identity explicitly, replace `BOB_FINGERPRINT` in both commands below with the full fingerprint next to Bob’s name in the contact list. Use all 64 hexadecimal digits and keep the quotes if the digits are grouped with spaces.
 
-Bob imports and verifies Alice's card the same way, then opens `shared.moose`. He chooses a new destination.
+```sh
+mooseoft encrypt report.pdf --to "BOB_FINGERPRINT" --preview
+```
+
+**Preview applies only to this command.** It lists the current inputs and everyone who could open the archive, including any required company recovery recipient. It exits without unlocking the vault, creating an archive, or saving the selection for later.
+
+```sh
+mooseoft encrypt report.pdf --to "BOB_FINGERPRINT" --out shared.moose
+```
+
+Each encryption command selects recipients from the current contacts and includes anyone required by the current company policy. If Bob replaces his device between commands, his fingerprint stays the same. Alice still needs his updated card and must [confirm the new device code](identities-and-contacts.md#verify-or-renew-a-contact) independently.
+
+Before saving the file or writing the first archive byte to stdout, Mooseoft rechecks the policy and recipients it used for that encryption. If the local policy or a selected device record has changed, it stops without publishing the archive.
+
+Repeat `--to` for additional recipients. The sender retains access by default when sharing. Use `--no-sender-copy` to omit that optional copy.
+
+Alice sends `shared.moose` to Bob. He imports and verifies Alice’s card the same way, then opens the archive and chooses a new destination.
 
 ```sh
 mooseoft decrypt shared.moose --out received.pdf
