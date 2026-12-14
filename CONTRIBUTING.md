@@ -93,6 +93,10 @@ For changes to native enrollment or cleanup, use an unlocked macOS Keychain or a
 cargo test --locked --release -p mooseoft-app --lib profile::native_tests::unpublished_native_enrollments_are_reconciled -- --ignored --exact --nocapture
 ```
 
+The [Linux native enrollment job](.github/workflows/linux-native.yml) runs the same test on a fresh Ubuntu runner with a disposable home, private D-Bus session and unlocked GNOME Keyring. The job summary records the tested commit, environment and outcome. Keep provider review details and credentials private.
+
+**Linux release decision (14 December 2026).** The maintainer approved the current Linux native provider configuration for release for both clients. Revisit the decision when changing providers or provider features. This decision covers the credential backend only.
+
 ## Send a change
 
 In the pull request, describe the user-visible behavior, the tests you ran and any platform or recovery path that still needs verification.
