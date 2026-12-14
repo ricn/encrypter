@@ -141,6 +141,30 @@ fn about_copies_build_details_and_preserves_the_open_file(cx: &mut TestAppContex
     cx.update(|w, cx| assert!(!w.has_active_dialog(cx)));
 }
 
+fn retry_at_exact_staging_limit(
+    view: &Entity<Desktop>,
+    cx: &mut VisualTestContext,
+    out: &Path,
+    bytes: usize,
+) {
+    set_field(view, cx, "staging-limit", &(bytes - 1).to_string());
+    click(cx, "run-file");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.staged.is_none() && v.screen == Screen::File(v.mode));
+        assert!(
+            v.error
+                .as_deref()
+                .unwrap()
+                .contains("staging byte limit exceeded")
+        );
+    });
+    assert!(!cx.did_prompt_for_new_path() && !out.exists());
+    set_field(view, cx, "staging-limit", &bytes.to_string());
+    click(cx, "run-file");
+    cx.update(|_, cx| assert!(view.read(cx).screen == Screen::Review));
+}
+
 #[gpui::test]
 fn signed_fixture_requires_review_and_exports_the_checked_bytes(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -185,7 +209,12 @@ fn signed_fixture_requires_review_and_exports_the_checked_bytes(cx: &mut TestApp
     assert!(!out.exists());
     fs::write(&profile, unavailable).unwrap();
     paste_words(&view, cx, 0, &format!("{}art", "abandon ".repeat(23)));
-    click(cx, "run-file");
+    retry_at_exact_staging_limit(
+        &view,
+        cx,
+        &out,
+        include_bytes!("../../../testdata/packages/message.txt").len(),
+    );
     cx.update(|_, cx| {
         let v = view.read(cx);
         assert!(v.screen == Screen::Review, "{:?}", v.error);
@@ -246,16 +275,28 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     set_field(&view, cx, "repeat", "temporary fixture vault");
     click(cx, "setup-next");
     click(cx, "enroll");
-    cx.update(|w, cx| {
+    cx.update(|_, cx| {
         view.update(cx, |v, cx| {
             assert!(v.screen == Screen::File(Mode::Archive), "{:?}", v.error);
             assert!(v.restored.is_some());
             v.selected_file(input, cx);
-            v.file_action(w, cx);
         })
     });
     cx.run_until_parked();
     let restored = dir.path().join("restored.moose");
+    set_field(&view, cx, "staging-limit", "1 MB");
+    click(cx, "run-file");
+    cx.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("whole number")
+        )
+    });
+    // Length of the complete MOOSEPK payload in signed-v1.moose, including both signatures.
+    retry_at_exact_staging_limit(&view, cx, &restored, 23_726);
     cx.update(|_, cx| {
         assert_eq!(
             view.read(cx).staged.as_ref().unwrap().report().envelope,
@@ -274,7 +315,14 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     });
     cx.run_until_parked();
     set_field(&view, cx, "pass", "temporary fixture vault");
-    click(cx, "run-file");
+    let plain = dir.path().join("plain.txt");
+    cx.update(|_, cx| assert!(view.read(cx).value("staging-limit", cx).is_empty()));
+    retry_at_exact_staging_limit(
+        &view,
+        cx,
+        &plain,
+        include_bytes!("../../../testdata/packages/message.txt").len(),
+    );
     cx.update(|_, cx| {
         assert_eq!(
             view.read(cx).staged.as_ref().unwrap().report().envelope,
@@ -282,7 +330,6 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
         )
     });
     click(cx, "approve");
-    let plain = dir.path().join("plain.txt");
     save_to(cx, &plain);
     assert_eq!(
         fs::read(plain).unwrap(),

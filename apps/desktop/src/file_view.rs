@@ -418,6 +418,26 @@ impl Desktop {
                     .child(self.fingerprint_value("Recovery identity", &p.recipient, cx)),
             );
         }
+        if matches!(mode, Mode::Open | Mode::Archive) {
+            let limit = self.input(
+                "staging-limit",
+                "Optional temporary storage cap",
+                false,
+                w,
+                cx,
+            );
+            let counts = if mode == Mode::Archive {
+                "Counts the original content, framing and signatures."
+            } else {
+                "Counts file contents or the complete collection stream."
+            };
+            body = body.child(
+                v_flex()
+                    .gap_1()
+                    .child(field("Staging limit (bytes)", &limit))
+                    .child(note(format!("{counts} If the limit is too low, raise it or clear it and check again.")).text_xs()),
+            );
+        }
         if self.draft.key == KeySource::Paper && self.restored.is_none() {
             body = body.child(section().child(self.recovery_words(w, cx)));
         }
