@@ -11,6 +11,8 @@ Paper backup v1 derives the signing root and the recovery recipient with distinc
 | `root-signing-ml-dsa-87` | FIPS 204 ML-DSA-87 key generation seed |
 | `recovery-mlkem1024-p384` | 32-byte private seed for the signed-file ML-KEM-1024 + P-384 hybrid. Expand directly with SHAKE256 to the 64-byte ML-KEM seed followed by the 48-byte P-384 scalar seed. |
 
+The 32-byte HKDF output for the recovery recipient is the hybrid private seed itself. Apply SHAKE256 to those exact bytes and take 112 bytes in total. Do not apply a labeled HPKE `DeriveKeyPair` step before expansion. That would produce a different recovery recipient.
+
 The identity fingerprint is SHA-256 over the UTF-8 string `Mooseoft Encrypter identity fingerprint v1`, one zero byte and the raw 2,592-byte ML-DSA-87 root public key. Stable machine-readable identifiers use full lowercase hexadecimal. The English words alone reproduce both keys. [Public test vector](../../testdata/identity/recovery-v1.json)
 
 The paper backup identifies its recovery version alongside the fingerprint. Restore accepts the printed prefix `v1:` and the 24 English words. Unlabelled words use the v1 derivation. An unknown prefix stops recovery. [Format evolution](../../ARCHITECTURE.md#compatibility-and-upgrade-gates)

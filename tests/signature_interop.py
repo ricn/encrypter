@@ -66,7 +66,12 @@ def unwrap(slot, pq, classic, public):
     # HPKE Base suite (0x0051, HKDF-SHA384, AES-256-GCM), sequence zero.
     ephemeral = slot[1568:1665]
     classical_ss = classic.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP384R1(), ephemeral))
-    shared = sha3_256(pq.decapsulate(slot[:1568]) + classical_ss + ephemeral + public + b"MLKEM1024-P384").digest()
+    cipher, nonce = slot_cipher(pq.decapsulate(slot[:1568]), classical_ss, ephemeral, public)
+    return cipher.decrypt(nonce, slot[1665:], b"")
+
+
+def slot_cipher(pq_ss, classical_ss, ephemeral, public):
+    shared = sha3_256(pq_ss + classical_ss + ephemeral + public + b"MLKEM1024-P384").digest()
     suite = b"HPKE-v1HPKE" + bytes.fromhex("0051 0002 0002")
     def extract(salt, label, ikm):
         return hmac.digest(salt, suite + label + ikm, "sha384")
@@ -75,7 +80,7 @@ def unwrap(slot, pq, classic, public):
     def expand(label, length):
         info = length.to_bytes(2, "big") + suite + label + ctx
         return hmac.digest(secret, info + b"\x01", "sha384")[:length]
-    return AESGCM(expand(b"key", 32)).decrypt(expand(b"base_nonce", 12), slot[1665:], b"")
+    return AESGCM(expand(b"key", 32)), expand(b"base_nonce", 12)
 
 
 def signed_stream(data, keys):
@@ -89,6 +94,10 @@ def signed_stream(data, keys):
             continue
     else:
         raise AssertionError("no matching signed recipient")
+    return stream_primitive(secret), data[:header_end], data[header_end:]
+
+
+def stream_primitive(secret):
     assert len(secret) == 32
     params = aes_gcm_hkdf_streaming_pb2.AesGcmHkdfStreamingParams(
         ciphertext_segment_size=4096, derived_key_size=32, hkdf_hash_type=common_pb2.SHA256)
@@ -98,8 +107,7 @@ def signed_stream(data, keys):
     keyset = tink_pb2.Keyset(primary_key_id=1)
     keyset.key.add(key_data=key_data, status=tink_pb2.ENABLED, key_id=1, output_prefix_type=tink_pb2.RAW)
     handle = proto_keyset_format.parse(keyset.SerializeToString(), secret_key_access.TOKEN)
-    primitive = handle.primitive(streaming_aead.StreamingAead)
-    return primitive, data[:header_end], data[header_end:]
+    return handle.primitive(streaming_aead.StreamingAead)
 
 
 def open_signed(data, keys):

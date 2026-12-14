@@ -79,11 +79,21 @@ To collect the same tests locally on macOS or Linux, install `cargo-llvm-cov` an
   cargo test --locked --release --workspace
   python3 -B tests/review_terminal.py "$MOOSEOFT_TEST_CLI"
   python3 -B tests/signature_interop.py "$MOOSEOFT_TEST_CLI"
+  python3 -B tests/write_v1.py "$MOOSEOFT_TEST_CLI"
   cargo llvm-cov report --workspace --release --html --output-dir target/coverage
 )
 ```
 
 Open `target/coverage/html/index.html` to see which lines the Rust tests, CLI/desktop exchanges and Python checks exercised.
+
+### Exchange signed archives
+
+To run just the independent archive exchange with a release CLI and the pinned Python dependencies, use the commands below. The [Python writer](tests/write_v1.py) creates fresh memberships, signatures, recipient slots and Tink streams for fixed cases. It checks empty input, segment and frame boundaries, two readers, declined review, damaged input and a missing signed role. The cases repeat while keys and ciphertext change each run.
+
+```sh
+python3 -B tests/signature_interop.py target/release/mooseoft
+python3 -B tests/write_v1.py target/release/mooseoft
+```
 
 ### Native credential cleanup
 
