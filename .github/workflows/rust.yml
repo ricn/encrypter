@@ -49,13 +49,14 @@ jobs:
       - name: Verify terminal approval with redirected output
         if: runner.os != 'Windows'
         run: python3 tests/review_terminal.py target/release/mooseoft
-      - name: Verify v1 fixtures and a fresh contact with independent implementations
+      - name: Exchange v1 archives with independent Python readers and writers
         if: runner.os == 'Linux'
         shell: bash
         run: |
           python3 -m venv "$RUNNER_TEMP/interop-env"
           "$RUNNER_TEMP/interop-env/bin/pip" install 'cryptography==51.0.0' 'cbor2==5.9.0' 'tink==1.14.1'
           "$RUNNER_TEMP/interop-env/bin/python" tests/signature_interop.py target/release/mooseoft
+          "$RUNNER_TEMP/interop-env/bin/python" tests/write_v1.py target/release/mooseoft
       - name: Report Linux workspace coverage
         if: runner.os == 'Linux'
         run: |
