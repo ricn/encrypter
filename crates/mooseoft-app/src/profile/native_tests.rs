@@ -80,6 +80,19 @@ fn native_entry(card: &Card) -> Result<bool> {
     }
 }
 
+fn interrupted_enrollment(home: &Path) -> Result<Card> {
+    let status = Command::new(env::current_exe()?)
+        .args(["--ignored", "--exact", TEST, "--nocapture"])
+        .env(WORKER_HOME, home)
+        .status()?;
+    assert_eq!(status.signal(), Some(9));
+    let bytes = bounded_read(open_state(&home.join(".native-enrollment"))?, 160 * 1024)?;
+    let intent: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let pending = Card::verify(&hex::decode(intent["evidence"].as_str().unwrap())?)?;
+    assert!(native_entry(&pending)?);
+    Ok(pending)
+}
+
 #[test]
 #[ignore = "uses the real macOS Keychain or an unlocked Linux Secret Service"]
 fn unpublished_native_enrollments_are_reconciled() -> Result<()> {
@@ -112,24 +125,28 @@ fn unpublished_native_enrollments_are_reconciled() -> Result<()> {
     drop(_lock);
 
     // Abrupt termination leaves a durable intent. Reopening the home reconciles it.
-    let status = Command::new(env::current_exe()?)
-        .args(["--ignored", "--exact", TEST, "--nocapture"])
-        .env(WORKER_HOME, home)
-        .status()?;
-    assert_eq!(status.signal(), Some(9));
-    let bytes = bounded_read(open_state(&home.join(".native-enrollment"))?, 160 * 1024)?;
-    let intent: serde_json::Value = serde_json::from_slice(&bytes)?;
-    let pending = Card::verify(&hex::decode(intent["evidence"].as_str().unwrap())?)?;
-    assert!(native_entry(&pending)?);
+    let pending = interrupted_enrollment(home)?;
     let restored_copy = tempfile::tempdir()?;
-    std::fs::write(restored_copy.path().join(".native-enrollment"), bytes)?;
+    std::fs::copy(
+        home.join(".native-enrollment"),
+        restored_copy.path().join(".native-enrollment"),
+    )?;
     Profile::discover(restored_copy.path())?;
     assert!(native_entry(&pending)?);
     Profile::discover(home)?;
     assert!(!native_entry(&pending)?);
     assert!(native_entry(&installed.0)?);
     assert!(!home.join(".native-enrollment").try_exists()?);
-    let current = Profile::select(home, None)?;
+
+    // Migration must finish cleanup in the original home before opening the copy.
+    let pending = interrupted_enrollment(home)?;
+    let destination = tempfile::tempdir()?;
+    let migrated = destination.path().join("encrypter");
+    mooseoft_platform::migrate_home(home, &migrated, enrollment::reconcile_legacy)?;
+    assert!(!native_entry(&pending)?);
+    assert!(native_entry(&installed.0)?);
+    assert!(!home.join(".native-enrollment").try_exists()?);
+    let current = Profile::select(&migrated, None)?;
     assert_eq!(current.card.head(), installed.0.head());
     let device = current.unlock(None)?;
     let mut cipher = Vec::new();

@@ -8,6 +8,8 @@ mod state;
 use anyhow::{Result, ensure};
 pub use directory::{publish, publish_directory};
 pub use home::default_home;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use home::{NATIVE_ENROLLMENT, migrate_home};
 pub use secrets::*;
 pub use state::{create_state, lock_home, open_home, open_state, remove_state, replace_state};
 #[cfg(test)]

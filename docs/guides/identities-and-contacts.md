@@ -34,6 +34,8 @@ To keep a trial separate, point either client at a fresh directory with `--home 
 
 On macOS and Linux, the first use of the default profile directory copies existing profiles and contact pins once if the new directory is absent. An existing empty directory stays empty. The previous location remains a backup from the time of migration. Explicit directory overrides select their location directly.
 
+If an enrollment was interrupted in the previous directory, both clients check for unfinished cleanup there, even after an earlier upgrade. If the credential store is locked, unlock Keychain or Secret Service and reopen the default profile directory to retry.
+
 | System | Previous default |
 | --- | --- |
 | macOS | `~/Library/Application Support/com.Mooseoft.Encrypter/` |

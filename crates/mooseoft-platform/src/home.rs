@@ -16,7 +16,7 @@ pub fn default_home() -> Result<PathBuf> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub use unix::default_home;
+pub use unix::{NATIVE_ENROLLMENT, default_home, migrate_home};
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix {
@@ -31,13 +31,15 @@ mod unix {
         path::Path,
     };
 
-    pub fn default_home() -> Result<PathBuf> {
+    pub const NATIVE_ENROLLMENT: &str = ".native-enrollment";
+
+    pub fn default_home(reconcile: impl FnOnce(&Path, &Path) -> Result<()>) -> Result<PathBuf> {
         let user_home = std::env::home_dir()
             .filter(|p| p.is_absolute())
             .context("user home directory unavailable; supply --home")?;
         let home = user_home.join(".mooseoft/encrypter");
         let legacy = platform_data_dir()?;
-        migrate_home(&legacy, &home).with_context(|| {
+        migrate_home(&legacy, &home, reconcile).with_context(|| {
             format!(
                 "initializing {}; use --home {} to select the previous store",
                 home.display(),
@@ -56,36 +58,56 @@ mod unix {
         })
     }
 
-    fn migrate_home(legacy: &Path, home: &Path) -> Result<()> {
-        // An existing destination is authoritative, including a deliberately empty one.
-        let parent = home.parent().context("missing profile directory parent")?;
-        let completed = parent.join(".encrypter-migration-complete");
-        if home == legacy || completed.try_exists()? {
-            return Ok(());
-        }
-        if home.try_exists()? {
-            // Older versions copied the profiles without recording the migration.
-            // Remember that choice when possible, while keeping read-only stores usable.
-            if legacy.is_dir() {
-                let _ = record_migration(&completed);
-            }
-            return Ok(());
-        }
+    fn has_state_files(legacy: &Path) -> Result<bool> {
         let entries = match fs::read_dir(legacy) {
             Ok(entries) => entries,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e.into()),
         };
         for entry in entries {
             if is_state_file(&entry?.path()) {
-                let _lock = lock_home(legacy)?;
-                // A concurrent migration may have finished while we waited.
-                if !home.try_exists()? && !completed.try_exists()? {
-                    copy_state(legacy, home)?;
-                    record_migration(&completed)?;
-                }
-                break;
+                return Ok(true);
             }
+        }
+        Ok(false)
+    }
+
+    /// Reconcile pending state in its original directory under the same lock as the copy.
+    pub fn migrate_home(
+        legacy: &Path,
+        home: &Path,
+        reconcile: impl FnOnce(&Path, &Path) -> Result<()>,
+    ) -> Result<()> {
+        if home == legacy {
+            return Ok(());
+        }
+        let parent = home.parent().context("missing profile directory parent")?;
+        let completed = parent.join(".encrypter-migration-complete");
+        let migrated = completed.try_exists()?;
+        let existing = home.try_exists()?;
+        let pending = legacy.join(NATIVE_ENROLLMENT);
+        if migrated || existing {
+            if !migrated && legacy.is_dir() {
+                // Even an empty destination is authoritative. Keep read-only stores usable.
+                let _ = record_migration(&completed);
+            }
+            // Older versions could leave an intent behind. Access to the backup itself
+            // is optional once the new home is authoritative.
+            if pending.is_file() {
+                let _lock = lock_home(legacy)?;
+                reconcile(legacy, home)?;
+            }
+            return Ok(());
+        }
+        if !pending.try_exists()? && !has_state_files(legacy)? {
+            return Ok(());
+        }
+        let _lock = lock_home(legacy)?;
+        reconcile(legacy, home)?;
+        // A first enrollment or another migration may have finished while we waited.
+        if !home.try_exists()? && !completed.try_exists()? && has_state_files(legacy)? {
+            copy_state(legacy, home)?;
+            record_migration(&completed)?;
         }
         Ok(())
     }
@@ -142,5 +164,27 @@ mod unix {
             Err(rustix::io::Errno::EXIST) => Ok(()),
             Err(e) => Err(e.into()),
         }
+    }
+
+    #[test]
+    fn migration_checks_for_a_published_profile_after_reconciliation() -> Result<()> {
+        let legacy = tempfile::tempdir()?;
+        let root = tempfile::tempdir()?;
+        let home = root.path().join("encrypter");
+        let name = format!("{}.profile", "a".repeat(64));
+        fs::write(legacy.path().join(NATIVE_ENROLLMENT), b"pending")?;
+        migrate_home(legacy.path(), &home, |old, _| {
+            // Model a first enrollment that finished while migration waited for the lock.
+            fs::write(old.join(&name), b"installed")?;
+            fs::remove_file(old.join(NATIVE_ENROLLMENT))?;
+            Ok(())
+        })?;
+        assert!(
+            home.join(&name).is_file(),
+            "the newly published profile was skipped"
+        );
+        assert_eq!(fs::read(home.join(name))?, b"installed");
+        assert!(!home.join(NATIVE_ENROLLMENT).exists());
+        Ok(())
     }
 }

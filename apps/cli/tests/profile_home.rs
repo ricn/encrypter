@@ -26,6 +26,47 @@ fn legacy_dir(home: &Path) -> std::path::PathBuf {
 }
 
 #[test]
+fn default_home_reconciles_legacy_intents_even_after_migration() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let legacy = legacy_dir(home);
+    let new = home.join(".mooseoft/encrypter");
+    let pending = legacy.join(".native-enrollment");
+    // A copied intent must be discarded without contacting the native store.
+    let copied = br#"{"directory":[0,0],"evidence":""}"#;
+    fs::create_dir_all(&legacy)?;
+    let list = || cli(home).args(["identity", "list"]).output();
+    fs::write(&pending, copied)?;
+    assert!(list()?.status.success());
+    assert!(!pending.exists(), "an intent alone must trigger cleanup");
+    assert!(!new.exists());
+
+    let owner = Recovery::derive(&new_phrase()?)?;
+    Profile::create(&legacy, "Reader", &owner, Some("test vault".into()))?;
+    fs::write(&pending, copied)?;
+    assert!(list()?.status.success());
+    assert!(!pending.exists() && !new.join(".native-enrollment").exists());
+    Profile::select(&new, None)?.unlock(Some("test vault".into()))?;
+
+    fs::write(&pending, copied)?;
+    assert!(list()?.status.success());
+    assert!(
+        !pending.exists(),
+        "an older migration may have skipped cleanup"
+    );
+    // The old path may be repurposed once the migration has finished.
+    fs::rename(&legacy, home.join("backup"))?;
+    fs::write(&legacy, b"unrelated file")?;
+    let active = list()?;
+    assert!(
+        active.status.success(),
+        "a retired backup path blocked the current home"
+    );
+    assert!(String::from_utf8(active.stdout)?.contains(owner.fingerprint().as_str()));
+    Ok(())
+}
+
+#[test]
 fn default_moves_to_dot_directory_and_overrides_select_their_own_store() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let home = tmp.path();

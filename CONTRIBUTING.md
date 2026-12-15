@@ -130,7 +130,7 @@ The tests check that the destination file is absent and standard output contains
 
 ### Native credential cleanup
 
-For changes to native enrollment or cleanup, use an isolated test account with an unlocked macOS Keychain or an unlocked Linux Secret Service in your D-Bus session. Linux also needs `gdbus`. This opt-in test checks that a second credential exists before profile publication fails and that cleanup removes it. It then interrupts a separate enrollment, reopens the profile and uses the original device to sign and open a file.
+For changes to native enrollment or cleanup, use an isolated test account with an unlocked macOS Keychain or an unlocked Linux Secret Service in your D-Bus session. Linux also needs `gdbus`. This opt-in test checks that a second credential exists before profile publication fails and that cleanup removes it. It also interrupts enrollment before reopening the original home and again before migration. It uses the original device to sign and open a file from the migrated profile.
 
 ```sh
 cargo test --locked --release -p mooseoft-app --lib profile::native_tests::unpublished_native_enrollments_are_reconciled -- --ignored --exact --nocapture
