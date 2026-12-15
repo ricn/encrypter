@@ -1,6 +1,8 @@
 use crate::{desktop::*, ui::*};
 use gpui::{prelude::*, *};
-use gpui_component::{Disableable, IconName, checkbox::Checkbox, h_flex, tooltip::Tooltip, v_flex};
+use gpui_component::{
+    Disableable, IconName, checkbox::Checkbox, h_flex, input::InputState, tooltip::Tooltip, v_flex,
+};
 
 fn source_path(id: impl Into<ElementId>, path: String) -> Stateful<Div> {
     note(path.clone())
@@ -416,6 +418,27 @@ impl Desktop {
                 section()
                     .child(ink(format!("Required company recovery · {}", p.name)))
                     .child(self.fingerprint_value("Recovery identity", &p.recipient, cx)),
+            );
+        }
+        if matches!(mode, Mode::Open | Mode::Archive) {
+            let retry = if self.stdin && self.draft.file.is_none() {
+                "If the limit is too low, restart the pipeline and raise or clear the limit."
+            } else {
+                "If the limit is too low, raise it or clear it and check again."
+            };
+            let limit = self.draft.staging_limit.get_or_insert_with(|| {
+                cx.new(|cx| InputState::new(w, cx).placeholder("Optional temporary storage cap"))
+            });
+            let counts = if mode == Mode::Archive {
+                "Counts the original content, framing and signatures."
+            } else {
+                "Counts file contents or the complete collection stream."
+            };
+            body = body.child(
+                v_flex()
+                    .gap_1()
+                    .child(field("Staging limit (bytes)", limit))
+                    .child(note(format!("{counts} {retry}")).text_xs()),
             );
         }
         if self.draft.key == KeySource::Paper && self.restored.is_none() {

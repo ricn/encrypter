@@ -63,11 +63,12 @@ impl FileKey {
         source: Source,
         pass: Option<SecretString>,
         archive: bool,
+        staging_limit: u64,
     ) -> Result<CheckedExport> {
         match self {
-            Self::Device(p) => {
-                ReaderIdentity::daily(&p, &p.unlock(pass)?)?.check_file(source.open()?)
-            }
+            Self::Device(p) => ReaderIdentity::daily(&p, &p.unlock(pass)?)?
+                .with_staging_limit(staging_limit)
+                .check_file(source.open()?),
             Self::Paper {
                 key,
                 home,
@@ -87,12 +88,15 @@ impl FileKey {
                     .transpose()?
                     .flatten();
                 let reader = ReaderIdentity::recovery(owner, profile.as_ref())?
-                    .with_recovery_home(home.as_deref());
+                    .with_recovery_home(home.as_deref())
+                    .with_staging_limit(staging_limit);
                 if archive {
                     let profile = profile.as_ref().context(
                         "Restore this identity on this computer before preparing an encrypted copy.",
                     )?;
-                    reader.check_archive(source.open()?, &profile.unlock(pass)?)
+                    // Opening standard input claims it for the rest of the session.
+                    let device = profile.unlock(pass)?;
+                    reader.check_archive(source.open()?, &device)
                 } else {
                     reader.check_file(source.open()?)
                 }
@@ -136,7 +140,11 @@ impl Desktop {
     fn begin_file(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         ensure!(
             !self.draft.paths.is_empty() || self.has_piped_input(),
-            "Choose a file first."
+            if self.stdin {
+                "Standard input was already read. Restart the pipeline or choose a file."
+            } else {
+                "Choose a file first."
+            }
         );
         let mode = self.mode;
         if mode == Mode::Share {
@@ -147,6 +155,13 @@ impl Desktop {
             );
         }
         if matches!(mode, Mode::Open | Mode::Archive) {
+            let limit = self.draft.staging_limit_text(cx);
+            let staging_limit = match limit.trim() {
+                "" => core::DEFAULT_MAX_STAGING_BYTES,
+                value => value.parse::<u64>().context(
+                    "Enter a whole number of bytes (zero or more) or leave the staging limit blank.",
+                )?,
+            };
             let Some(key) = self.file_key(w, cx)? else {
                 return Ok(());
             };
@@ -166,7 +181,7 @@ impl Desktop {
                     if let Some(size) = source.progress.total {
                         core::FileOperation::Decrypt.check_space(size, None)?;
                     }
-                    let checked = key.check(source, pass, mode == Mode::Archive)?;
+                    let checked = key.check(source, pass, mode == Mode::Archive, staging_limit)?;
                     ensure!(
                         !(stdout && mode != Mode::Archive && checked.collection().is_some()),
                         "Decrypt this collection without --stdout to save it to a new folder."
@@ -181,6 +196,7 @@ impl Desktop {
                     v.screen = Screen::Review;
                     v.paper = None;
                     v.fields.remove("pass");
+                    v.draft.staging_limit = None;
                     v.public_details = false;
                 },
             );
