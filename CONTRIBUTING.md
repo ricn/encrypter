@@ -20,7 +20,11 @@ The [replay tests](crates/mooseoft-file/tests/parser_replay.rs) use public v1 fi
 MOOSEOFT_FUZZ_SEED=712 MOOSEOFT_FUZZ_CASES=2048 cargo test --offline --locked --release -p mooseoft-file --test parser_replay -- envelope --exact
 ```
 
-The weekly job uses its run number as the seed, 2,048 cases per target, 90 seconds and 2 GiB of virtual memory per test process. Local runs accept 1–4,096 cases. A panic, timeout or failed assertion fails the job. The envelope must authenticate through EOF. The package checks signatures and content even when the frame split changes. A tar index checks structure only, so changing a file body can leave the index valid while invalidating a signed package.
+The weekly job uses its run number as the seed, 2,048 cases per target, 90 seconds and 2 GiB of virtual memory per test process. Local runs accept 1–4,096 cases. A panic, timeout or failed assertion fails the job.
+
+- `envelope` reads through EOF to check authentication.
+- `package` splits file and collection content into new frames. Verification must accept the same bytes and reject a change to the final content byte.
+- `collection` compares streaming and seekable indexes. It also checks known valid and invalid names and entry types with recalculated tar checksums. A body change can leave the index valid while invalidating the signed package.
 
 Minimize confirmed failures into focused tests beside the affected parser. Use only public or synthetic inputs, keep bytes and secrets out of diagnostics and follow [private reporting](SECURITY.md#reporting-a-vulnerability) for suspected vulnerabilities.
 

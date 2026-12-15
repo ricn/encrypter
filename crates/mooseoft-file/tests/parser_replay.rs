@@ -4,6 +4,7 @@ use mooseoft_file::{CollectionIndex, open_signed, verify_into_staging};
 use mooseoft_identity::Recovery;
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use std::io::{Cursor, Read};
+use tar::EntryType::{Directory, Fifo, Link, Symlink, XHeader};
 
 const FILE: &[u8] = include_bytes!("../../../testdata/packages/signed-v1.moose");
 const COLLECTION: &[u8] = include_bytes!("../../../testdata/packages/collection-v1.moose");
@@ -69,26 +70,31 @@ fn package() -> Result<()> {
     assert!(verify_into_staging(&collection[..], &mut tar)?.is_collection());
     let mut content = Vec::new();
     assert!(!verify_into_staging(&file[..], &mut content)?.is_collection());
-    // The fixture uses one frame. Changing the split keeps the signed content intact.
-    assert!(file[12..12 + content.len()] == content);
+    assert!(content == include_bytes!("../../../testdata/packages/message.txt"));
+    // Both fixtures have one content frame after the eight-byte package header.
+    let fixtures = [(&file, &content), (&collection, &tar)];
+    for (original, body) in fixtures {
+        assert!(original[8..12] == (body.len() as u32).to_be_bytes());
+        assert!(original[12..12 + body.len()] == *body);
+    }
     campaign(|rng| {
-        let original = if rng.gen_bool(0.5) {
-            &file
-        } else {
-            &collection
-        };
+        let (original, body) = fixtures[rng.gen_range(0..fixtures.len())];
         let changed = mutate(original, rng);
         assert!(verify_into_staging(&changed[..], std::io::sink()).is_err());
 
-        let mut reframed = file[..8].to_vec();
-        for part in content.chunks(rng.gen_range(1..=content.len())) {
+        // Splitting the content preserves its signed digest. Changing the final byte must fail.
+        let mut reframed = original[..8].to_vec();
+        for part in body.chunks(rng.gen_range(1..body.len())) {
             reframed.extend_from_slice(&(part.len() as u32).to_be_bytes());
             reframed.extend_from_slice(part);
         }
-        reframed.extend_from_slice(&file[12 + content.len()..]);
+        let last_byte = reframed.len() - 1;
+        reframed.extend_from_slice(&original[12 + body.len()..]);
         let mut staged = Vec::new();
         assert!(verify_into_staging(&reframed[..], &mut staged).is_ok());
-        assert!(staged == content);
+        assert!(staged == *body);
+        reframed[last_byte] ^= 1;
+        assert!(verify_into_staging(&reframed[..], std::io::sink()).is_err());
     });
     Ok(())
 }
@@ -110,6 +116,30 @@ fn indexes_agree(bytes: &[u8]) -> bool {
         (Err(_), Err(_)) => false,
         _ => panic!("collection indexers disagree"),
     }
+}
+
+// Both indexers share validation. Check known outcomes with a correct checksum
+// so that the header reaches the name and entry type checks.
+fn check_member_header(tar: &[u8], rng: &mut StdRng) {
+    let mut changed = tar.to_vec();
+    let mut header = tar::Header::from_byte_slice(&tar[..512]).clone();
+    let mut accepted = |header: &mut tar::Header| {
+        header.set_cksum();
+        changed[..512].copy_from_slice(header.as_bytes());
+        indexes_agree(&changed)
+    };
+
+    let at = rng.gen_range(0..header.path_bytes().len());
+    header.as_old_mut().name[at] = b'?';
+    assert!(!accepted(&mut header), "accepted a nonportable name");
+    header.as_old_mut().name[at] = rng.gen_range(b'a'..=b'z');
+    assert!(accepted(&mut header), "rejected a portable name");
+
+    // The fixture has a nonempty body, so a directory is also invalid here.
+    let invalid = [Directory, Fifo, Link, Symlink, XHeader];
+    let kind = invalid[rng.gen_range(0..invalid.len())];
+    header.set_entry_type(kind);
+    assert!(!accepted(&mut header), "accepted entry type {kind:?}");
 }
 
 #[test]
@@ -134,16 +164,8 @@ fn collection() -> Result<()> {
     assert!(indexes_agree(&synthetic));
     campaign(|rng| {
         let original = if rng.gen_bool(0.5) { &tar } else { &synthetic };
-        let mut changed = mutate(original, rng);
-        if changed.len() >= 512 && rng.gen_bool(0.5) {
-            // Exercise path and type validation behind the tar checksum.
-            let field = rng.gen_range(0..100);
-            changed[field] = rng.r#gen();
-            let mut header = tar::Header::from_byte_slice(&changed[..512]).clone();
-            header.set_cksum();
-            changed[..512].copy_from_slice(header.as_bytes());
-        }
-        indexes_agree(&changed);
+        indexes_agree(&mutate(original, rng));
+        check_member_header(&tar, rng);
     });
     Ok(())
 }
