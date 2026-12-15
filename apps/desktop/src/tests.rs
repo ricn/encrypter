@@ -319,12 +319,21 @@ fn archive_validation_keeps_standard_input_available_for_retry(cx: &mut TestAppC
         Some("fixture vault".into()),
     )
     .unwrap();
+    // Changing folders clears the form. Retry through the same window and pipe.
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::Identity, w, cx)));
+    cx.run_until_parked();
+    click(cx, "folder");
+    cx.simulate_path_prompt_response(|_| Some(vec![restored.path().into()]));
+    cx.run_until_parked();
     cx.update(|_, cx| {
-        view.update(cx, |v, _| {
-            v.home = Some(restored.path().into());
-            v.refresh();
-        })
+        let v = view.read(cx);
+        assert_eq!(v.home.as_deref(), Some(restored.path()));
+        assert!(v.has_piped_input());
     });
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::File(Mode::Archive), w, cx)));
+    cx.run_until_parked();
+    paste_words(&view, cx, 0, &words);
+    set_field(&view, cx, "pass", "fixture vault");
     click(cx, "run-file");
     cx.update(|_, cx| {
         let v = view.read(cx);

@@ -65,6 +65,16 @@ impl Read for TrackedInput {
 #[test]
 fn only_a_nonempty_read_consumes_the_pipe() -> io::Result<()> {
     let consumed = Arc::new(AtomicBool::new(false));
+    let first = Arc::new(FileProgress::default());
+    let mut empty = first
+        .clone()
+        .reader(Box::new(io::empty()), Some(consumed.clone()));
+    assert_eq!(empty.read(&mut [0])?, 0);
+    assert!(!consumed.load(Ordering::Relaxed));
+    first.cancel();
+    assert!(empty.read(&mut [0]).is_err());
+    assert!(!consumed.load(Ordering::Relaxed));
+
     let progress = Arc::new(FileProgress::default());
     let mut reader = progress
         .clone()
