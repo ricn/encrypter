@@ -234,10 +234,36 @@ fn staging_limit_survives_identity_setup_for_the_selected_file(cx: &mut TestAppC
 
 #[gpui::test]
 fn archive_validation_keeps_standard_input_available_for_retry(cx: &mut TestAppContext) {
+    // Give this window a real pipe without changing stdin for other GPUI tests.
+    const WORKER: &str = "MOOSEOFT_DESKTOP_PIPE_TEST";
+    if std::env::var_os(WORKER).is_none() {
+        use std::{
+            io::Write,
+            process::{Command, Stdio},
+        };
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::archive_validation_keeps_standard_input_available_for_retry",
+            ])
+            .env(WORKER, "1")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let sent = child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(include_bytes!("../../../testdata/packages/signed-v1.moose"));
+        assert!(child.wait().unwrap().success());
+        sent.unwrap();
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let words = format!("{}art", "abandon ".repeat(23));
     let owner = Recovery::from_paper(&words).unwrap();
-    Profile::create(dir.path(), "Reader", &owner, Some("fixture vault".into())).unwrap();
+    let profile =
+        Profile::create(dir.path(), "Reader", &owner, Some("fixture vault".into())).unwrap();
     let (view, cx) = desk(
         cx,
         Launch {
@@ -267,10 +293,50 @@ fn archive_validation_keeps_standard_input_available_for_retry(cx: &mut TestAppC
         assert!(v.has_piped_input(), "vault failure consumed the pipe");
         assert!(v.staged.is_none() && v.screen == Screen::File(Mode::Archive));
         assert_eq!(v.draft.staging_limit_text(cx), "123");
-        // Once a check actually reads the pipe it cannot be rewound.
-        v.piped_consumed
-            .store(true, std::sync::atomic::Ordering::Relaxed);
     });
+    profile.retire_exposed_identity().unwrap();
+    set_field(&view, cx, "pass", "fixture vault");
+    set_staging_limit(&view, cx, "");
+    click(cx, "run-file");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(
+            v.error
+                .as_deref()
+                .unwrap()
+                .contains("credentials were retired")
+        );
+        assert!(
+            v.has_piped_input(),
+            "retirement check consumed unread stdin"
+        );
+    });
+    let restored = tempfile::tempdir().unwrap();
+    Profile::create(
+        restored.path(),
+        "Restored",
+        &owner,
+        Some("fixture vault".into()),
+    )
+    .unwrap();
+    cx.update(|_, cx| {
+        view.update(cx, |v, _| {
+            v.home = Some(restored.path().into());
+            v.refresh();
+        })
+    });
+    click(cx, "run-file");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(
+            v.screen == Screen::Review && v.staged.is_some(),
+            "{:?}",
+            v.error
+        );
+        assert!(!v.has_piped_input());
+    });
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::File(Mode::Archive), w, cx)));
+    cx.run_until_parked();
     click(cx, "run-file");
     cx.update(|_, cx| {
         assert!(
