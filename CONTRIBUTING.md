@@ -88,12 +88,17 @@ Open `target/coverage/html/index.html` to see which lines the Rust tests, CLI/de
 
 ### Exchange signed archives
 
-To run just the independent archive exchange with a release CLI and the pinned Python dependencies, use the commands below. The [Python writer](tests/write_v1.py) creates fresh memberships, signatures, recipient slots and Tink streams for fixed cases. It checks empty input, segment and frame boundaries, two readers, declined review, damaged input and a missing signed role. The cases repeat while keys and ciphertext change each run.
+On macOS or Linux, activate a Python environment with the [dependencies pinned in CI](.github/workflows/rust.yml). Run these commands from the repository root.
 
 ```sh
+cargo build --locked --release -p mooseoft
 python3 -B tests/signature_interop.py target/release/mooseoft
 python3 -B tests/write_v1.py target/release/mooseoft
 ```
+
+The [Python writer](tests/write_v1.py) creates fresh memberships, signatures, recipient slots and Tink streams. It covers empty input, segment and frame boundaries, and two recipients. It also uses a disposable CLI contact card to check that the same archive opens with both the daily key and recovery words.
+
+The tests check that the destination file is absent and standard output contains zero bytes while approval is pending. The same checks apply after declined review, truncation, an invalid membership or manifest signature, or a missing signed role.
 
 ### Native credential cleanup
 
