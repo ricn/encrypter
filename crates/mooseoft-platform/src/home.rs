@@ -85,20 +85,29 @@ mod unix {
         let completed = parent.join(".encrypter-migration-complete");
         let migrated = completed.try_exists()?;
         let existing = home.try_exists()?;
-        let copy = !migrated && !existing && has_state_files(legacy)?;
-        // Earlier migrations could finish without reconciling an interrupted enrollment.
-        if copy || legacy.join(NATIVE_ENROLLMENT).try_exists()? {
-            let _lock = lock_home(legacy)?;
-            reconcile(legacy, home)?;
-            // A concurrent migration may have finished while we waited.
-            if copy && !home.try_exists()? && !completed.try_exists()? {
-                copy_state(legacy, home)?;
-                record_migration(&completed)?;
+        let pending = legacy.join(NATIVE_ENROLLMENT);
+        if migrated || existing {
+            if !migrated && legacy.is_dir() {
+                // Even an empty destination is authoritative. Keep read-only stores usable.
+                let _ = record_migration(&completed);
             }
+            // Older versions could leave an intent behind. Access to the backup itself
+            // is optional once the new home is authoritative.
+            if pending.is_file() {
+                let _lock = lock_home(legacy)?;
+                reconcile(legacy, home)?;
+            }
+            return Ok(());
         }
-        if !migrated && existing && legacy.is_dir() {
-            // Even an empty destination is authoritative. Keep read-only stores usable.
-            let _ = record_migration(&completed);
+        if !pending.try_exists()? && !has_state_files(legacy)? {
+            return Ok(());
+        }
+        let _lock = lock_home(legacy)?;
+        reconcile(legacy, home)?;
+        // A first enrollment or another migration may have finished while we waited.
+        if !home.try_exists()? && !completed.try_exists()? && has_state_files(legacy)? {
+            copy_state(legacy, home)?;
+            record_migration(&completed)?;
         }
         Ok(())
     }
@@ -155,5 +164,27 @@ mod unix {
             Err(rustix::io::Errno::EXIST) => Ok(()),
             Err(e) => Err(e.into()),
         }
+    }
+
+    #[test]
+    fn migration_checks_for_a_published_profile_after_reconciliation() -> Result<()> {
+        let legacy = tempfile::tempdir()?;
+        let root = tempfile::tempdir()?;
+        let home = root.path().join("encrypter");
+        let name = format!("{}.profile", "a".repeat(64));
+        fs::write(legacy.path().join(NATIVE_ENROLLMENT), b"pending")?;
+        migrate_home(legacy.path(), &home, |old, _| {
+            // Model a first enrollment that finished while migration waited for the lock.
+            fs::write(old.join(&name), b"installed")?;
+            fs::remove_file(old.join(NATIVE_ENROLLMENT))?;
+            Ok(())
+        })?;
+        assert!(
+            home.join(&name).is_file(),
+            "the newly published profile was skipped"
+        );
+        assert_eq!(fs::read(home.join(name))?, b"installed");
+        assert!(!home.join(NATIVE_ENROLLMENT).exists());
+        Ok(())
     }
 }

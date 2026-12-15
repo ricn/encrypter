@@ -54,6 +54,15 @@ fn default_home_reconciles_legacy_intents_even_after_migration() -> Result<()> {
         !pending.exists(),
         "an older migration may have skipped cleanup"
     );
+    // The old path may be repurposed once the migration has finished.
+    fs::rename(&legacy, home.join("backup"))?;
+    fs::write(&legacy, b"unrelated file")?;
+    let active = list()?;
+    assert!(
+        active.status.success(),
+        "a retired backup path blocked the current home"
+    );
+    assert!(String::from_utf8(active.stdout)?.contains(owner.fingerprint().as_str()));
     Ok(())
 }
 
