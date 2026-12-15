@@ -82,6 +82,24 @@ fn check_input(
     }
 }
 
+// Reject known conflicts before reading a one-shot input. Publication still has to be exclusive.
+fn check_output_path(path: &Path) -> Result<()> {
+    match path.symlink_metadata() {
+        Ok(_) => anyhow::bail!("destination already exists"),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    ensure!(
+        path.file_name().is_some() && parent.is_dir(),
+        "choose a path inside an existing folder"
+    );
+    Ok(())
+}
+
 fn destination<'a>(path: &'a Path, stdout: &'a mut dyn Write) -> Destination<'a> {
     if path == Path::new("-") {
         Destination::Stream(stdout)
@@ -233,10 +251,10 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
             out,
             review,
         } => {
-            ensure!(
-                out.as_deref() != Some(Path::new("-")),
-                "choose a new archive file path"
-            );
+            if let Some(path) = &out {
+                ensure!(path != Path::new("-"), "choose a new archive file path");
+                check_output_path(path)?;
+            }
             let owner = terminal::read_paper()?;
             let fingerprint = owner.fingerprint();
             if let Some(id) = active_id {
@@ -533,14 +551,16 @@ fn run(cli: Cli) -> Result<()> {
             protect_for,
             replacement_authority,
         } => {
-            let folder = home()?;
             let encrypted = archive || protect_for.is_some();
             let explicit_dir = out_dir.is_some();
             let requested = out.or(out_dir);
             if requested.as_deref() == Some(Path::new("-")) {
                 ensure!(!explicit_dir, "choose a new output folder");
                 ensure!(!encrypted, "choose a new archive file path");
+            } else if let Some(path) = &requested {
+                check_output_path(path)?;
             }
+            let folder = home()?;
             let target = protect_for
                 .as_deref()
                 .map(|id| Profile::load(&folder, id))

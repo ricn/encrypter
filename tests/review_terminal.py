@@ -219,6 +219,37 @@ assert restored == original
     run_prompted([sys.executable, "-c", supervisor, *command], [(b"24 English recovery words: ", b"\x03")])
 
 
+def check_existing_destinations(binary, folder):
+    home = Path(folder) / "unused-reader"
+    directory = Path(folder) / "existing"
+    directory.mkdir()
+    existing = directory / "keep"
+    existing.write_bytes(b"original")
+    link = Path(folder) / "dangling"
+    link.symlink_to("missing")
+
+    def reject(args, reason=b"destination already exists"):
+        # A known conflict needs neither a terminal prompt nor a single byte of stdin.
+        reader, writer = os.pipe()
+        with os.fdopen(reader, "rb") as stream:
+            with os.fdopen(writer, "wb") as producer:
+                producer.write(b"only copy")
+            result = subprocess.run([binary, "--home", home, *args], stdin=stream,
+                                    capture_output=True, start_new_session=True, timeout=15)
+            assert result.returncode == 1 and reason in result.stderr, result.stderr
+            assert not result.stdout and stream.read() == b"only copy"
+
+    decrypt = ["decrypt", "-", "--recovery"]
+    for review in ([], ["--review"]):
+        reject(decrypt + review + ["--out", existing])
+        reject(decrypt + review + ["--out-dir", directory])
+    reject(decrypt + ["--out", link])
+    reject(decrypt + ["--out", folder / "missing" / "file"], b"existing folder")
+    reject(["identity", "recover", "--name", "Owner", "--vault", "--file", "-", "--out", existing])
+    assert not home.exists() and link.is_symlink()
+    assert list(directory.iterdir()) == [existing] and existing.read_bytes() == b"original"
+
+
 def check_piped_reprotection(binary, folder, fixture):
     cli = [binary, "--home", Path(folder) / "piped-reprotection"]
     archive = fixture / "packages/signed-v1.moose"
@@ -619,6 +650,7 @@ if __name__ == "__main__":
         check_fixed_signed_recovery(binary, home, fixture)
         check_inspection_limits(binary, home, fixture)
         check_private_prompt_cancellation(binary, home, fixture)
+        check_existing_destinations(binary, Path(home))
         check_piped_reprotection(binary, home, fixture)
         check_recovery_confirmation(binary, home, fixture)
         check_company_retirement_exit_status(binary, home, fixture)
