@@ -34,14 +34,16 @@ impl Source {
             file.rewind()?;
             Box::new(file)
         } else {
-            let pipe = self.pipe.context("No input selected.")?;
+            let pipe = self.pipe.as_ref().context("No input selected.")?;
+            // Hold the lock from the availability check through the reader's last read.
+            let input = io::stdin().lock();
             ensure!(
-                !pipe.swap(true, std::sync::atomic::Ordering::Relaxed),
+                !pipe.load(std::sync::atomic::Ordering::Relaxed),
                 "Standard input was already consumed."
             );
-            Box::new(io::stdin().lock())
+            Box::new(input)
         };
-        Ok(self.progress.reader(reader))
+        Ok(self.progress.reader(reader, self.pipe))
     }
 }
 enum PaperKey {
@@ -94,7 +96,6 @@ impl FileKey {
                     let profile = profile.as_ref().context(
                         "Restore this identity on this computer before preparing an encrypted copy.",
                     )?;
-                    // Opening standard input claims it for the rest of the session.
                     let device = profile.unlock(pass)?;
                     reader.check_archive(source.open()?, &device)
                 } else {

@@ -29,16 +29,22 @@ impl FileProgress {
     pub fn canceled(&self) -> bool {
         self.canceled.load(Ordering::Relaxed)
     }
-    pub fn reader(self: Arc<Self>, source: Box<dyn Read>) -> impl Read {
+    pub fn reader(
+        self: Arc<Self>,
+        source: Box<dyn Read>,
+        piped_consumed: Option<Arc<AtomicBool>>,
+    ) -> impl Read {
         TrackedInput {
             source,
             progress: self,
+            piped_consumed,
         }
     }
 }
 struct TrackedInput {
     source: Box<dyn Read>,
     progress: Arc<FileProgress>,
+    piped_consumed: Option<Arc<AtomicBool>>,
 }
 impl Read for TrackedInput {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -46,7 +52,39 @@ impl Read for TrackedInput {
             return Err(io::Error::other("File check canceled."));
         }
         let n = self.source.read(buf)?;
+        if n > 0
+            && let Some(consumed) = self.piped_consumed.take()
+        {
+            consumed.store(true, Ordering::Relaxed);
+        }
         self.progress.bytes.fetch_add(n as u64, Ordering::Relaxed);
         Ok(n)
     }
+}
+
+#[test]
+fn only_a_nonempty_read_consumes_the_pipe() -> io::Result<()> {
+    let consumed = Arc::new(AtomicBool::new(false));
+    let first = Arc::new(FileProgress::default());
+    let mut empty = first
+        .clone()
+        .reader(Box::new(io::empty()), Some(consumed.clone()));
+    assert_eq!(empty.read(&mut [0])?, 0);
+    assert!(!consumed.load(Ordering::Relaxed));
+    first.cancel();
+    assert!(empty.read(&mut [0]).is_err());
+    assert!(!consumed.load(Ordering::Relaxed));
+
+    let progress = Arc::new(FileProgress::default());
+    let mut reader = progress
+        .clone()
+        .reader(Box::new(&b"ab"[..]), Some(consumed.clone()));
+    assert_eq!(reader.read(&mut [])?, 0);
+    assert!(!consumed.load(Ordering::Relaxed));
+    assert_eq!(reader.read(&mut [0])?, 1);
+    assert!(consumed.load(Ordering::Relaxed));
+    progress.cancel();
+    assert!(reader.read(&mut [0]).is_err());
+    assert!(consumed.load(Ordering::Relaxed));
+    Ok(())
 }
