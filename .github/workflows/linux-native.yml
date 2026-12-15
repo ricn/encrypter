@@ -1,0 +1,55 @@
+name: Linux native enrollment
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/linux-native.yml'
+      - 'Cargo.*'
+      - 'rust-toolchain.toml'
+      - 'crates/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  enrollment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Prepare the disposable runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus-daemon gnome-keyring libglib2.0-bin
+          cargo test --locked --release -p mooseoft-app --lib --no-run --message-format=json |
+            jq -er 'select(.profile.test and .target.name == "mooseoft_app" and .executable) | .executable' > "$RUNNER_TEMP/test-path"
+        shell: bash
+      - name: Verify enrollment and recovery in a private bus session
+        shell: bash
+        run: |
+          session_dir=$(mktemp -d "$RUNNER_TEMP/enrollment.XXXXXXXX")
+          trap 'rm -rf -- "$session_dir"' EXIT
+          export HOME="$session_dir" XDG_RUNTIME_DIR="$session_dir/run"
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          export XDG_DATA_HOME="$HOME/.local/share"
+          export XDG_CONFIG_HOME="$HOME/.config"
+          TEST_BINARY=$(cat "$RUNNER_TEMP/test-path")
+          export TEST_BINARY
+          # Keep diagnostics from the entire session, including startup, out of public logs.
+          if ! dbus-run-session -- bash -euo pipefail >/dev/null 2>&1 <<'SESSION'
+          openssl rand -hex 32 | gnome-keyring-daemon --unlock --components=secrets
+          gnome-keyring-daemon --start --components=secrets
+          "$TEST_BINARY" --ignored --exact profile::native_tests::unpublished_native_enrollments_are_reconciled |
+            grep -E '^test result: ok\. 1 passed; 0 failed;'
+          SESSION
+          then
+            echo '::error::The private Linux enrollment session failed or did not run exactly one test.'
+            exit 1
+          fi
+          {
+            echo "Passed on $(git rev-parse HEAD), $(lsb_release -ds), $(uname -m)"
+            dpkg-query -W gnome-keyring dbus-daemon
+            echo "Verified enrollment, failed publication, interrupted cleanup and reuse of the installed device."
+          } >> "$GITHUB_STEP_SUMMARY"

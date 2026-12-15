@@ -99,11 +99,15 @@ Open `target/coverage/html/index.html` to see which lines the Rust tests, CLI/de
 
 ### Native credential cleanup
 
-For changes to native enrollment or cleanup, use an unlocked macOS Keychain or an unlocked Linux Secret Service in your D-Bus session. Linux also needs `gdbus`. This opt-in test interrupts a disposable enrollment, checks that the unpublished credential is removed, and uses the original device to sign and open a file.
+For changes to native enrollment or cleanup, use an isolated test account with an unlocked macOS Keychain or an unlocked Linux Secret Service in your D-Bus session. Linux also needs `gdbus`. This opt-in test checks that a second credential exists before profile publication fails and that cleanup removes it. It then interrupts a separate enrollment, reopens the profile and uses the original device to sign and open a file.
 
 ```sh
 cargo test --locked --release -p mooseoft-app --lib profile::native_tests::unpublished_native_enrollments_are_reconciled -- --ignored --exact --nocapture
 ```
+
+The [Linux native enrollment job](.github/workflows/linux-native.yml) runs the same test on a fresh Ubuntu runner with a disposable home, private D-Bus session and unlocked GNOME Keyring. It runs on pull requests that change the workflow, a shared crate, the workspace manifest, the lockfile or the Rust toolchain. The job summary records the tested commit, environment and outcome. Keep provider review details and credentials private.
+
+**Linux release decision (14 December 2026).** The maintainer approved the current Linux native provider configuration for release for both clients. Revisit the decision when changing providers or provider features. This decision covers the credential backend only.
 
 ## Send a change
 

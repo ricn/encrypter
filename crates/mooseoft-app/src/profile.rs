@@ -344,7 +344,9 @@ impl Profile {
         let publish_profile = || -> Result<Stored> {
             let protected = Protected::seal(&store_id(&card), &bytes, vault)?;
             #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
-            native_tests::interrupt_at("after native seal");
+            if external {
+                native_tests::after_native_seal(&card);
+            }
             let stored = Stored {
                 evidence: hex::encode(card.evidence()),
                 replacement: replacement.as_ref().map(hex::encode),
