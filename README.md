@@ -44,9 +44,9 @@ Maya runs `mooseoft decrypt fieldwork.moose --review` to check Alex’s signatur
 
 ## Latest security audit
 
-**[6.3 Astra Ultra report](docs/audits/2026-12-11-6.3-astra-ultra-80bf463.md)** · 11 December 2026 · [Commit `80bf463`](https://github.com/ricn/encrypter/tree/80bf463a11acb02089e5d882f3f8f166171ceaac)
+**[15 December 2026 model-assisted report](docs/audits/2026-12-15-model-a7d9a11.md)** · [Commit `a7d9a11`](https://github.com/ricn/encrypter/tree/a7d9a11d524f995bff264d12721a6562f79c42d8)
 
-This model-assisted review covered the desktop app, CLI, shared Rust crates, and file format interoperability. The report lists [four low-severity findings](docs/audits/2026-12-11-6.3-astra-ultra-80bf463.md#findings). [Independent security review and recovery testing of packaged builds](docs/audits/2026-12-11-6.3-astra-ultra-80bf463.md#open-questions-and-follow-up) remain open.
+This review covered the desktop app, CLI, shared Rust crates, file format interoperability, parser replay and release checks. The report lists [three low-severity findings](docs/audits/2026-12-15-model-a7d9a11.md#findings). The previous [6.3 Astra Ultra report](docs/audits/2026-12-11-6.3-astra-ultra-80bf463.md) at `80bf463` remains available. [Independent security review and recovery testing of packaged builds](docs/audits/2026-12-15-model-a7d9a11.md#open-questions-and-follow-up) remain open.
 
 ## Inside the project
 
