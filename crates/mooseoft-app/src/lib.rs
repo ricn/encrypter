@@ -13,7 +13,9 @@ pub use mooseoft_identity::{
     CURRENT_PAPER_VERSION, Card, CompanyPolicy, Device, Recovery, check_name, new_phrase,
     parse_fingerprint, parse_phrase,
 };
-pub use mooseoft_platform::{bounded_read, default_home, publish};
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub use mooseoft_platform::default_home;
+pub use mooseoft_platform::{bounded_read, publish};
 pub use profile::*;
 pub use secrecy::SecretString;
 

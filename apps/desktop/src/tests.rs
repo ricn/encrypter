@@ -80,6 +80,55 @@ fn recipient_checkboxes_use_the_desktop_accent(cx: &mut TestAppContext) {
     });
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[gpui::test]
+fn desktop_startup_reconciles_legacy_enrollment(cx: &mut TestAppContext) {
+    // Isolate both default locations from the developer and other tests.
+    const WORKER: &str = "MOOSEOFT_DESKTOP_MIGRATION_TEST";
+    if std::env::var_os(WORKER).is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        #[cfg(target_os = "linux")]
+        let old = home.join("data/encrypter");
+        #[cfg(target_os = "macos")]
+        let old = home.join("Library/Application Support/com.Mooseoft.Encrypter");
+        let owner = Recovery::derive(&core::new_phrase().unwrap()).unwrap();
+        Profile::create(&old, "Reader", &owner, Some("fixture vault".into())).unwrap();
+        let intent = old.join(".native-enrollment");
+        fs::write(&intent, br#"{"directory":[0,0],"evidence":""}"#).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::desktop_startup_reconciles_legacy_enrollment",
+            ])
+            .env(WORKER, owner.fingerprint())
+            .env("HOME", home)
+            .env("XDG_DATA_HOME", home.join("data"))
+            .env_remove("MOOSEOFT_HOME")
+            .status()
+            .unwrap();
+        assert!(status.success() && !intent.exists());
+        return;
+    }
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: None,
+            identity: None,
+            file: None,
+            stdout: false,
+        },
+    );
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert_eq!(
+            v.active.as_deref(),
+            Some(std::env::var(WORKER).unwrap().as_str())
+        );
+        assert!(v.home.as_ref().unwrap().ends_with(".mooseoft/encrypter"));
+    });
+}
+
 #[gpui::test]
 fn about_copies_build_details_and_preserves_the_open_file(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

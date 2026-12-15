@@ -127,6 +127,11 @@ fn is_prototype(error: &anyhow::Error) -> bool {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod enrollment;
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn default_home() -> Result<PathBuf> {
+    mooseoft_platform::default_home(enrollment::reconcile_legacy)
+}
+
 fn lock_profile_home(home: &Path) -> Result<File> {
     let guard = lock_home(home)?;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
