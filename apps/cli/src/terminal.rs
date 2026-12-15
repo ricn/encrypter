@@ -305,18 +305,8 @@ pub fn choose_output(
             )?;
             continue;
         }
-        match path.symlink_metadata() {
-            Ok(_) => writeln!(display, "That path already exists. Choose a new name.")?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                let parent = path
-                    .parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .unwrap_or(Path::new("."));
-                if parent.is_dir() {
-                    return Ok(path.to_owned());
-                }
-                writeln!(display, "Choose a path inside an existing folder.")?;
-            }
+        match crate::check_output_path(path) {
+            Ok(()) => return Ok(path.to_owned()),
             Err(e) => writeln!(display, "Cannot use that path: {e}")?,
         }
     }
