@@ -244,6 +244,9 @@ def check_existing_destinations(binary, folder):
         reject(decrypt + review + ["--out", existing])
         reject(decrypt + review + ["--out-dir", directory])
     reject(decrypt + ["--out", link])
+    # A trailing slash makes lstat follow the link, but publication uses the entry itself.
+    reject(decrypt + ["--out-dir", f"{link}/"])
+    reject(decrypt + ["--out-dir", f"{link}/."])
     reject(decrypt + ["--out", folder / "missing" / "file"], b"existing folder")
     reject(["identity", "recover", "--name", "Owner", "--vault", "--file", "-", "--out", existing])
     assert not home.exists() and link.is_symlink()

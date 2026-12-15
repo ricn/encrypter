@@ -82,19 +82,24 @@ fn check_input(
     }
 }
 
-// Reject known conflicts before reading a one-shot input. Publication still has to be exclusive.
 fn check_output_path(path: &Path) -> Result<()> {
-    match path.symlink_metadata() {
-        Ok(_) => anyhow::bail!("destination already exists"),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-        Err(e) => return Err(e.into()),
-    }
+    let name = path.file_name().context("choose a new output path")?;
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    // Check the entry publication will use. A trailing slash on the original path
+    // would follow a dangling link and make its name appear available.
+    match parent.join(name).symlink_metadata() {
+        Ok(_) => anyhow::bail!("destination already exists"),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
     ensure!(
-        path.file_name().is_some() && parent.is_dir(),
+        parent
+            .metadata()
+            .context("choose a path inside an existing folder")?
+            .is_dir(),
         "choose a path inside an existing folder"
     );
     Ok(())
