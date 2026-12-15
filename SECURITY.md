@@ -1,6 +1,6 @@
 # Security
 
-Mooseoft Encrypter is a pre-release application for offline file encryption. Use disposable data when evaluating it. The [model-assisted review](docs/audits/README.md#published-reviews) covers commit `80bf463`. Independent protocol review and recovery drills on packaged builds remain open.
+Mooseoft Encrypter is a pre-release application for offline file encryption. Use disposable data when evaluating it. The [model-assisted reviews](docs/audits/README.md#published-reviews) cover commits `a7d9a11` and `80bf463`. Independent protocol review and recovery drills on packaged builds remain open.
 
 ## Reporting a vulnerability
 

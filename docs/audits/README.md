@@ -6,6 +6,7 @@ The model-assisted review below applies to the listed commit. Independent securi
 
 | Date | Scope | Reviewed commit |
 | --- | --- | --- |
+| [15 December 2026](2026-12-15-model-a7d9a11.md) | **DeepSeek V4.1 Flash 1214** · Full checkout, including both clients, shared crates, format interoperability, parser replay and release checks | [`a7d9a11`](https://github.com/ricn/encrypter/tree/a7d9a11d524f995bff264d12721a6562f79c42d8) |
 | [11 December 2026](2026-12-11-6.3-astra-ultra-80bf463.md) | **6.3 Astra Ultra** · Full checkout, including both clients, shared crates, format interoperability and release checks | [`80bf463`](https://github.com/ricn/encrypter/tree/80bf463a11acb02089e5d882f3f8f166171ceaac) |
 
 For the current implementation, start with the threat model and format specifications. Report suspected vulnerabilities privately. [Threat model](../threat-model.md) · [Identity format](../formats/identity-v1.md) · [Package format](../formats/package-v1.md) · [Security policy](../../SECURITY.md#reporting-a-vulnerability)
