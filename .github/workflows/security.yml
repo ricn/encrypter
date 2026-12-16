@@ -4,7 +4,9 @@ on:
     branches: [main]
   pull_request:
   schedule:
+    # Run both jobs on Monday and only advisories on other days.
     - cron: '27 5 * * 1'
+    - cron: '27 5 * * 0,2-6'
   public:
   workflow_dispatch:
 
@@ -17,26 +19,38 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      # cargo-deny falls back to direct dependencies for maintenance notices if deny.toml is missing.
-      - name: Require maintenance checks for direct and transitive dependencies
+      - name: Require the full workspace advisory and source policy
         shell: python3 {0}
         run: |
           import tomllib
 
           with open("deny.toml", "rb") as policy:
-              scope = tomllib.load(policy).get("advisories", {}).get("unmaintained")
-          if scope != "all":
-              raise SystemExit('Expected unmaintained = "all" under [advisories] in deny.toml')
+              config = tomllib.load(policy)
+
+          expected = {
+              "advisories": {"unmaintained": "all", "unsound": "all", "yanked": "deny"},
+              "sources": {
+                  "unknown-registry": "deny",
+                  "unknown-git": "deny",
+                  "allow-registry": ["https://github.com/rust-lang/crates.io-index"],
+              },
+          }
+          for section, settings in expected.items():
+              for key, value in settings.items():
+                  if config.get(section, {}).get(key) != value:
+                      raise SystemExit(f"Expected {section}.{key} = {value!r} in deny.toml")
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-deny@0.22.3
           fallback: none
-      - name: Check advisories and warn about unmaintained dependencies
-        run: cargo deny --workspace --locked check advisories --warn unmaintained
+      - name: Check dependency advisories and sources
+        run: cargo deny --workspace --locked check advisories sources --warn unmaintained
 
   codeql:
     name: CodeQL (Rust)
-    if: github.event.repository.visibility == 'public'
+    if: >-
+      github.event.repository.visibility == 'public' &&
+      (github.event_name != 'schedule' || github.event.schedule == '27 5 * * 1')
     runs-on: ubuntu-latest
     permissions:
       contents: read
