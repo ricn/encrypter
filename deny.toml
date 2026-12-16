@@ -1,3 +1,10 @@
 [advisories]
-# Check direct and transitive dependencies. The CLI sets only these notices to warnings.
+# Check the full graph. CI downgrades only maintenance notices to warnings.
 unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
