@@ -76,6 +76,14 @@ Open the [Security workflow](.github/workflows/security.yml) run summary and com
 
 The Ubuntu analysis can skip macro expansion in Windows-only modules and inactive branches. Check the native Windows build and publication tests, the desktop GPUI tests for controls and actions, and the offline profile tests for platform-specific credential records. A successful scan does not establish that every input is modeled. Keep explicit tests for untrusted archive and contact files, redirected stdin and stdout, CLI paths and arguments, and the review decision in both clients. [CodeQL threat models](https://docs.github.com/en/code-security/reference/code-scanning/workflow-configuration-options#extending-codeql-coverage-with-threat-models)
 
+#### Review CodeQL results for workflows
+
+[CodeQL (Actions)](.github/workflows/security.yml) uses the [extended workflow queries](https://docs.github.com/en/code-security/reference/code-scanning/codeql/codeql-queries/actions-built-in-queries). It shares the weekly Rust schedule and uploads under `/language:actions`. Check the analysis category in the code scanning tool status when comparing runs. The Rust extraction counts above apply only to Rust.
+
+CodeQL and zizmor can both flag unsafe expressions, excessive permissions or unsafe handling of artifacts. Follow the input through the affected steps and check who controls it. Fix the workflow, rerun both scanners and review each result separately. A dismissed CodeQL alert never justifies a blanket exception in zizmor.
+
+After merging, check both categories on `main` and on a documentation-only PR. Verify that the CodeQL rule in [Protect main](https://github.com/ricn/encrypter/rules/29625725) blocks new high and critical alerts. Confirm uploads on a [restricted Dependabot PR](https://docs.github.com/en/code-security/reference/code-scanning/troubleshoot-analysis-errors/resource-not-accessible) using the existing `pull_request` event. Require the additional job only once these checks report consistently.
+
 ### Check dependency advisories
 
 When changing a dependency or the lockfile, run the following command from the repository root with `cargo-deny 0.22.3`.
