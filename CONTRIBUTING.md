@@ -12,6 +12,18 @@ Start with the company policy tests. They exercise recipient selection and what 
 cargo test --locked --release -p mooseoft-app --test company_policy
 ```
 
+### Replay export properties
+
+The [Proptest suite](crates/mooseoft-app/tests/export_properties.rs) runs with the regular workspace tests. To repeat the case selection, use the same revision, lockfile and target. Add a test name after `--` to select one property.
+
+```sh
+cargo test --locked --release -p mooseoft-app --test export_properties
+```
+
+Seed 47 selects eight file cases, eight collection cases and four company policy cases. Only lengths, bit positions, recipient choices and revisions enter the generator. Each case creates disposable credentials separately. Failure persistence is disabled. Preserve a regression as a focused test using the minimal choices, without copying generated data or credentials.
+
+The [terminal check](tests/review_terminal.py) changes the input while approval is pending. The [desktop review test](apps/desktop/src/tests.rs) retries a save after a destination collision. Both compare approved output with the original staged content.
+
 ### Replay archive parser mutations
 
 The [replay tests](crates/mooseoft-file/tests/parser_replay.rs) use public v1 fixtures and synthetic data. The release suite runs 64 cases per target with seed 0. To repeat a [scheduled run](.github/workflows/parser-replay.yml), check out the tested revision, use its pinned dependencies and substitute the logged decimal seed and target (`envelope`, `package` or `collection`). Once dependencies are cached, run offline.

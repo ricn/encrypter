@@ -25,4 +25,5 @@ serde_tuple.workspace = true
 cargo-lock = "11"
 
 [dev-dependencies]
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 tempfile.workspace = true

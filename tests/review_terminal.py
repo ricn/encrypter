@@ -42,7 +42,8 @@ def claim_terminal(fd=0):
 
 
 def check_export(binary, home, fixture, answer):
-    archive = fixture / "packages/signed-v1.moose"
+    archive = Path(home) / "under-review.moose"
+    archive.write_bytes((fixture / "packages/signed-v1.moose").read_bytes())
     phrase = json.loads((fixture / "identity/recovery-v1.json").read_text())["mnemonic"]
     command = [binary, "--home", home, "decrypt", archive, "--recovery", "--review", "--out", "-"]
     master_fd, slave_fd = pty.openpty()
@@ -63,6 +64,8 @@ def check_export(binary, home, fixture, answer):
                     assert value, label
                     sender_details.append(value[1].replace(b" ", b""))
                 assert os.fstat(out.fileno()).st_size == 0
+                # Approval belongs to the staged file even if the input changes.
+                archive.write_bytes((fixture / "packages/collection-v1.moose").read_bytes())
                 os.write(terminal.fileno(), answer + b"\n")
                 read_terminal(terminal)
                 status = child.wait(timeout=15)
