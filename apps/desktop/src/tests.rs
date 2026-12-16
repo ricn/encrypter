@@ -476,13 +476,20 @@ fn signed_fixture_requires_review_and_exports_the_checked_bytes(cx: &mut TestApp
     cx.simulate_new_path_selection(|_| None);
     cx.run_until_parked();
     assert!(!out.exists());
+    let existing = dir.path().join("existing.txt");
+    fs::write(&existing, b"preserve").unwrap();
+    click(cx, "approve");
+    save_to(cx, &existing);
+    assert!(fs::read(existing).unwrap() == b"preserve");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::Review && v.staged.is_some());
+        assert!(v.error.is_some());
+    });
     click(cx, "approve");
     cx.simulate_new_path_selection(|_| Some(out.clone()));
     cx.run_until_parked();
-    assert_eq!(
-        fs::read(out).unwrap(),
-        include_bytes!("../../../testdata/packages/message.txt")
-    );
+    assert!(fs::read(out).unwrap() == include_bytes!("../../../testdata/packages/message.txt"));
     assert_eq!(fs::read(profile).unwrap(), unavailable);
     cx.update(|_, cx| assert!(view.read(cx).screen == Screen::Done));
 }
