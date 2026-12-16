@@ -40,6 +40,8 @@ The weekly job uses its run number as the seed, 2,048 cases per target, 90 secon
 
 Minimize confirmed failures into focused tests beside the affected parser. Use only public or synthetic inputs, keep bytes and secrets out of diagnostics and follow [private reporting](SECURITY.md#reporting-a-vulnerability) for suspected vulnerabilities.
 
+For longer coverage-guided runs, see the [isolated nightly format tests](fuzz/README.md).
+
 ## Make a change
 
 Start in the crate that owns the behavior. For example, a change to who may receive a file belongs in `crates/mooseoft-app`. The CLI and desktop should both call that decision. The workspace guide maps the other crates and describes the test-first workflow. [Workspace guide](AGENTS.md) · [Architecture](ARCHITECTURE.md#components)
@@ -68,19 +70,39 @@ On Windows, run `cargo test --locked --release --workspace` after the build. The
 
 For changes to signed records, encrypted streams or recovery derivation, also run the independent Python interoperability check. It verifies signatures and exchanges encrypted streams with Tink. The script uses Unix terminal APIs. Windows contributors can use the Linux CI job or build and test the Linux CLI inside WSL. [Interoperability check](tests/signature_interop.py) · [CI setup and pinned Python dependencies](.github/workflows/rust.yml)
 
+### Check CodeQL extraction
+
+Open the [Security workflow](.github/workflows/security.yml) run summary and compare the Rust file counts with the previous run. For partial extraction, check the CodeQL analysis log for the affected manifest, macro or target. Both compatibility packages remain local patches in the root build. CI also loads each manifest independently, as the extractor does.
+
+The Ubuntu analysis can skip macro expansion in Windows-only modules and inactive branches. Check the native Windows build and publication tests, the desktop GPUI tests for controls and actions, and the offline profile tests for platform-specific credential records. A successful scan does not establish that every input is modeled. Keep explicit tests for untrusted archive and contact files, redirected stdin and stdout, CLI paths and arguments, and the review decision in both clients. [CodeQL threat models](https://docs.github.com/en/code-security/reference/code-scanning/workflow-configuration-options#extending-codeql-coverage-with-threat-models)
+
 ### Check dependency advisories
 
 When changing a dependency or the lockfile, run the following command from the repository root with `cargo-deny 0.22.3`.
 
 ```sh
-cargo deny --workspace --locked check advisories --warn unmaintained
+cargo deny --workspace --locked check advisories sources --warn unmaintained
 ```
 
-Check that [deny.toml](deny.toml) sets `unmaintained = "all"` under `[advisories]`. Without the file, cargo-deny can pass while checking only direct dependencies for [maintenance notices](https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html#unmaintained). The [Security workflow](.github/workflows/security.yml) requires both direct and transitive coverage before running the scan. The command downgrades only unmaintained findings to warnings.
+The [dependency policy](deny.toml) checks direct and transitive dependencies for vulnerabilities, unsoundness and maintenance notices. Only maintenance notices are downgraded to warnings. Yanked releases and unapproved registries or Git sources fail the check. The sole approved registry is crates.io. Review local path patches separately in [Cargo.toml](Cargo.toml) and `compat/`.
 
 When upgrading the scanner, run the command once to populate the cache. Then add `--offline` before `check` for both versions and compare the RustSec IDs using the same lockfile and cached advisory database.
 
-The workflow runs on pull requests, pushes to `main`, and weekly. Its CodeQL job runs when the repository is public.
+The [Security workflow](.github/workflows/security.yml) runs both checks on pull requests and pushes to `main`. Scheduled runs refresh advisories daily. CodeQL runs on Mondays and on demand in this public repository.
+
+#### Maintenance notices
+
+Review these [seven notices](https://github.com/ricn/encrypter/actions/runs/49643183930/job/152895370797) on the next relevant dependency update or before the next release, whichever comes first. Keep each warning visible until its dependency leaves the graph or RustSec withdraws the notice. Use `cargo tree --locked --workspace --target all -i CRATE@VERSION` to recheck the path.
+
+| Dependency | Current disposition and next check |
+| --- | --- |
+| `instant@0.1.13` | Retain GPUI timers pending an upstream move to a maintained clock crate. |
+| `paste@1.0.15` | Track removal from the desktop component macros when updating GPUI components. |
+| `rustls-pemfile@2.2.0` | Confirm it remains outside all three native builds when updating the web asset dependency. |
+| `ttf-parser@0.25.1` | Check the GPUI renderer for a maintained font parser on upgrade. |
+| `zvariant@5.15.1` | Track the Linux portal and accessibility stack's move off the v5 serialization API. |
+| `zbus_names@4.3.5` | Recheck the Linux D-Bus name dependency when upgrading zbus. |
+| `zvariant_derive@5.15.1` | Review the proc-macro version alongside the `zvariant` migration. |
 
 ### Scan for committed secrets
 

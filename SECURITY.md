@@ -10,6 +10,25 @@ If the form is unavailable, use the prefilled issue to ask the maintainer for a 
 
 Include the operating system, the CLI or desktop build, what you expected Mooseoft to protect, and what you observed. Describe the affected workflow using disposable identities and synthetic files. Keep real recovery words, passphrases, profiles and customer archives out of the report.
 
+## Responding to secret alerts
+
+GitHub push protection checks supported credentials before accepting a push. The [Gitleaks workflow](.github/workflows/secret-scan.yml) also scans Git history for credentials and three Mooseoft recovery phrase formats. Use the [local scanning instructions](CONTRIBUTING.md#scan-for-committed-secrets) and synthetic tests when changing the rules. Never push a live secret to test detection.
+
+The repository administrator should monitor [secret scanning alerts](https://github.com/ricn/encrypter/security/secret-scanning). GitHub also notifies commit authors of new detections, but skips author notifications for historical scans. For email delivery, select **Watch → Custom → Security alerts** and enable email for watched repositories. [Notification settings](https://docs.github.com/en/code-security/how-tos/manage-security-alerts/manage-secret-scanning-alerts/monitoring-alerts)
+
+1. If a push is blocked, remove the value from every affected local commit before retrying. Investigate uncertain matches privately. Keep the value out of tickets, screenshots and logs.
+2. Revoke an exposed credential at the issuer, replace it wherever used and check for unauthorized access. Removing a commit alone cannot revoke a credential. For exposed recovery words, follow the [steps after exposure](docs/guides/recovery.md#if-someone-else-has-the-words) and assume historical archives addressed to that paper key may be readable.
+3. Record the response in the private alert and resolve it after checking the replacement. For a confirmed false positive, document the reason without copying the matched value. Keep exceptions narrow and retain the detection tests.
+
+Maintainers can check the repository settings independently of personal push protection with an authenticated GitHub CLI.
+
+```sh
+gh api repos/ricn/encrypter --jq '.security_and_analysis | {secret_scanning, secret_scanning_push_protection}'
+python3 -B tests/secret_scan.py "$(command -v gitleaks)"
+```
+
+Both settings should report `enabled`. The test uses disposable samples, checks redaction and expects Gitleaks on `PATH`.
+
 ## What Mooseoft protects
 
 A signed archive binds the contents, original name, sender’s device, and intended audience. Both clients verify the complete input, both signatures, and the reader’s signed role before exporting plaintext. A valid signature from an unfamiliar sender requires explicit review. An invalid signature or missing role blocks export. An observer can see the outer filename, format, recipient slot count, ciphertext size, and delivery metadata. [Threat model](docs/threat-model.md) · [Verification and export](ARCHITECTURE.md#opening-and-export)
