@@ -11,7 +11,7 @@ The repository maintainer reviews failures and overdue checks. All times are UTC
 | mutations, when installed | Saturday 04:23 | [Mutation tests](https://github.com/ricn/encrypter/actions/workflows/mutation-tests.yml) |
 | monitor | Every six hours at minute 17 | [Scheduled check health](https://github.com/ricn/encrypter/actions/workflows/scheduled-health.yml) |
 
-The [monitor](../tests/scheduled_health.py) checks the latest non-skipped scheduled attempt of each job. Failure or cancellation fails the monitor. A job that has no run within its usual interval plus 24 hours is overdue. A run still pending after two hours also counts as overdue. If all Actions schedules stop, the monitor cannot alert. Check its own history weekly or run the command below independently from a full checkout of current `main`.
+The [monitor](../tests/scheduled_health.py) checks the latest non-skipped scheduled attempt of each job. Failure or cancellation fails the monitor. A job that has no run within its usual interval plus 24 hours is overdue. After a cron change, the new interval starts at the merge on `main` if the last run succeeded or no run exists yet. Failures and cancellations still count immediately. A run still pending after two hours also counts as overdue. If all Actions schedules stop, the monitor cannot alert. Check its own history weekly or run the command below independently from a full checkout of current `main`.
 
 ```sh
 python3 -B tests/test_scheduled_health.py

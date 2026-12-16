@@ -31,6 +31,17 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(self.job.status(waiting, self.now, 0), "running")
         self.assertEqual(self.job.status(waiting, self.now + 7200, 0), "overdue")
 
+    def test_weekly_success_before_daily_rollout(self):
+        old = self.good._replace(start=self.now - 3 * health.DAY)
+        rollout = self.now - 3600
+        self.assertEqual(self.job.status(old, self.now, rollout), "starting")
+        self.assertEqual(self.job.status(old, rollout + 2 * health.DAY + 1, rollout), "overdue")
+        for state in ("failure", "cancelled"):
+            self.assertEqual(self.job.status(old._replace(conclusion=state), self.now, rollout),
+                             "failed and overdue")
+        stuck = old._replace(conclusion=None)
+        self.assertEqual(self.job.status(stuck, self.now, rollout), "overdue")
+
     @patch("scheduled_health.api")
     def test_daily_run_does_not_hide_a_failed_weekly_scan(self, api):
         def run(number):

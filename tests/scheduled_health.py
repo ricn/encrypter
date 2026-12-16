@@ -34,6 +34,8 @@ class Check(NamedTuple):
             return "overdue" if now - result.start > 7200 else "running"
         failed = result.conclusion != "success"
         if result.start < cutoff:
+            if not failed and enabled >= cutoff:
+                return "starting"
             return "failed and overdue" if failed else "overdue"
         return "failed" if failed else "ok"
 
@@ -98,18 +100,24 @@ def main():
             print(f"Cannot verify {workflow}")
             healthy = False
             continue
+        # A previous success may belong to a slower schedule. Allow the new
+        # interval to elapse from the merge that changed the workflow's cron.
+        changed = subprocess.check_output([
+            "git", "log", "-1", "--first-parent", "--format=%ct",
+            "-G", "^[[:space:]]*-[[:space:]]+cron:", "--", WORKFLOWS / workflow,
+        ])
         for check in group:
             result = results.get(check)
-            enabled = 0
+            enabled = int(changed.strip() or 0)
             if result is None:
                 # A new job can arrive after the monitor in an existing workflow.
                 # Use its first-parent merge date for the first scheduling window.
-                enabled = subprocess.check_output([
+                introduced = subprocess.check_output([
                     "git", "log", "-1", "--first-parent", "--format=%ct",
                     "-G", f"(name: {re.escape(check.name)}|^  {re.escape(check.name)}:|^name: Scheduled check health)",
                     "--", WORKFLOWS / workflow, WORKFLOWS / "scheduled-health.yml",
                 ])
-                enabled = int(enabled.strip() or 0)
+                enabled = max(enabled, int(introduced.strip() or 0))
             status = check.status(result, now, enabled)
             print(status, notice(repo, check, result))
             if status not in ("ok", "running", "starting"):
