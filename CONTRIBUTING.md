@@ -90,6 +90,14 @@ When upgrading the scanner, run the command once to populate the cache. Then add
 
 The [Security workflow](.github/workflows/security.yml) runs both checks on pull requests and pushes to `main`. Scheduled runs refresh advisories daily. CodeQL runs on Mondays and on demand in this public repository.
 
+#### Review dependency updates
+
+[Dependabot](.github/dependabot.yml) checks the root workspace, the separate fuzz workspace and GitHub Actions on Tuesdays. Routine releases have a [seven-day cooldown](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#cooldown). Security updates remain enabled independently. Only the listed minor and patch updates are grouped. A maintainer reviews every merge.
+
+- Compare both lockfiles and the affected manifests. Check transitive changes and enabled features with `cargo tree --locked --workspace -e features` or `cargo tree --locked --manifest-path fuzz/Cargo.toml -e features`. Review provider changes individually and rerun the independent archive exchange. Check that the root graph still resolves `gpui-pre` and `rpassword` to the two reviewed paths in `compat/`.
+- For actions, confirm the full commit hash belongs to the intended upstream release and update its version comment. Review changes to permissions and inputs. Manually check tools pinned in shell commands or installer inputs, including cargo-deny, cargo-llvm-cov, cargo-fuzz and the nightly toolchain. For [Gitleaks](.github/workflows/secret-scan.yml), match the Linux x64 archive to the upstream release digest and change the URL and SHA-256 together. Rerun the synthetic checks below.
+- After this configuration reaches `main`, check both ecosystems in GitHub's Dependabot update logs. On a real update PR, confirm every required check runs with the restricted token. Keep the `pull_request` trigger and investigate failures without granting write access to untrusted code.
+
 #### Maintenance notices
 
 Review these [seven notices](https://github.com/ricn/encrypter/actions/runs/49643183930/job/152895370797) on the next relevant dependency update or before the next release, whichever comes first. Keep each warning visible until its dependency leaves the graph or RustSec withdraws the notice. Use `cargo tree --locked --workspace --target all -i CRATE@VERSION` to recheck the path.
