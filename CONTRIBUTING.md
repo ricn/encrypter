@@ -28,6 +28,8 @@ The weekly job uses its run number as the seed, 2,048 cases per target, 90 secon
 
 Minimize confirmed failures into focused tests beside the affected parser. Use only public or synthetic inputs, keep bytes and secrets out of diagnostics and follow [private reporting](SECURITY.md#reporting-a-vulnerability) for suspected vulnerabilities.
 
+For longer coverage-guided runs, see the [isolated nightly format tests](fuzz/README.md).
+
 ## Make a change
 
 Start in the crate that owns the behavior. For example, a change to who may receive a file belongs in `crates/mooseoft-app`. The CLI and desktop should both call that decision. The workspace guide maps the other crates and describes the test-first workflow. [Workspace guide](AGENTS.md) · [Architecture](ARCHITECTURE.md#components)
