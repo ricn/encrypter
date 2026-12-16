@@ -78,6 +78,14 @@ Open the [Security workflow](.github/workflows/security.yml) run summary and com
 
 The Ubuntu analysis can skip macro expansion in Windows-only modules and inactive branches. Check the native Windows build and publication tests, the desktop GPUI tests for controls and actions, and the offline profile tests for platform-specific credential records. A successful scan does not establish that every input is modeled. Keep explicit tests for untrusted archive and contact files, redirected stdin and stdout, CLI paths and arguments, and the review decision in both clients. [CodeQL threat models](https://docs.github.com/en/code-security/reference/code-scanning/workflow-configuration-options#extending-codeql-coverage-with-threat-models)
 
+#### Review CodeQL results for workflows
+
+[CodeQL (Actions)](.github/workflows/security.yml) uses the [extended workflow queries](https://docs.github.com/en/code-security/reference/code-scanning/codeql/codeql-queries/actions-built-in-queries). It shares the weekly Rust schedule and uploads under `/language:actions`. Check the analysis category in the code scanning tool status when comparing runs. The Rust extraction counts above apply only to Rust.
+
+CodeQL and zizmor can both flag unsafe expressions, excessive permissions or unsafe handling of artifacts. Follow the input through the affected steps and check who controls it. Fix the workflow, rerun both scanners and review each result separately. A dismissed CodeQL alert never justifies a blanket exception in zizmor.
+
+After merging, check both categories on `main` and on a documentation-only PR. Verify that the CodeQL rule in [Protect main](https://github.com/ricn/encrypter/rules/29625725) blocks new high and critical alerts. Confirm uploads on a [restricted Dependabot PR](https://docs.github.com/en/code-security/reference/code-scanning/troubleshoot-analysis-errors/resource-not-accessible) using the existing `pull_request` event. Require the additional job only once these checks report consistently.
+
 ### Check dependency advisories
 
 When changing a dependency or the lockfile, run the following command from the repository root with `cargo-deny 0.22.3`.
@@ -105,6 +113,20 @@ Review these [seven notices](https://github.com/ricn/encrypter/actions/runs/4964
 | `zvariant@5.15.1` | Track the Linux portal and accessibility stack's move off the v5 serialization API. |
 | `zbus_names@4.3.5` | Recheck the Linux D-Bus name dependency when upgrading zbus. |
 | `zvariant_derive@5.15.1` | Review the proc-macro version alongside the `zvariant` migration. |
+
+### Audit workflow changes
+
+The [workflow audit](.github/workflows/workflow-audit.yml) runs on every PR and push to `main`. Reproduce it in a private terminal with [zizmor 1.33.1](https://github.com/zizmorcore/zizmor/releases/tag/v1.33.1).
+
+```sh
+zizmor --offline --collect all --strict-collection .github
+```
+
+This includes workflows, local actions under `.github` and Dependabot configuration when present. Offline checks cover permissions, expressions, checkout credentials, references and artifact handling. They cannot verify a remote tag or query upstream advisories. Keep full commit pins and review permissions separately. Public CI logs omit source excerpts.
+
+To check detection, create a temporary directory and copy a workflow into its `.github/workflows/` subdirectory, remove `persist-credentials: false` from its checkout and scan that temporary `.github`. Expect a nonzero exit and `artipacked`. Restore the setting and verify a clean scan. Keep fixtures outside the real workflow directory.
+
+Review findings privately. Prefer fixing the workflow. Record any exception beside the affected step with its rule, reason and next review date. Before requiring `zizmor` on `main`, check a successful default-branch run and a documentation-only PR.
 
 ### Scan for committed secrets
 
@@ -149,6 +171,19 @@ To collect the same tests locally on macOS or Linux, install `cargo-llvm-cov` an
 ```
 
 Open `target/coverage/html/index.html` to see which lines the Rust tests, CLI/desktop exchanges and Python checks exercised.
+
+### Measure authorization test effectiveness
+
+The [mutation job](.github/workflows/mutation-tests.yml) runs Saturdays at 04:23 UTC, on demand and on PRs changing the job or its runner. Use the pinned release compiler and a clean checkout with disposable test data.
+
+```sh
+cargo install --locked cargo-mutants --version 27.1.0
+python3 -B tests/mutation_checks.py
+```
+
+[Six selected mutations](tests/mutation_checks.py) cover membership, signed reader lookup, adding the company recipient, checking the current policy, rechecking trust and committing an export. [cargo-mutants](https://mutants.rs/) first tests the unchanged code. It runs both shared crates for every change in a scratch copy. A changed or empty selection, failed baseline, missed mutation, timeout or build failure fails the job. The existing release and line coverage tests run independently.
+
+For a failure, use a private checkout. List candidates with `cargo mutants --list -p mooseoft-app -p mooseoft-file`. Select a single description with `--re` and use the same test and build options as the runner. Inspect the local logs to distinguish an actual failed assertion from an unrelated test error. For a missed change, add an assertion at the affected boundary. If the change is equivalent, document why and choose a more useful mutation. Review timeouts and unviable builds separately. Keep logs, source diffs and generated data private. Report only the counts in public.
 
 ### Exchange signed archives
 
