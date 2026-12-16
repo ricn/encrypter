@@ -4,7 +4,9 @@ on:
     branches: [main]
   pull_request:
   schedule:
+    # Run both jobs on Monday and only advisories on other days.
     - cron: '27 5 * * 1'
+    - cron: '27 5 * * 0,2-6'
   public:
   workflow_dispatch:
 
@@ -17,35 +19,78 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      # cargo-deny falls back to direct dependencies for maintenance notices if deny.toml is missing.
-      - name: Require maintenance checks for direct and transitive dependencies
+      - name: Require the full workspace advisory and source policy
         shell: python3 {0}
         run: |
           import tomllib
 
           with open("deny.toml", "rb") as policy:
-              scope = tomllib.load(policy).get("advisories", {}).get("unmaintained")
-          if scope != "all":
-              raise SystemExit('Expected unmaintained = "all" under [advisories] in deny.toml')
+              config = tomllib.load(policy)
+
+          expected = {
+              "advisories": {"unmaintained": "all", "unsound": "all", "yanked": "deny"},
+              "sources": {
+                  "unknown-registry": "deny",
+                  "unknown-git": "deny",
+                  "allow-registry": ["https://github.com/rust-lang/crates.io-index"],
+              },
+          }
+          for section, settings in expected.items():
+              for key, value in settings.items():
+                  if config.get(section, {}).get(key) != value:
+                      raise SystemExit(f"Expected {section}.{key} = {value!r} in deny.toml")
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-deny@0.22.3
           fallback: none
-      - name: Check advisories and warn about unmaintained dependencies
-        run: cargo deny --workspace --locked check advisories --warn unmaintained
+      - name: Check dependency advisories and sources
+        run: cargo deny --workspace --locked check advisories sources --warn unmaintained
 
   codeql:
     name: CodeQL (Rust)
-    if: github.event.repository.visibility == 'public'
+    if: >-
+      github.event.repository.visibility == 'public' &&
+      (github.event_name != 'schedule' || github.event.schedule == '27 5 * * 1')
     runs-on: ubuntu-latest
     permissions:
       contents: read
       security-events: write
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check standalone patch manifests and workspace resolution
+        shell: bash
+        run: |
+          cargo metadata --format-version 1 --locked > "$RUNNER_TEMP/workspace.json"
+          for patch in compat/gpui-pre compat/rpassword; do
+            manifest="$PWD/$patch/Cargo.toml"
+            cargo metadata --format-version 1 --locked --offline --no-deps --manifest-path "$manifest" >/dev/null
+            jq -e --arg path "$manifest" 'any(.packages[]; .manifest_path == $path and .source == null)' "$RUNNER_TEMP/workspace.json"
+          done
+      - name: Install Linux desktop dependencies for macro expansion
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libfontconfig1-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libvulkan1
       - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: rust
           build-mode: none
           queries: security-extended
       - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        id: analyze
+      - name: Report Rust extraction counts
+        env:
+          RESULTS: ${{ steps.analyze.outputs.sarif-output }}
+        run: |
+          jq -er '
+            .runs[] as $run |
+            [ $run.properties.metricResults[] |
+              {key: (.rule.id // .ruleId // $run.tool.extensions[.rule.toolComponent.index].rules[.rule.index].id), value}
+            ] | from_entries |
+            .["rust/summary/number-of-successfully-extracted-files"] as $ok |
+            .["rust/summary/number-of-files-extracted-with-errors"] as $partial |
+            if ([$ok, $partial] | all(type == "number")) and $ok + $partial > 0 then
+              "### Rust extraction\n\n\($ok) files without errors and \($partial) files with errors."
+            else error("Missing CodeQL Rust extraction counts") end
+          ' "$RESULTS/rust.sarif" >> "$GITHUB_STEP_SUMMARY"

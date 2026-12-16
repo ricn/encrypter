@@ -1,5 +1,7 @@
 [workspace]
 members = ["crates/*", "apps/cli", "apps/desktop"]
+# Keep patches standalone so tools can also load their manifests individually.
+exclude = ["compat/gpui-pre", "compat/rpassword"]
 default-members = ["apps/cli"]
 resolver = "3"
 
