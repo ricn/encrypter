@@ -57,9 +57,40 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check standalone patch manifests and workspace resolution
+        shell: bash
+        run: |
+          cargo metadata --format-version 1 --locked > "$RUNNER_TEMP/workspace.json"
+          for patch in compat/gpui-pre compat/rpassword; do
+            manifest="$PWD/$patch/Cargo.toml"
+            cargo metadata --format-version 1 --locked --offline --no-deps --manifest-path "$manifest" >/dev/null
+            jq -e --arg path "$manifest" 'any(.packages[]; .manifest_path == $path and .source == null)' "$RUNNER_TEMP/workspace.json"
+          done
+      - name: Install Linux desktop dependencies for macro expansion
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libfontconfig1-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libvulkan1
       - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: rust
           build-mode: none
           queries: security-extended
       - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        id: analyze
+      - name: Report Rust extraction counts
+        env:
+          RESULTS: ${{ steps.analyze.outputs.sarif-output }}
+        run: |
+          jq -er '
+            .runs[] as $run |
+            [ $run.properties.metricResults[] |
+              {key: (.rule.id // .ruleId // $run.tool.extensions[.rule.toolComponent.index].rules[.rule.index].id), value}
+            ] | from_entries |
+            .["rust/summary/number-of-successfully-extracted-files"] as $ok |
+            .["rust/summary/number-of-files-extracted-with-errors"] as $partial |
+            if ([$ok, $partial] | all(type == "number")) and $ok + $partial > 0 then
+              "### Rust extraction\n\n\($ok) files without errors and \($partial) files with errors."
+            else error("Missing CodeQL Rust extraction counts") end
+          ' "$RESULTS/rust.sarif" >> "$GITHUB_STEP_SUMMARY"

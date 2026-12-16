@@ -56,6 +56,12 @@ On Windows, run `cargo test --locked --release --workspace` after the build. The
 
 For changes to signed records, encrypted streams or recovery derivation, also run the independent Python interoperability check. It verifies signatures and exchanges encrypted streams with Tink. The script uses Unix terminal APIs. Windows contributors can use the Linux CI job or build and test the Linux CLI inside WSL. [Interoperability check](tests/signature_interop.py) · [CI setup and pinned Python dependencies](.github/workflows/rust.yml)
 
+### Check CodeQL extraction
+
+Open the [Security workflow](.github/workflows/security.yml) run summary and compare the Rust file counts with the previous run. For partial extraction, check the CodeQL analysis log for the affected manifest, macro or target. Both compatibility packages remain local patches in the root build. CI also loads each manifest independently, as the extractor does.
+
+The Ubuntu analysis can skip macro expansion in Windows-only modules and inactive branches. Check the native Windows build and publication tests, the desktop GPUI tests for controls and actions, and the offline profile tests for platform-specific credential records. A successful scan does not establish that every input is modeled. Keep explicit tests for untrusted archive and contact files, redirected stdin and stdout, CLI paths and arguments, and the review decision in both clients. [CodeQL threat models](https://docs.github.com/en/code-security/reference/code-scanning/workflow-configuration-options#extending-codeql-coverage-with-threat-models)
+
 ### Check dependency advisories
 
 When changing a dependency or the lockfile, run the following command from the repository root with `cargo-deny 0.22.3`.
