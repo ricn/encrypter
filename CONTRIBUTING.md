@@ -148,6 +148,19 @@ To collect the same tests locally on macOS or Linux, install `cargo-llvm-cov` an
 
 Open `target/coverage/html/index.html` to see which lines the Rust tests, CLI/desktop exchanges and Python checks exercised.
 
+### Measure authorization test effectiveness
+
+The [mutation job](.github/workflows/mutation-tests.yml) runs Saturdays at 04:23 UTC, on demand and on PRs changing the job or its runner. Use the pinned release compiler and a clean checkout with disposable test data.
+
+```sh
+cargo install --locked cargo-mutants --version 27.1.0
+python3 -B tests/mutation_checks.py
+```
+
+[Six selected mutations](tests/mutation_checks.py) cover membership, signed reader lookup, adding the company recipient, checking the current policy, rechecking trust and committing an export. [cargo-mutants](https://mutants.rs/) first tests the unchanged code. It runs both shared crates for every change in a scratch copy. A changed or empty selection, failed baseline, missed mutation, timeout or build failure fails the job. The existing release and line coverage tests run independently.
+
+For a failure, use a private checkout. List candidates with `cargo mutants --list -p mooseoft-app -p mooseoft-file`. Select a single description with `--re` and use the same test and build options as the runner. Inspect the local logs to distinguish an actual failed assertion from an unrelated test error. For a missed change, add an assertion at the affected boundary. If the change is equivalent, document why and choose a more useful mutation. Review timeouts and unviable builds separately. Keep logs, source diffs and generated data private. Report only the counts in public.
+
 ### Exchange signed archives
 
 On macOS or Linux, activate a Python environment with the [dependencies pinned in CI](.github/workflows/rust.yml). Run these commands from the repository root.
