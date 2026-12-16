@@ -112,6 +112,20 @@ Review these [seven notices](https://github.com/ricn/encrypter/actions/runs/4964
 | `zbus_names@4.3.5` | Recheck the Linux D-Bus name dependency when upgrading zbus. |
 | `zvariant_derive@5.15.1` | Review the proc-macro version alongside the `zvariant` migration. |
 
+### Audit workflow changes
+
+The [workflow audit](.github/workflows/workflow-audit.yml) runs on every PR and push to `main`. Reproduce it in a private terminal with [zizmor 1.33.1](https://github.com/zizmorcore/zizmor/releases/tag/v1.33.1).
+
+```sh
+zizmor --offline --collect all --strict-collection .github
+```
+
+This includes workflows, local actions under `.github` and Dependabot configuration when present. Offline checks cover permissions, expressions, checkout credentials, references and artifact handling. They cannot verify a remote tag or query upstream advisories. Keep full commit pins and review permissions separately. Public CI logs omit source excerpts.
+
+To check detection, create a temporary directory and copy a workflow into its `.github/workflows/` subdirectory, remove `persist-credentials: false` from its checkout and scan that temporary `.github`. Expect a nonzero exit and `artipacked`. Restore the setting and verify a clean scan. Keep fixtures outside the real workflow directory.
+
+Review findings privately. Prefer fixing the workflow. Record any exception beside the affected step with its rule, reason and next review date. Before requiring `zizmor` on `main`, check a successful default-branch run and a documentation-only PR.
+
 ### Scan for committed secrets
 
 The Secret scan workflow checks Git history on pushes and pull requests. It uses Gitleaks’ default credential rules and checks for Mooseoft recovery words in `v1:` phrases, standalone 24-word lines, and numbered CLI paper backups. To run it locally, install the Gitleaks version pinned in the workflow and run this from a full clone. [Secret scan workflow](.github/workflows/secret-scan.yml) · [Project rules](.gitleaks.toml)
