@@ -161,13 +161,12 @@ pub(super) fn sync_directory(dir: &Dir) -> Result<()> {
     {
         use rustix::fs::{Mode, OFlags, openat};
         // cap-std may use O_PATH on Linux. fsync needs a readable descriptor.
-        File::from(openat(
+        crate::sync_file(&File::from(openat(
             dir,
             ".",
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
             Mode::empty(),
-        )?)
-        .sync_all()?;
+        )?))?;
     }
     #[cfg(windows)]
     let _ = dir;
@@ -193,7 +192,7 @@ fn write_state(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
         let mut file = checked_file(&dir, temp.as_ref(), options().write(true).create_new(true))?;
         let result = (|| -> Result<()> {
             file.write_all(bytes)?;
-            file.sync_all()?;
+            crate::sync_file(&file)?;
             if replace {
                 dir.rename(&temp, &dir, name)?;
             } else {
@@ -207,7 +206,9 @@ fn write_state(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
         }
         result?;
     }
-    sync_directory(&dir)
+    sync_directory(&dir).context(
+        "State published, but syncing its directory failed. Reopen the profile before retrying.",
+    )
 }
 
 #[cfg(test)]
