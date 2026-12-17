@@ -6,6 +6,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 
 import cbor2
@@ -55,6 +56,10 @@ def block(stream):
 
 def signed_keys(prk):
     seed = hmac.digest(prk, b"recovery-mlkem1024-p384\x01", "sha256")
+    return keys_from_seed(seed)
+
+
+def keys_from_seed(seed):
     expanded = shake_256(seed).digest(112)
     pq = mlkem.MLKEM1024PrivateKey.from_seed_bytes(expanded[:64])
     classic = ec.derive_private_key(int.from_bytes(expanded[64:], "big"), ec.SECP384R1())
@@ -70,12 +75,12 @@ def unwrap(slot, pq, classic, public):
     return cipher.decrypt(nonce, slot[1665:], b"")
 
 
-def slot_cipher(pq_ss, classical_ss, ephemeral, public):
+def slot_cipher(pq_ss, classical_ss, ephemeral, public, *, info=b"Mooseoft signed envelope v1 file key"):
     shared = sha3_256(pq_ss + classical_ss + ephemeral + public + b"MLKEM1024-P384").digest()
     suite = b"HPKE-v1HPKE" + bytes.fromhex("0051 0002 0002")
     def extract(salt, label, ikm):
         return hmac.digest(salt, suite + label + ikm, "sha384")
-    ctx = b"\0" + extract(b"", b"psk_id_hash", b"") + extract(b"", b"info_hash", b"Mooseoft signed envelope v1 file key")
+    ctx = b"\0" + extract(b"", b"psk_id_hash", b"") + extract(b"", b"info_hash", info)
     secret = extract(shared, b"secret", b"")
     def expand(label, length):
         info = length.to_bytes(2, "big") + suite + label + ctx
@@ -114,6 +119,38 @@ def open_signed(data, keys):
     primitive, header, ciphertext = signed_stream(data, keys)
     with primitive.new_decrypting_stream(BytesIO(ciphertext), sha256(header).digest()) as reader:
         return BytesIO(reader.read())
+
+
+def check_written_collection(archive, keys, source, expected_roles, sender):
+    stream = open_signed(archive.read_bytes(), keys)
+    assert stream.read(8) == b"MOOSEPK\x01"
+    content = b"".join(iter(lambda: block(stream), b""))
+    manifest, message, signature = record(block(stream))
+    evidence = block(stream)
+    assert not stream.read() and evidence == sender
+    root, signer = membership(evidence)
+    MLDSA87PublicKey.from_public_bytes(signer).verify(signature, message)
+    assert manifest[0] == "mooseoft.collection.tar.mlkem1024.v1"
+    assert len(bytes.fromhex(manifest[1])) == 16
+    assert manifest[2:5] == [fingerprint(root), sha256(signer).hexdigest(), sha256(evidence).hexdigest()]
+    assert manifest[5] == sorted(expected_roles)
+    assert manifest[6:] == [source.name, len(content), sha256(content).hexdigest()]
+    with tarfile.open(fileobj=BytesIO(content), mode="r:") as tree:
+        members = tree.getmembers()
+        assert len(members) == 3
+        assert {m.name for m in members} == {"nested", "nested/sample", "empty"}
+        assert tree.getmember("nested").isdir()
+        for name in ("nested/sample", "empty"):
+            assert tree.getmember(name).isreg()
+            assert tree.extractfile(name).read() == (source / name).read_bytes()
+        assert content[tree.offset:] == bytes(1024)
+
+
+def signed_role(evidence, retained):
+    root, _ = membership(evidence)
+    daily, paper = record(evidence)[0][2:]
+    return [fingerprint(root), sha256(evidence).hexdigest(), sha256(daily).hexdigest(),
+            sha256(paper).hexdigest(), retained]
 
 
 def check_company_recovery(binary, directory, card, vector, recovery_keys, source):
@@ -165,9 +202,17 @@ def check_company_recovery(binary, directory, card, vector, recovery_keys, sourc
     assert len(roles) == 2 and {role[0] for role in roles} == {employee_id, vector["fingerprint"]}
     company_role = [vector["fingerprint"], company_head, sha256(daily_key).hexdigest(),
                     sha256(paper_key).hexdigest(), False]
-    assert company_role in roles
+    assert sorted([company_role, signed_role(sender_evidence, False)]) == roles
     assert manifest[6:] == [source.name, len(content), sha256(content).hexdigest()]
     assert not stream.read()
+
+    # With a contact selected, the employee has a retained sender role.
+    folder = directory / "bundle"
+    archive = directory / "company-tree.moose"
+    run_prompted(employee + ["encrypt", folder, "--to", "Interop", "--out", archive],
+                 [(b"Vault passphrase: ", b"test vault")])
+    check_written_collection(archive, recovery_keys, folder,
+                             [company_role, signed_role(sender_evidence, True)], sender_evidence)
 
 
 def main():
@@ -225,6 +270,15 @@ def main():
         notice, message, signature = record(new[4])
         assert notice == ["mooseoft.device-replacement.v1", old_head, sha256(new[3]).hexdigest()]
         MLDSA87PublicKey.from_public_bytes(root).verify(signature, message)
+
+        folder = directory / "bundle"
+        (folder / "nested").mkdir(parents=True)
+        (folder / "nested/sample").write_bytes(bytes(range(256)) * 257)
+        (folder / "empty").touch()
+        tree = directory / "replacement-tree.moose"
+        run_prompted(replacement + ["encrypt", folder, "--out", tree], [(b"Vault passphrase: ", b"test vault")])
+        assert new[3] != intro[3]
+        check_written_collection(tree, keys, folder, [signed_role(new[3], False)], new[3])
 
         # Verify both membership encodings inside signed archives.
         message_file = fixtures / "packages/message.txt"

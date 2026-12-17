@@ -207,6 +207,8 @@ python3 -B tests/signature_interop.py target/release/mooseoft
 python3 -B tests/write_v1.py target/release/mooseoft
 ```
 
+For the pinned HPKE examples and a field-by-field map of the file and collection tests, see [v1 interoperability evidence](docs/formats/interop-v1.md).
+
 The [Python writer](tests/write_v1.py) creates fresh memberships, signatures, recipient slots and Tink streams. It covers empty input, segment and frame boundaries, and two recipients. It also uses a disposable CLI contact card to check that the same archive opens with both the daily key and recovery words.
 
 The tests check that the destination file is absent and standard output contains zero bytes while approval is pending. The same checks apply after declined review, truncation, an invalid membership or manifest signature, or a missing signed role.
