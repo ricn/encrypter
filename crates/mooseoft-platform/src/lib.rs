@@ -121,3 +121,12 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod publication_tests;
+
+fn sync_file(file: &File) -> std::io::Result<()> {
+    #[cfg(test)]
+    publication_tests::before_sync(file)?;
+    file.sync_all()
+}
