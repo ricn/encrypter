@@ -6,7 +6,11 @@ use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
 use gpui_component::{IconName, h_flex, v_flex};
 use mooseoft_app::{self as core, Profile, Recovery, SecretString};
-use rand::{rngs::OsRng, seq::index};
+use rand::{
+    SeedableRng,
+    rngs::{StdRng, SysRng},
+    seq::index,
+};
 use zeroize::Zeroizing;
 
 pub struct Enrollment {
@@ -95,7 +99,8 @@ impl Desktop {
                 if !create && let Some(id) = expected {
                     ensure!(id == owner.fingerprint(), "These recovery words belong to a different identity. Check the paper backup.");
                 }
-                let mut positions = index::sample(&mut OsRng, 24, 2).into_vec();
+                let mut rng = StdRng::try_from_rng(&mut SysRng)?;
+                let mut positions = index::sample(&mut rng, 24, 2).into_vec();
                 positions.sort_unstable();
                 Ok(Enrollment {
                     name,
