@@ -50,6 +50,8 @@ For a bug fix, first run a regression test that fails on the reported behavior. 
 
 ## Verify the workspace
 
+For missed or failed jobs, see [scheduled security checks and private notifications](docs/scheduled-checks.md).
+
 Run these commands from the repository root. The workspace flag includes the desktop app and all four shared crates.
 
 ```sh
