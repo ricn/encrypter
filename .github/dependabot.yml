@@ -10,11 +10,31 @@ updates:
       default-days: 7
     open-pull-requests-limit: 3
     groups:
-      # Keep providers, key storage, parsers and new dependencies separate by default.
+      # Each pair shares Rust traits and may need to upgrade together, even across major versions.
+      hkdf-digest:
+        applies-to: version-updates
+        patterns: ["hkdf", "sha2"]
+      capability-filesystem:
+        applies-to: version-updates
+        patterns: ["cap-std", "cap-fs-ext"]
       routine-rust:
         applies-to: version-updates
         patterns: ["anyhow", "clap", "directories", "proptest", "thiserror"]
         update-types: ["minor", "patch"]
+      # One PR per remaining crate across both lockfiles. Exclude the groups above to avoid overlap.
+      shared-crates:
+        applies-to: version-updates
+        group-by: dependency-name
+        exclude-patterns:
+          - "hkdf"
+          - "sha2"
+          - "cap-std"
+          - "cap-fs-ext"
+          - "anyhow"
+          - "clap"
+          - "directories"
+          - "proptest"
+          - "thiserror"
 
   - package-ecosystem: github-actions
     directory: "/"
