@@ -4,12 +4,17 @@ set -eu
 cd "$(dirname "$0")/../.."
 # Use a single stamp for both the executable and Finder's Get Info panel.
 export MOOSEOFT_BUILD_NUMBER="${MOOSEOFT_BUILD_NUMBER:-${SOURCE_DATE_EPOCH:-$(date +%s)}}"
+out="${CARGO_TARGET_DIR:-target}"
 case "${1:-}" in
-    --debug) profile=debug; cargo build --locked -p mooseoft-desktop ;;
-    '') profile=release; cargo build --locked --release -p mooseoft-desktop ;;
-    *) echo "Usage: $0 [--debug]" >&2; exit 2 ;;
+    --debug) out="$out/debug"; cargo build --locked -p mooseoft-desktop ;;
+    '') out="$out/release"; cargo build --locked --release -p mooseoft-desktop ;;
+    --from-release)
+        # Package the already audited build in a fresh staging directory.
+        out=${2:?expected directory containing mooseoft-desktop}
+        test ! -e "$out/Mooseoft Encrypter.app"
+        ;;
+    *) echo "Usage: $0 [--debug | --from-release DIR]" >&2; exit 2 ;;
 esac
-out="${CARGO_TARGET_DIR:-target}/$profile"
 bundle="$out/Mooseoft Encrypter.app/Contents"
 mkdir -p "$bundle/MacOS" "$bundle/Resources"
 cp apps/desktop/Info.plist "$bundle/Info.plist"

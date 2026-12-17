@@ -251,6 +251,10 @@ For an ordinary bug, open a bug report and include the operating system, build d
 
 Use your preferred model with a clean checkout of the revision you want to review. The audit instructions include a prompt, the scope to cover, a report format and where to submit the result. Send suspected vulnerabilities privately before sharing a public report. [Audit instructions](docs/audits/README.md#run-a-model-assisted-audit) · [Private reporting](SECURITY.md#reporting-a-vulnerability)
 
+## Audit release candidates
+
+Follow the [candidate build and verification guide](docs/release-candidates.md) to rehearse packaging, inspect the software bill of materials (SBOM) or rescan a saved executable after an advisory.
+
 ## Build numbers
 
 Set `MOOSEOFT_BUILD_NUMBER` to stamp both clients with the same build number. CI uses its workflow run number and attempt, for example `42.1`. Local builds use the Unix time when Cargo generates the build details, or `SOURCE_DATE_EPOCH` when supplied. The macOS bundler also writes the version and build number into Finder’s Get Info panel.

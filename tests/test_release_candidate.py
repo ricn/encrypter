@@ -1,0 +1,207 @@
+"""Offline checks for the release-candidate inventory and package boundary."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+import release_candidate as rc
+
+
+def package(name, version="1", local=False):
+    return {"id": name, "name": name, "version": version,
+            "source": None if local else rc.REGISTRY,
+            "manifest_path": str(rc.ROOT / "compat" / name / "Cargo.toml")}
+
+
+class InventoryTests(unittest.TestCase):
+    def setUp(self):
+        packages = [package("mooseoft", local=True), package("rpassword", local=True),
+                    package("real"), package("optional"), package("test-only")]
+        self.metadata = {
+            "packages": packages,
+            "workspace_members": ["mooseoft"],
+            "resolve": {"root": "mooseoft", "nodes": [
+                {"id": p["id"], "deps": []} for p in packages
+            ]},
+        }
+        self.metadata["resolve"]["nodes"][0]["deps"] = [
+            {"pkg": p["id"], "dep_kinds": [{"kind": "dev" if p["id"] == "test-only" else None}]}
+            for p in packages[1:]
+        ]
+        self.actual = {"mooseoft", "rpassword", "real"}
+        self.embedded = {"packages": [
+            {"name": p["name"], "version": "1", "source": "local" if not p["source"] else "crates.io"}
+            for p in packages[:-1]
+        ]}
+        self.embedded["packages"][0]["root"] = True
+
+    def inventory(self):
+        return rc.check_inventory("mooseoft", self.metadata, self.actual, self.embedded)
+
+    def test_only_compiled_packages_enter_sbom_and_local_patches_are_distinct(self):
+        components = {p["name"]: p for p in self.inventory()}
+        self.assertEqual(set(components), self.actual)
+        self.assertEqual(components["real"]["purl"], "pkg:cargo/real@1")
+        self.assertNotIn("purl", components["rpassword"])
+        self.assertIn("compat/rpassword", json.dumps(components))
+        self.assertNotIn(str(rc.ROOT), json.dumps(components))
+
+    def test_missing_wrong_version_source_or_root_fails(self):
+        for field, value in [("version", "2"), ("source", "crates.io"), ("root", True)]:
+            with self.subTest(field=field), patch.dict(self.embedded["packages"][1], {field: value}):
+                with self.assertRaises(ValueError):
+                    self.inventory()
+        self.embedded["packages"].pop(2)
+        with self.assertRaises(ValueError):
+            self.inventory()
+
+    def test_unrelated_or_duplicate_entries_fail(self):
+        for name in ("test-only", "real"):
+            with self.subTest(name=name), patch.dict(self.embedded):
+                self.embedded["packages"] = self.embedded["packages"] + [
+                    {"name": name, "version": "1", "source": "crates.io"}]
+                with self.assertRaises(ValueError):
+                    self.inventory()
+
+    def test_wrong_patch_directory_or_missing_compiled_patch_fails(self):
+        with patch.dict(self.metadata["packages"][1], manifest_path="/tmp/other/Cargo.toml"):
+            with self.assertRaises(ValueError):
+                self.inventory()
+        self.actual.remove("rpassword")
+        with self.assertRaises(ValueError):
+            self.inventory()
+
+    def test_compiler_output_must_be_accounted_for(self):
+        self.actual.add("test-only")
+        with self.assertRaises(ValueError):
+            self.inventory()
+
+    def test_unreviewed_local_replacement_is_not_a_workspace_package(self):
+        self.metadata["packages"][2]["source"] = None
+        self.embedded["packages"][2]["source"] = "local"
+        with self.assertRaises(ValueError):
+            self.inventory()
+
+    def test_desktop_requires_its_own_patch(self):
+        self.metadata["packages"][0]["name"] = "mooseoft-desktop"
+        self.embedded["packages"][0]["name"] = "mooseoft-desktop"
+        with self.assertRaises(ValueError):
+            rc.check_inventory("mooseoft-desktop", self.metadata, self.actual, self.embedded)
+
+
+class PackageTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.source = self.root / "mooseoft"
+        self.source.write_bytes(b"synthetic executable")
+        self.source.chmod(0o755)
+        self.archive = self.root / "candidate.zip"
+        self.files = {"mooseoft": self.source, "LICENSE": rc.ROOT / "LICENSE"}
+        rc.write_package(self.archive, self.files)
+
+    def test_extracted_executable_and_archive_have_separate_hashes(self):
+        dest = self.root / "out"
+        rc.verify_package(self.archive, self.files, dest)
+        binary = dest / "mooseoft"
+        self.assertEqual(binary.read_bytes(), self.source.read_bytes())
+        self.assertEqual((dest / "LICENSE").read_bytes(), self.files["LICENSE"].read_bytes())
+        bom = rc.sbom(self.archive, binary, "1.0", "target", "a" * 40, [])
+        self.assertEqual(bom["specVersion"], "1.6")
+        self.assertEqual(bom["bomFormat"], "CycloneDX")
+        for path, component in [(self.archive, bom["metadata"]["component"]),
+                                (binary, bom["components"][0])]:
+            self.assertEqual(component["hashes"], [
+                {"alg": "SHA-256", "content": hashlib.sha256(path.read_bytes()).hexdigest()}])
+        self.assertNotIn(str(self.root), json.dumps(bom))
+
+    def test_changed_bytes_and_extra_members_are_rejected(self):
+        original = self.source.read_bytes()
+        for replacement in (original[:-1], original.upper()):
+            self.source.write_bytes(replacement)
+            with self.assertRaises(ValueError):
+                rc.verify_package(self.archive, self.files, self.root / "changed")
+        self.source.write_bytes(original)
+        with ZipFile(self.archive, "a") as archive:
+            archive.writestr("../escaped", b"unwanted")
+        with self.assertRaises(ValueError):
+            rc.verify_package(self.archive, self.files, self.root / "extra")
+        self.assertFalse((self.root / "escaped").exists())
+
+    def test_audit_checks_extracted_bytes_and_propagates_scan_failure(self):
+        binary = self.root / "extracted" / "mooseoft"
+        with patch.object(rc, "read_inventory", return_value={"packages": []}) as read, \
+             patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(1, "audit")) as run:
+            with self.assertRaises(subprocess.CalledProcessError):
+                rc.audit(binary, {"packages": []})
+            read.assert_called_once_with(binary)
+            self.assertIn(binary, run.call_args.args[0])
+            self.assertTrue(run.call_args.kwargs["check"])
+
+    def test_vendored_libraries_follow_static_linkage_and_provider_versions(self):
+        static = {"aws-lc-sys", "libdbus-sys"}
+        versions = {"aws-lc-sys": "0.47.0", "libdbus-sys": "0.2.7", "freetype-sys": "0.20.1"}
+        names = {p["name"] for p in rc.native_components(versions, static)}
+        self.assertEqual(names, {"AWS-LC", "libdbus"})
+        versions["wayland-backend"] = "0.3.17"
+        static.add("wayland-backend")
+        self.assertIn("Wayland client and server logging shims",
+                      {p["name"] for p in rc.native_components(versions, static)})
+        static.add("freetype-sys")
+        self.assertIn("FreeType", {p["name"] for p in rc.native_components(versions, static)})
+        for change in ({"aws-lc-sys": "0.48.0"}, {"unknown": "1"}):
+            with self.assertRaises(ValueError):
+                rc.native_components({**versions, **change}, static | change.keys())
+
+    def test_linux_and_windows_packages_include_only_expected_notices(self):
+        for suffix, platform in [("", "linux"), (".exe", "win32")]:
+            for client in ["mooseoft", "mooseoft-desktop"]:
+                with self.subTest(client=client, platform=platform):
+                    binary = self.root / (client + suffix)
+                    binary.write_bytes(b"synthetic executable")
+                    with patch.object(rc.sys, "platform", platform):
+                        files, name = rc.package_files(client, binary)
+                    self.assertEqual(name, binary.name)
+                    expected = {name, "LICENSE"}
+                    if client == "mooseoft-desktop":
+                        expected.update({"DM-Sans-LICENSE.txt", "Lucide-LICENSE.txt"})
+                    self.assertEqual(set(files), expected)
+
+    def test_changed_metadata_after_signing_fails(self):
+        with patch.object(rc, "read_inventory", return_value={"packages": []}):
+            with self.assertRaises(ValueError):
+                rc.audit(self.source, {"packages": [{"name": "missing"}]})
+
+    def test_extracted_cli_must_identify_the_requested_revision(self):
+        report = "Version 1.0\nBuild 42.1\nSource revision abc\nTarget host\nProfile release\n"
+        with patch.object(subprocess, "check_output", return_value=report) as about:
+            rc.check_build_details(self.source, "1.0", "42.1", "host", "abc")
+            for wrong in ("def", "abc (modified)"):
+                about.return_value = report.replace("abc", wrong)
+                with self.assertRaises(ValueError):
+                    rc.check_build_details(self.source, "1.0", "42.1", "host", "abc")
+
+    def test_failed_second_client_leaves_no_candidate_or_partial_manifest(self):
+        def partial_run(client, target, revision, stage, output):
+            if client == rc.DESKTOP:
+                raise ValueError("Desktop audit failed")
+            (output / "first.zip").write_bytes(b"synthetic")
+
+        with patch.object(rc, "ROOT", self.root), patch.object(os, "chdir"), \
+             patch.dict(os.environ, MOOSEOFT_BUILD_NUMBER="42.1", GITHUB_SHA="abc"), \
+             patch.object(subprocess, "check_output", side_effect=["abc", b"", "host"]), \
+             patch.object(rc, "candidate", side_effect=partial_run):
+            with self.assertRaisesRegex(ValueError, "Desktop audit failed"):
+                rc.main()
+            self.assertEqual(list((self.root / "target/candidates").iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
