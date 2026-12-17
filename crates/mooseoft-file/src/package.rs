@@ -1,7 +1,7 @@
 use crate::{Collection, CollectionIndex, encrypt_signed};
 use anyhow::{Context, Result, ensure};
 use mooseoft_identity::{Card, Device, check_hex, digest, signed};
-use rand::{RngCore, rngs::OsRng};
+use rand::{TryRng, rngs::SysRng};
 use serde_tuple::{Deserialize_tuple, Serialize_tuple};
 use sha2::{Digest, Sha256};
 use std::{
@@ -267,7 +267,7 @@ pub fn protect_payload(
         let FrameWriter { hash, length, .. } = frames;
         write_block(stream, &[])?;
         let mut id = [0u8; 16];
-        OsRng.try_fill_bytes(&mut id)?;
+        SysRng.try_fill_bytes(&mut id)?;
         let manifest = Manifest {
             kind: kind.into(),
             package_id: hex::encode(id),

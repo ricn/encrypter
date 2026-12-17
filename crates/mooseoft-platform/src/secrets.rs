@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
-use rand::{RngCore, rngs::OsRng};
+use rand::{TryRng, rngs::SysRng};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -124,7 +124,7 @@ impl Protected {
                 "a vault passphrase is required"
             );
             let mut header = [0; 44]; // scrypt salt followed by the GCM nonce
-            OsRng.try_fill_bytes(&mut header)?;
+            SysRng.try_fill_bytes(&mut header)?;
             let key = vault_key(&passphrase, &header[..32])?;
             let nonce = Nonce::try_assume_unique_for_key(&header[32..])?;
             let mut body = Zeroizing::new(secret.to_vec());

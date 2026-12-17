@@ -3,7 +3,7 @@ use anyhow::{Result, ensure};
 use aws_lc_rs::signature::{KeyPair, PqdsaKeyPair};
 use bip39::{Language, Mnemonic};
 use hkdf::Hkdf;
-use rand::{RngCore, rngs::OsRng};
+use rand::{TryRng, rngs::SysRng};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -29,7 +29,7 @@ pub struct Recovery {
 
 pub fn new_phrase() -> Result<Mnemonic> {
     let mut entropy = Zeroizing::new([0; 32]);
-    OsRng.try_fill_bytes(entropy.as_mut())?;
+    SysRng.try_fill_bytes(entropy.as_mut())?;
     Ok(Mnemonic::from_entropy(entropy.as_ref())?)
 }
 

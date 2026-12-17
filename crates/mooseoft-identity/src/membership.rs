@@ -1,7 +1,7 @@
 use crate::{Recovery, check_hex, check_name, digest, fingerprint, recipient, signed, signing_key};
 use anyhow::{Result, ensure};
 use aws_lc_rs::signature::{KeyPair, PqdsaKeyPair};
-use rand::{RngCore, rngs::OsRng};
+use rand::{TryRng, rngs::SysRng};
 use serde::{Deserialize, Serialize};
 use serde_tuple::{Deserialize_tuple, Serialize_tuple};
 use std::collections::HashSet;
@@ -158,10 +158,10 @@ impl Device {
     pub fn enroll(owner: &Recovery, name: &str) -> Result<(Self, Card)> {
         check_name(name)?;
         let mut generation = [0u8; 16];
-        OsRng.try_fill_bytes(&mut generation)?;
+        SysRng.try_fill_bytes(&mut generation)?;
         let random_seed = || -> Result<[u8; 32]> {
             let mut seed = [0; 32];
-            OsRng.try_fill_bytes(&mut seed)?;
+            SysRng.try_fill_bytes(&mut seed)?;
             Ok(seed)
         };
         let credentials = Credentials {

@@ -2,7 +2,11 @@ use anyhow::{Context, Result, ensure};
 use mooseoft_app::{
     CURRENT_PAPER_VERSION, Device, Profile, Recovery, Report, SecretString, new_phrase,
 };
-use rand::seq::index;
+use rand::{
+    SeedableRng,
+    rngs::{StdRng, SysRng},
+    seq::index,
+};
 use std::{
     fs::OpenOptions,
     io::{self, IsTerminal, Read, Write},
@@ -117,7 +121,8 @@ pub fn create_owner() -> Result<Recovery> {
         writeln!(tty, "{:2}. {}", i + 1, word)?;
     }
     tty.flush()?;
-    for position in index::sample(&mut rand::rngs::OsRng, 24, 2) {
+    let mut rng = StdRng::try_from_rng(&mut SysRng)?;
+    for position in index::sample(&mut rng, 24, 2) {
         let answer = prompt(&format!("Enter backup word {}: ", position + 1))?;
         ensure!(
             Some(answer.trim()) == words.words().nth(position),
