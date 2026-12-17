@@ -1,0 +1,120 @@
+name: Release candidate
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+  pull_request:
+    paths:
+      - '.github/workflows/release-candidate.yml'
+      - 'apps/desktop/bundle-macos.sh'
+      - 'tests/install-release-tools.sh'
+      - 'tests/*release_candidate.py'
+      - 'tests/*release_tag.py'
+
+permissions:
+  contents: read
+
+env:
+  MOOSEOFT_BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+
+jobs:
+  audit:
+    if: github.event_name == 'pull_request'
+    strategy: &platforms
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &tests
+        name: Test inventory, package and draft checks offline
+        shell: bash
+        run: |
+          python3 -B tests/test_release_candidate.py
+          python3 -B tests/test_release_tag.py
+      - &linux
+        name: Install Linux desktop build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libfontconfig1-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libvulkan1
+      - &tools
+        name: Install locked audit tools
+        shell: bash
+        run: bash tests/install-release-tools.sh
+      - name: Audit native CLI and Desktop builds without packaging
+        shell: bash
+        run: |
+          export PATH="$PWD/target/release-tools/bin:$PATH"
+          python3 -B tests/release_candidate.py --audit-only
+
+  validate:
+    if: >-
+      github.event_name == 'push' && github.ref_type == 'tag' &&
+      github.event.created && !github.event.deleted && !github.event.forced &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require a matching version tag on a commit from main
+        run: python3 -B tests/release_tag.py check
+
+  draft:
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      id: ${{ steps.create.outputs.release_id }}
+    steps:
+      - *checkout
+      - id: create
+        name: Create a new unpublished draft marked incomplete
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B tests/release_tag.py create >> "$GITHUB_OUTPUT"
+
+  package:
+    needs: draft
+    strategy: *platforms
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - *checkout
+      - *tests
+      - *linux
+      - *tools
+      - name: Package and audit the tagged CLI and Desktop
+        shell: bash
+        run: |
+          export PATH="$PWD/target/release-tools/bin:$PATH"
+          python3 -B tests/release_candidate.py
+      # Public Actions artifacts would expose the downloads before review.
+      - name: Upload verified files directly to this run's draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ needs.draft.outputs.id }}
+        run: python3 -B tests/release_tag.py upload
+
+  review:
+    needs: [draft, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - *checkout
+      - name: Confirm all three sets of assets and leave the release in draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ needs.draft.outputs.id }}
+        run: python3 -B tests/release_tag.py finish
