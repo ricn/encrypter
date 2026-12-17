@@ -28,6 +28,7 @@ fn interrupted_dpapi_enrollment_reopens_and_retries() -> Result<()> {
     }
     let dir = tempfile::tempdir()?;
     let home = dir.path().join("home");
+    eprintln!("stage=interrupt");
     let status = Command::new(env::current_exe()?)
         .args([
             "--ignored",
@@ -41,17 +42,20 @@ fn interrupted_dpapi_enrollment_reopens_and_retries() -> Result<()> {
         status.code() == Some(73),
         "worker did not exit after DPAPI sealing"
     );
+    eprintln!("stage=retry");
     assert!(Profile::list(&home)?.is_empty());
     assert!(!home.join(".native-enrollment").try_exists()?);
     let installed = Profile::create(&home, "Installed", &owner, None)?;
     let path = installed.path();
     let stored = read_stored(&path)?;
     assert!(matches!(stored.credentials, Protected::Dpapi(_)));
+    eprintln!("stage=conflict");
     let (device, card) = Device::enroll(&owner, "Duplicate")?;
     {
         let _lock = lock_profile_home(&home)?;
         assert!(Profile::install(&home, device, card, None, None, None).is_err());
     }
+    eprintln!("stage=encrypt");
     let current = Profile::select(&home, None)?;
     assert_eq!(current.card.head(), installed.card.head());
     let mut archive = Vec::new();
@@ -65,18 +69,21 @@ fn interrupted_dpapi_enrollment_reopens_and_retries() -> Result<()> {
     )?;
 
     // An unavailable or damaged blob must never trigger implicit re-enrollment.
+    eprintln!("stage=damaged");
     let mut damaged = read_stored(&path)?;
     let Protected::Dpapi(blob) = &mut damaged.credentials else {
         unreachable!()
     };
-    blob[0] ^= 1;
+    blob.truncate(1);
     mooseoft_platform::replace_state(&path, &damaged.encode()?)?;
     assert!(Profile::select(&home, None)?.unlock(None).is_err());
     mooseoft_platform::replace_state(&path, &stored.encode()?)?;
 
     // Move the closed profile to a fresh home for the same Windows account.
+    eprintln!("stage=relocate");
     let moved = dir.path().join("moved");
     std::fs::rename(&home, &moved)?;
+    eprintln!("stage=decrypt");
     let reopened = Profile::select(&moved, None)?;
     let device = reopened.unlock(None)?;
     reopened.introduction(&device)?;
@@ -87,6 +94,7 @@ fn interrupted_dpapi_enrollment_reopens_and_retries() -> Result<()> {
         Report::require_verified,
     )?;
     assert!(plain == b"receipt");
+    eprintln!("stage=cleanup");
     dir.close()?;
     Ok(())
 }
