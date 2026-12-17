@@ -27,6 +27,28 @@ CRITICAL = frozenset("""
     der spki const-oid rpassword rtoolbox secrecy zeroize zeroize_derive unicode-normalization
 """.split())
 
+# Security-sensitive boundaries and build helpers from the inventory in #90–96.
+# Discover build scripts and proc macros from Cargo, including newly added crates.
+HIGH_RISK = CRITICAL | frozenset("""
+    openssl-probe base16ct cbc ctr ff group hybrid-array inout module-lattice p256 p521
+    shake sponge-cursor wnaf bitcoin_hashes cmov cpubits cpufeatures ctutils hex-conservative
+    ppv-lite86 salsa20 foreign-types foreign-types-macros foreign-types-shared oo7
+    zbus-lockstep zbus-lockstep-macros zbus_macros zbus_names zbus_utils zbus_xml
+    zvariant_derive zvariant_utils arbitrary base64 byteorder ciborium ciborium-io ciborium-ll
+    clap coset crunchy generic-array half libfuzzer-sys proptest serde serde-saphyr
+    serde_bytes serde_core serde_derive serde_derive_internals serde_json serde_repr
+    serde_spanned serde_tuple serde_tuple_macros serde_urlencoded tar ambient-authority
+    cap-fs-ext cap-primitives cap-std caseless directories dirs-sys filetime fs-set-times
+    fs_at io-extras io-lifetimes libc maybe-owned remove_dir_all rustix rustix-linux-procfs
+    tempfile windows winx bindgen cargo-lock cc cmake find-msvc-tools glob pkg-config
+    proc-macro2 quote shlex syn vcpkg
+""".split())
+
+
+def build_tools(packages):
+    return {(pkg["name"], pkg["version"]) for pkg in packages for target in pkg["targets"]
+            if {"custom-build", "proc-macro"}.intersection(target["kind"])}
+
 
 def reviewer(record):
     name = record.get("reviewer")
@@ -37,18 +59,27 @@ def explained(record, *keys):
     return all(isinstance(record.get(k), str) and record[k].strip() for k in keys)
 
 
+def review_method(record):
+    method = record.get("method", "manual")
+    if method == "ai-assisted":
+        return explained(record, "model", "evidence")
+    return method == "manual" and "model" not in record
+
+
 def changed_exemptions(previous, current):
     return [(name, entry["version"]) for name, entries in current.items()
             for entry in entries if entry not in previous.get(name, [])]
 
 
-def check_exemptions(previous, current, today):
+def check_exemptions(previous, current, today, tools=frozenset()):
     """Check exact records. An equal total can hide a replaced version or changed criteria."""
     errors = []
+    allowed = {"reviewer", "reason", "mitigation", "expires", "method", "model", "evidence"}
     for name, entries in current.items():
         seen = set()
         for entry in entries:
             version = entry["version"]
+            high_risk = name in HIGH_RISK or (name, version) in tools
             if version in seen:
                 errors.append(f"{name} {version} has duplicate exemptions")
             seen.add(version)
@@ -59,43 +90,54 @@ def check_exemptions(previous, current, today):
                 fields = tomllib.loads(notes)
             except tomllib.TOMLDecodeError:
                 fields = {}
-            expiry = fields.get("expires")
-            if not reviewer(fields) or not explained(fields, "reason", "mitigation"):
-                errors.append(f"{name} {version} needs a reviewer, reason and mitigation")
-            if type(expiry) is not date or not today < expiry <= today + timedelta(days=90):
-                errors.append(f"{name} {version} needs an unexpired deadline within 90 days")
+            if not reviewer(fields) or not explained(fields, "reason"):
+                errors.append(f"{name} {version} needs a reviewer and reason")
+            if fields.keys() - allowed or not review_method(fields):
+                errors.append(f"{name} {version} has invalid notes. AI assistance needs model and evidence")
+            if high_risk and not explained(fields, "mitigation"):
+                errors.append(f"{name} {version} needs a high-risk mitigation")
+            if high_risk or "expires" in fields:
+                expiry = fields.get("expires")
+                if type(expiry) is not date or not today < expiry <= today + timedelta(days=90):
+                    errors.append(f"{name} {version} needs an unexpired deadline within 90 days")
     return errors
 
 
+def artifact(pkg):
+    return pkg["name"], pkg["version"], pkg.get("checksum")
+
+
+def critical_uses(lock):
+    # Cargo can resolve multiple versions of a crate. A first-party edge
+    # can move to an existing version without adding a package to the lock.
+    uses = set()
+    for pkg in lock["package"]:
+        if pkg["name"] in CRITICAL and not (pkg["name"] == "rpassword" and "source" not in pkg):
+            uses.add((None, artifact(pkg)))
+    packages = [item for _, item in uses]
+    for pkg in lock["package"]:
+        if "source" in pkg:
+            continue
+        for dependency in pkg.get("dependencies", []):
+            name, *rest = dependency.split()
+            for item in packages:
+                if name == item[0] and (not rest or rest[0] == item[1]):
+                    uses.add((pkg["name"], item))
+    return uses
+
+
+def critical_changes(previous, current):
+    return {item for _, item in critical_uses(current) - critical_uses(previous)}
+
+
 def check_critical(previous, current, records, today):
-    def artifact(pkg):
-        return pkg["name"], pkg["version"], pkg.get("checksum")
-
-    def critical(lock):
-        # Cargo can resolve multiple versions of a crate. A first-party edge
-        # can move to an existing version without adding a package to the lock.
-        uses = set()
-        for pkg in lock["package"]:
-            if pkg["name"] in CRITICAL and not (pkg["name"] == "rpassword" and "source" not in pkg):
-                uses.add((None, artifact(pkg)))
-        packages = [item for _, item in uses]
-        for pkg in lock["package"]:
-            if "source" in pkg:
-                continue
-            for dependency in pkg.get("dependencies", []):
-                name, *rest = dependency.split()
-                for item in packages:
-                    if name == item[0] and (not rest or rest[0] == item[1]):
-                        uses.add((pkg["name"], item))
-        return uses
-
     approved = set()
     for entry in records:
-        if (reviewer(entry) and explained(entry, "scope", "evidence")
+        if (reviewer(entry) and review_method(entry) and explained(entry, "scope", "evidence")
                 and type(entry.get("reviewed")) is date and entry["reviewed"] <= today
                 and re.fullmatch("[0-9a-f]{64}", entry.get("checksum", ""))):
             approved.add(artifact(entry))
-    added = {item for _, item in critical(current) - critical(previous)}
+    added = critical_changes(previous, current)
     return [f"{name} {version} needs a targeted review matching its exact checksum"
             for name, version, _ in sorted(added - approved)]
 
@@ -131,7 +173,13 @@ def policy(base, today, verify_pins, upstream):
         current = config.get("exemptions", {})
         for name, version in changed_exemptions(previous, current):
             print(f"{path} added or changed an exemption for {name!r} {version!r}")
-        issues = check_exemptions(previous, current, today)
+        # Load all feature and platform targets once and prime the cache for frozen vet.
+        metadata = subprocess.check_output(
+            ["cargo", "metadata", "--locked", "--format-version", "1", "--all-features"],
+            cwd=workspace,
+        )
+        tools = build_tools(json.loads(metadata)["packages"])
+        issues = check_exemptions(previous, current, today, tools)
         lockfile = workspace / "Cargo.lock"
         lock = read_toml(lockfile)
         names.update(pkg["name"] for pkg in lock["package"])
@@ -143,11 +191,6 @@ def policy(base, today, verify_pins, upstream):
 
 
 def report(workspace):
-    # Populate the all-features cache without allowing lockfile updates.
-    subprocess.run(
-        ["cargo", "metadata", "--locked", "--format-version", "1", "--all-features"],
-        cwd=workspace, stdout=subprocess.DEVNULL, check=True,
-    )
     result = subprocess.run(
         ["cargo", "vet", "--locked", "--frozen", "--output-format=json"],
         cwd=workspace, stdout=subprocess.PIPE, check=False,
@@ -175,15 +218,19 @@ def report(workspace):
     return True
 
 
+def commit(ref):
+    return subprocess.check_output(
+        ["git", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}"], text=True
+    ).strip()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default="origin/main", help="trusted base ref for both lockfiles")
-    parser.add_argument("--verify-pins", action="store_true", help="verify both pinned audit sources")
+    parser.add_argument("--verify-pins", action="store_true", help="verify all pinned audit sources")
     parser.add_argument("--upstream", action="store_true", help="also check for changes and withdrawn reviews")
     args = parser.parse_args()
-    base = subprocess.check_output(
-        ["git", "rev-parse", "--verify", "--end-of-options", args.base + "^{commit}"], text=True
-    ).strip()
+    base = commit(args.base)
     errors = policy(base, datetime.now(timezone.utc).date(), args.verify_pins, args.upstream)
     for problem in errors:
         print(problem, file=sys.stderr)
