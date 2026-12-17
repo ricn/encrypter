@@ -352,6 +352,10 @@ impl Profile {
             if external {
                 native_tests::after_native_seal(&card);
             }
+            #[cfg(all(test, windows))]
+            if matches!(protected, Protected::Dpapi(_)) {
+                dpapi_tests::after_seal();
+            }
             let stored = Stored {
                 evidence: hex::encode(card.evidence()),
                 replacement: replacement.as_ref().map(hex::encode),
@@ -564,3 +568,6 @@ fn store_id(card: &Card) -> String {
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod native_tests;
+
+#[cfg(all(test, windows))]
+mod dpapi_tests;

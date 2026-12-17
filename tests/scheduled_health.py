@@ -76,8 +76,12 @@ def notice(repo, check, result):
 
 
 def checks():
+    yield Check("miri.yml", "miri", 7)
     yield Check("security.yml", "RustSec advisories", 1)
     yield Check("security.yml", "CodeQL (Rust)", 7)
+    yield Check("linux-native.yml", "enrollment", 7)
+    yield Check("native-recovery.yml", "macOS Keychain", 7)
+    yield Check("native-recovery.yml", "Windows DPAPI", 7)
     yield Check("parser-replay.yml", "replay", 7)
     yield Check("format-tests.yml", "formats", 1)
     # These workflows can land independently of this monitor.

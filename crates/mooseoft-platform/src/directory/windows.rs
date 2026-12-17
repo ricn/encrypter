@@ -324,7 +324,7 @@ pub(crate) fn write_state(
     use std::io::Write;
     let mut stage = create_private(dir, temp.as_ref(), FILE_NON_DIRECTORY_FILE)?;
     stage.file.write_all(bytes)?;
-    stage.file.sync_all()?;
+    crate::sync_file(&stage.file)?;
     rename_handle(stage.file.as_raw_handle(), dir, name, replace)?;
     stage.published = true;
     Ok(())
@@ -412,7 +412,7 @@ pub(super) fn publish_file<T>(
     let destination = Dir::open_ambient_dir(path, ambient_authority())?;
     let mut stage = create_private(&destination, temp_name.as_ref(), FILE_NON_DIRECTORY_FILE)?;
     let value = write(&mut stage.file)?;
-    stage.file.sync_all()?;
+    crate::sync_file(&stage.file)?;
     rename_handle(stage.file.as_raw_handle(), &destination, name, false)?;
     stage.published = true;
     Ok(value)
@@ -435,7 +435,7 @@ pub(super) fn publish(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use windows_sys::Win32::{
         Foundation::LocalFree,
@@ -447,7 +447,7 @@ mod tests {
         System::SystemServices::ACCESS_ALLOWED_ACE_TYPE,
     };
 
-    fn check_acl(handle: HANDLE, root: bool, inheritable: bool) -> Result<()> {
+    pub(crate) fn check_acl(handle: HANDLE, root: bool, inheritable: bool) -> Result<()> {
         let mut user = SE_TOKEN_USER::default();
         effective_user(&mut user)?;
         let mut owner = ptr::null_mut();
