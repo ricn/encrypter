@@ -1,0 +1,63 @@
+name: Dependency reviews
+on:
+  schedule:
+    - cron: '47 5 * * 2'
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  reviews:
+    name: Dependency reviews
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Test the dependency policy
+        run: python3 -B tests/test_dependency_reviews.py
+      - name: Identify changes to dependencies or review policy
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          # Keep the required status present on every PR, even for documentation.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            if git diff --quiet --no-renames "${BASE_SHA:?}" HEAD -- \
+              'Cargo.toml' 'Cargo.lock' '*/Cargo.toml' '*/Cargo.lock' \
+              'supply-chain/' 'fuzz/supply-chain/' 'compat/' '.cargo/' 'rust-toolchain.toml' \
+              'tests/*dependency_reviews.py' 'tests/audit_sources.py' '.github/workflows/dependency-reviews.yml'; then
+              echo "No dependency or review changes."
+              exit 0
+            else
+              status=$?
+              [[ "$status" == 1 ]] || exit "$status"
+            fi
+          fi
+          echo "check=true" >> "$GITHUB_OUTPUT"
+      - name: Install cargo-vet 0.10.5
+        if: steps.scope.outputs.check == 'true'
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o vet.tar.xz https://github.com/mozilla/cargo-vet/releases/download/v0.10.5/cargo-vet-x86_64-unknown-linux-gnu.tar.xz
+          echo 'b4f365ae6acf5f4600e3d4f39102e1ea01228e8b91690ca928324a0aadc267ae  vet.tar.xz' | sha256sum --check --strict
+          mkdir vet
+          tar -xJf vet.tar.xz -C vet --strip-components=1 cargo-vet-x86_64-unknown-linux-gnu/cargo-vet
+          echo "$RUNNER_TEMP/vet" >> "$GITHUB_PATH"
+      - name: Check both dependency graphs against pinned reviews
+        if: steps.scope.outputs.check == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            python3 -B tests/dependency_reviews.py --base "${BASE_SHA:?}" --verify-pins
+          else
+            python3 -B tests/dependency_reviews.py --base HEAD --upstream
+          fi

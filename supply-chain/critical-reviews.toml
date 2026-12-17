@@ -1,0 +1,4 @@
+# Targeted reviews for newly introduced critical artifacts in either lockfile.
+# These complement cargo-vet. They are not cargo-vet certifications.
+# See supply-chain/README.md for the required fields and evidence.
+review = []

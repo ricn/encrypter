@@ -80,6 +80,9 @@ class ScheduleTests(unittest.TestCase):
         self.assertIn("overdue RustSec", output.getvalue())
         self.assertNotIn("private diagnostic", output.getvalue())
 
+    def test_dependency_reviews_are_monitored_weekly(self):
+        self.assertIn(health.Check("dependency-reviews.yml", "Dependency reviews", 7), health.checks())
+
     def test_notice_uses_only_allowed_metadata(self):
         message = health.notice("ricn/encrypter", self.job, self.good)
         self.assertEqual(message, "RustSec advisories " + "a" * 40 +

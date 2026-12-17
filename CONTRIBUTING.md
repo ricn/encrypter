@@ -102,6 +102,8 @@ The [Security workflow](.github/workflows/security.yml) runs both checks on pull
 
 #### Review dependency updates
 
+Before updating a dependency, fetch `origin/main` and check both lockfiles against the [dependency review policy](supply-chain/README.md) with Python 3.11+ and `python3 -B tests/dependency_reviews.py --verify-pins`. Include the review evidence for critical upgrades and document any time-limited exceptions. The required **Dependency reviews** check runs on every PR.
+
 [Dependabot](.github/dependabot.yml) checks the root workspace, the separate fuzz workspace and GitHub Actions on Tuesdays. Routine releases have a [seven-day cooldown](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#cooldown). Security updates remain independent. A maintainer reviews every merge.
 
 For Cargo version updates, review `hkdf` with `sha2` and `cap-std` with `cap-fs-ext`. Each pair shares Rust traits and can require coordinated major upgrades. The routine Rust and Actions groups still cover only the listed minor and patch updates. For other crates, Dependabot [groups each crate across both workspaces](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#group-by-groups). Keep the named Rust groups out of `shared-crates` using `exclude-patterns` to avoid duplicate groups.
