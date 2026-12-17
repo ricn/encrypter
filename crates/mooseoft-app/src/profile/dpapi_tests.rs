@@ -28,6 +28,8 @@ fn interrupted_dpapi_enrollment_reopens_and_retries() -> Result<()> {
     }
     let dir = tempfile::tempdir()?;
     let home = dir.path().join("home");
+    eprintln!("stage=home");
+    drop(lock_profile_home(&home)?);
     eprintln!("stage=interrupt");
     let status = Command::new(env::current_exe()?)
         .args([
@@ -38,10 +40,17 @@ fn interrupted_dpapi_enrollment_reopens_and_retries() -> Result<()> {
         .env(WORKER, &home)
         .output()?
         .status;
-    ensure!(
-        status.code() == Some(73),
-        "worker did not exit after DPAPI sealing"
-    );
+    match status.code() {
+        Some(73) => (),
+        Some(101) => {
+            eprintln!("stage=worker-error");
+            anyhow::bail!("worker failed before DPAPI sealing")
+        }
+        _ => {
+            eprintln!("stage=worker-exit");
+            anyhow::bail!("worker did not exit after DPAPI sealing")
+        }
+    }
     eprintln!("stage=retry");
     assert!(Profile::list(&home)?.is_empty());
     assert!(!home.join(".native-enrollment").try_exists()?);

@@ -76,11 +76,11 @@ def main():
             print("Running the isolated test", flush=True)
             result = subprocess.run(
                 [binary, "--ignored", "--exact", test, "--nocapture"], capture_output=True, timeout=180,
-                env={**os.environ, "TEMP": folder, "TMP": folder, "TMPDIR": folder},
             )
             if result.returncode:
                 # Match only constant stage names. Never forward test diagnostics.
-                for stage in ("interrupt", "retry", "conflict", "encrypt", "damaged",
+                for stage in ("home", "interrupt", "worker-error", "worker-exit",
+                              "retry", "conflict", "encrypt", "damaged",
                               "relocate", "decrypt", "cleanup"):
                     if f"stage={stage}".encode() in result.stderr.splitlines():
                         print(f"Reached {stage}")
