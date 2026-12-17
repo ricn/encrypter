@@ -1,0 +1,31 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    # The format harness has a separate workspace and lockfile.
+    directories: ["/", "/fuzz"]
+    schedule:
+      interval: weekly
+      day: tuesday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    groups:
+      # Keep providers, key storage, parsers and new dependencies separate by default.
+      routine-rust:
+        applies-to: version-updates
+        patterns: ["anyhow", "clap", "directories", "proptest", "thiserror"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: tuesday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    groups:
+      routine-actions:
+        applies-to: version-updates
+        patterns: ["actions/*"]
+        update-types: ["minor", "patch"]
