@@ -149,6 +149,8 @@ def native_components(versions, static):
         ("freetype-sys", "0.20.1"): ("FreeType", "2.13.2"),
         # Both log_shim.c files ship in the crate and use its version.
         ("wayland-backend", "0.3.17"): ("Wayland client and server logging shims", "0.3.17"),
+        # Version in ext/vswhom.cpp, compiled for GPUI's embed-resource build dependency.
+        ("vswhom-sys", "0.1.3"): ("vswhom", "1"),
     }
     if "aws-lc-sys" not in static or ("libdbus-sys" in versions and "libdbus-sys" not in static):
         raise ValueError("Expected vendored native libraries")
@@ -158,8 +160,12 @@ def native_components(versions, static):
         if provider not in vendored:
             raise ValueError(f"Review static library inventory for {crate}")
         name, version = vendored[provider]
-        components.append({"type": "library", "name": name, "version": version,
-                           "description": f"Vendored by {crate} {versions[crate]}"})
+        component = {"type": "library", "name": name, "version": version,
+                     "description": f"Vendored by {crate} {versions[crate]}"}
+        if crate == "vswhom-sys":
+            component["scope"] = "excluded"
+            component["description"] += " for Visual Studio discovery at build time"
+        components.append(component)
     return components
 
 
@@ -237,6 +243,14 @@ def check_build_details(binary, version, number, target, revision):
             raise ValueError(f"Extracted CLI has unexpected {label}")
 
 
+def check_executable(client, binary, embedded, version, number, target, revision):
+    audit(binary, embedded)
+    if client == DESKTOP:
+        subprocess.run([binary, "--version"], check=True)
+    else:
+        check_build_details(binary, version, number, target, revision)
+
+
 def candidate(client, target, revision, stage, output):
     binary, embedded, version, components = build(client, target)
     stage.mkdir()
@@ -254,11 +268,7 @@ def candidate(client, target, revision, stage, output):
     if sys.platform == "darwin":
         signed = extraction / BUNDLE if client == DESKTOP else extracted
         subprocess.run(["codesign", "--verify", "--strict", signed], check=True)
-    audit(extracted, embedded)
-    if client == DESKTOP:
-        subprocess.run([extracted, "--version"], check=True)
-    else:
-        check_build_details(extracted, version, number, target, revision)
+    check_executable(client, extracted, embedded, version, number, target, revision)
     components.extend(file_component(extraction / path) for path in sorted(files) if path != name)
     document = sbom(archive, extracted, version, target, revision, components)
     (output / f"{stem}.cdx.json").write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
@@ -283,8 +293,8 @@ def main(audit_only=False):
     os.environ["CARGO_TARGET_DIR"] = str(ROOT / "target/candidate-build")
     if audit_only:
         for client in ("mooseoft", DESKTOP):
-            binary, embedded, _, _ = build(client, target)
-            audit(binary, embedded)
+            binary, embedded, version, _ = build(client, target)
+            check_executable(client, binary, embedded, version, number, target, revision)
         return
     parent = ROOT / "target/candidates"
     parent.mkdir(parents=True, exist_ok=True)

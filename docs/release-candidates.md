@@ -4,7 +4,7 @@ The [release-candidate workflow](../.github/workflows/release-candidate.yml) reh
 
 ## Create a draft from a version tag
 
-Pull requests changing the workflow, its scripts or the macOS bundler run offline checks and audit native builds without creating release packages. Ordinary branch pushes do not trigger packaging.
+Pull requests changing the workflow, its scripts or the macOS bundler run offline checks, audit native builds and exercise the CLI and Desktop version commands without creating release packages. Ordinary branch pushes do not trigger packaging.
 
 1. Set the workspace version in `Cargo.toml`, refresh `Cargo.lock` if needed and merge through the normal checks. Both clients must have the same version. Wait for the checks on the intended `main` commit to pass.
 2. As the repository owner, push one new version tag pointing at that commit. Use `v` followed by the exact Cargo version, for example `v0.1.0` or `v0.2.0-rc.1`. Creating a local tag alone does not start GitHub Actions.
@@ -63,4 +63,5 @@ Repeat on the **original extracted executable** after a new advisory. Allow the 
 
 - Stable Cargo can resolve extra optional crates across a workspace. The embedded names, versions, sources and root must match the locked target graph without development edges. Every package Cargo reports compiling for this client must occur in that graph. The SBOM lists the compiled packages, including build tools and procedural macros. The scanner can also flag resolution-only crates. Check their actual use before assessing impact.
 - The CLI must compile the local `compat/rpassword` patch and Desktop must compile `compat/gpui-pre`. The SBOM identifies them as local to the source revision. Registry packages have Cargo package URLs. Raw Cargo messages, environment variables and absolute checkout paths stay out of the SBOM.
+- Windows Desktop uses the native `vswhom` helper to locate Visual Studio while building GPUI resources. Its SBOM entry has `scope: excluded` because only the build tool uses it.
 - The runner checks Cargo's static link directives against reviewed provider versions for AWS-LC, libdbus, FreeType and the Wayland logging helpers. Recheck the upstream version declarations in the locked crates when updating these mappings. Desktop adds the embedded font, SVGs, icon set and renderer shaders. The package inventory also covers notices and macOS resources. Review new native code and assets when changing build scripts or packaging. The list excludes system libraries and does not establish which individual functions the linker retained.

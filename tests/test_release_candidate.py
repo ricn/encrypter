@@ -160,6 +160,17 @@ class PackageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rc.native_components({**versions, **change}, static | change.keys())
 
+    def test_windows_visual_studio_discovery_is_a_build_tool(self):
+        versions = {"aws-lc-sys": "0.47.0", "vswhom-sys": "0.1.3"}
+        components = rc.native_components(versions, set(versions))
+        helper = next(p for p in components if p["name"] == "vswhom")
+        self.assertEqual(helper["version"], "1")
+        self.assertEqual(helper["scope"], "excluded")
+        self.assertIn("vswhom-sys 0.1.3", helper["description"])
+        versions["vswhom-sys"] = "0.1.4"
+        with self.assertRaisesRegex(ValueError, "vswhom-sys"):
+            rc.native_components(versions, set(versions))
+
     def test_linux_and_windows_packages_include_only_expected_notices(self):
         for suffix, platform in [("", "linux"), (".exe", "win32")]:
             for client in ["mooseoft", "mooseoft-desktop"]:
@@ -207,10 +218,13 @@ class PackageTests(unittest.TestCase):
         with patch.object(rc, "ROOT", self.root), patch.object(os, "chdir"), \
              patch.dict(os.environ, MOOSEOFT_BUILD_NUMBER="42.1", GITHUB_SHA="abc"), \
              patch.object(subprocess, "check_output", side_effect=["abc", b"", "host"]), \
-             patch.object(rc, "build", return_value=built) as build, patch.object(rc, "audit") as audit:
+             patch.object(rc, "build", return_value=built) as build, patch.object(rc, "audit") as audit, \
+             patch.object(rc, "check_build_details") as about, patch.object(subprocess, "run") as run:
             rc.main(audit_only=True)
             self.assertEqual([c.args[0] for c in build.call_args_list], ["mooseoft", rc.DESKTOP])
             self.assertEqual(audit.call_count, 2)
+            about.assert_called_once_with(self.source, "1.0", "42.1", "host", "abc")
+            run.assert_called_once_with([self.source, "--version"], check=True)
             self.assertFalse((self.root / "target/candidates").exists())
 
 
