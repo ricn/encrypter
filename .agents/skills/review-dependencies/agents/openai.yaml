@@ -1,0 +1,4 @@
+interface:
+  display_name: "Review Rust Dependencies"
+  short_description: "Check Encrypter crate changes against pinned audits"
+  default_prompt: "Use $review-dependencies to review the Cargo updates in this PR and draft the evidence I need to decide whether to merge."

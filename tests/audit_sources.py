@@ -7,7 +7,12 @@ import tomllib
 from urllib.request import urlopen
 
 
-SOURCES = {"google": "google/rust-crate-audits", "mozilla": "mozilla/supply-chain"}
+SOURCES = {
+    "bytecode-alliance": ("bytecodealliance/wasmtime", "supply-chain/audits.toml"),
+    "google": ("google/rust-crate-audits", "audits.toml"),
+    "mozilla": ("mozilla/supply-chain", "audits.toml"),
+    "zcash": ("zcash/rust-ecosystem", "supply-chain/audits.toml"),
+}
 
 # Mozilla's audited publisher, publication window and the one release for which
 # we accept each grant. See supply-chain/README.md for the individual decisions.
@@ -32,12 +37,12 @@ FUZZ_GRANTS = {"core-foundation", "unicode-normalization", "utf8_iter", "utf_typ
 
 def pins(imports):
     if imports.keys() != SOURCES.keys():
-        raise ValueError("Expected only the Google and Mozilla imports")
+        raise ValueError("Expected exactly the approved audit sources")
     result = {}
-    for peer, repo in SOURCES.items():
+    for peer, (repo, path) in SOURCES.items():
         prefix = f"https://raw.githubusercontent.com/{repo}/"
         entry = imports[peer]
-        match = re.fullmatch(re.escape(prefix) + r"([a-f0-9]{40})/audits\.toml", entry.get("url", ""))
+        match = re.fullmatch(re.escape(prefix) + r"([a-f0-9]{40})/" + re.escape(path), entry.get("url", ""))
         if not match or entry.keys() != {"url"}:
             raise ValueError(f"{peer} requires an exact commit and the standard criteria")
         result[peer] = match[1]
@@ -88,7 +93,8 @@ def violations(source, names):
 
 
 def fetch(peer, revision):
-    url = f"https://raw.githubusercontent.com/{SOURCES[peer]}/{revision}/audits.toml"
+    repo, path = SOURCES[peer]
+    url = f"https://raw.githubusercontent.com/{repo}/{revision}/{path}"
     limit = 8 * 1024 * 1024
     with urlopen(url, timeout=30) as response:
         data = response.read(limit + 1)

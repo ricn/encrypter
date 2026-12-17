@@ -31,6 +31,7 @@ jobs:
             if git diff --quiet --no-renames "${BASE_SHA:?}" HEAD -- \
               'Cargo.toml' 'Cargo.lock' '*/Cargo.toml' '*/Cargo.lock' \
               'supply-chain/' 'fuzz/supply-chain/' 'compat/' '.cargo/' 'rust-toolchain.toml' \
+              '.agents/skills/review-dependencies/' \
               'tests/*dependency_reviews.py' 'tests/audit_sources.py' '.github/workflows/dependency-reviews.yml'; then
               echo "No dependency or review changes."
               exit 0
@@ -40,6 +41,16 @@ jobs:
             fi
           fi
           echo "check=true" >> "$GITHUB_OUTPUT"
+      - name: Prepare the inventory for AI-assisted review
+        if: steps.scope.outputs.check == 'true' && github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          printf 'For a private review in Codex, run `$review-dependencies PR #%s` from trusted main.\n\n' \
+            "${PR_NUMBER:?}" >> "$GITHUB_STEP_SUMMARY"
+          python3 -B tests/ai_dependency_reviews.py --base "${BASE_SHA:?}" --head HEAD
       - name: Install cargo-vet 0.10.5
         if: steps.scope.outputs.check == 'true'
         shell: bash
