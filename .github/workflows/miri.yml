@@ -1,0 +1,26 @@
+name: Miri
+on:
+  schedule:
+    - cron: '26 6 * * 5'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/miri.yml'
+      - 'tests/miri.sh'
+      - 'crates/mooseoft-platform/src/lib.rs'
+      - 'compat/rpassword/**'
+      - 'apps/cli/tests/password_input.rs'
+
+permissions:
+  contents: read
+
+jobs:
+  miri:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check platform buffers and password input
+        run: bash tests/miri.sh
