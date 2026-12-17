@@ -102,7 +102,7 @@ The [Security workflow](.github/workflows/security.yml) runs both checks on pull
 
 #### Review dependency updates
 
-Check both lockfiles against the [dependency review records](supply-chain/README.md) with `python3 -B tests/dependency_reviews.py`.
+Before updating a dependency, fetch `origin/main` and check both lockfiles against the [dependency review policy](supply-chain/README.md) with Python 3.11+ and `python3 -B tests/dependency_reviews.py --verify-pins`. Include the review evidence for critical upgrades and document any time-limited exceptions. The required **Dependency reviews** check runs on every PR.
 
 [Dependabot](.github/dependabot.yml) checks the root workspace, the separate fuzz workspace and GitHub Actions on Tuesdays. Routine releases have a [seven-day cooldown](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#cooldown). Security updates remain independent. A maintainer reviews every merge.
 

@@ -89,7 +89,7 @@ def checks():
         yield Check("security.yml", "CodeQL (Actions)", 7)
     if (WORKFLOWS / "mutation-tests.yml").exists():
         yield Check("mutation-tests.yml", "mutations", 7)
-    yield Check("dependency-reviews.yml", "reviews", 7)
+    yield Check("dependency-reviews.yml", "Dependency reviews", 7)
 
 
 def main():
