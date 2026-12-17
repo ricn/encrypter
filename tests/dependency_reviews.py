@@ -208,8 +208,8 @@ def report(workspace):
     partial = len(review["vetted_partially"])
     exempt = len(review["vetted_with_exemptions"])
     message = (
-        f"**{workspace}/Cargo.lock** — {audited} fully audited. "
-        f"Review backlog — {partial} partially audited and {exempt} exempted."
+        f"**{workspace}/Cargo.lock** — {audited} fully audited, "
+        f"{partial} partially audited and {exempt} exempted."
     )
     print(message)
     if "GITHUB_STEP_SUMMARY" in os.environ:

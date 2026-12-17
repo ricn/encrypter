@@ -147,7 +147,7 @@ class ReviewBrief(unittest.TestCase):
         self.assertEqual(changes["removed"], old["package"])
         self.assertEqual(changes["critical_reviews"], [new["package"][0]])
 
-    def test_backlog_and_direct_switch_without_new_artifact(self):
+    def test_locked_versions_and_direct_switch_without_new_artifact(self):
         crates = [{"name": "rand", "version": v, "checksum": v * 64} for v in ("1", "2")]
         def graph(v):
             app = {"name": "app", "version": "1", "dependencies": ["rand " + v]}
