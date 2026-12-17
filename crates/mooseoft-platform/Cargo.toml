@@ -12,7 +12,7 @@ scrypt = { version = "0.11", default-features = false }
 secrecy.workspace = true
 anyhow.workspace = true
 cap-std = "4"
-cap-fs-ext = "3"
+cap-fs-ext = "4"
 io-lifetimes = "2"
 directories.workspace = true
 rand.workspace = true
