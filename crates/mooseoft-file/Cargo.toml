@@ -19,7 +19,7 @@ serde_tuple.workspace = true
 sha2.workspace = true
 hex.workspace = true
 tar = { version = "0.4.46", default-features = false }
-cap-std = "3"
+cap-std = "4"
 cap-fs-ext = "3"
 unicode-normalization = "0.1"
 caseless = "0.2"
