@@ -38,7 +38,7 @@ fn delete_entry(entry: &keyring::Entry) -> Result<()> {
 
 fn vault_key(passphrase: &SecretString, salt: &[u8]) -> Result<LessSafeKey> {
     let mut key = Zeroizing::new([0; 32]);
-    let params = scrypt::Params::new(VAULT_COST, 8, 1, 32).expect("fixed vault parameters");
+    let params = scrypt::Params::new(VAULT_COST, 8, 1).expect("fixed vault parameters");
     scrypt::scrypt(
         passphrase.expose_secret().as_bytes(),
         salt,
