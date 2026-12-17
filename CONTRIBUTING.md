@@ -102,7 +102,11 @@ The [Security workflow](.github/workflows/security.yml) runs both checks on pull
 
 #### Review dependency updates
 
-Before updating a dependency, fetch `origin/main` and check both lockfiles against the [dependency review policy](supply-chain/README.md) with Python 3.11+ and `python3 -B tests/dependency_reviews.py --verify-pins`. For a private AI-assisted draft, ask Codex `$review-dependencies PR #123` from trusted main with the actual PR number. Include review evidence for critical upgrades. Give every new or changed exemption an owner and reason. Only high-risk exemptions require mitigation and an expiry within 90 days. The required **Dependency reviews** check runs on every PR.
+The required **Dependency reviews** check runs on every PR. We accept the remaining risk of unchanged baseline exemptions. Open an issue only for a concrete action, such as replacing an unmaintained crate. Report [suspected vulnerabilities privately](SECURITY.md#reporting-a-vulnerability).
+
+For an update, fetch `origin/main` and check both lockfiles against the [dependency review policy](supply-chain/README.md) with Python 3.11+ and `python3 -B tests/dependency_reviews.py --verify-pins`. For a private AI-assisted draft, ask Codex `$review-dependencies PR #123` from trusted main with the actual PR number.
+
+Rely on pinned peer reviews for covered routine updates. Include checksum-specific evidence for critical upgrades. Give every new or changed exemption an owner and reason. Only high-risk exemptions require mitigation and an expiry within 90 days.
 
 [Dependabot](.github/dependabot.yml) checks the root workspace, the separate fuzz workspace and GitHub Actions on Tuesdays. Routine releases have a [seven-day cooldown](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#cooldown). Security updates remain independent. A maintainer reviews every merge.
 
