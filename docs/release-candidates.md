@@ -2,15 +2,27 @@
 
 The [release-candidate workflow](../.github/workflows/release-candidate.yml) rehearses packaging the CLI and Desktop on Linux, macOS and Windows. **Keep the packages for testing with disposable data.** The macOS signatures are ad hoc. Windows and Linux packages are unsigned. Publisher verification, provenance and recovery drills remain open in [#56](https://github.com/ricn/encrypter/issues/56), [#57](https://github.com/ricn/encrypter/issues/57) and [#58](https://github.com/ricn/encrypter/issues/58).
 
-## Run the workflow
+## Create a draft from a version tag
 
-After the required checks pass for a reviewed commit on `main`, open **Actions → Release candidate → Run workflow** and select `main`. Confirm that the run's full commit ID matches the intended revision. A pull request changing the workflow, its scripts or the macOS bundler runs the same checks as a rehearsal.
+Pull requests changing the workflow, its scripts or the macOS bundler run offline checks and audit native builds without creating release packages. Ordinary branch pushes do not trigger packaging.
 
-Each job builds each client once with the pinned Rust toolchain, locked dependencies and [cargo-auditable](https://github.com/rust-secure-code/cargo-auditable). It strips symbols, packages the executable and licenses, extracts the ZIP and compares its members with the staged files.
+1. Set the workspace version in `Cargo.toml`, refresh `Cargo.lock` if needed and merge through the normal checks. Both clients must have the same version. Wait for the checks on the intended `main` commit to pass.
+2. As the repository owner, push one new version tag pointing at that commit. Use `v` followed by the exact Cargo version, for example `v0.1.0` or `v0.2.0-rc.1`. Creating a local tag alone does not start GitHub Actions.
 
-The job verifies macOS signatures, checks the embedded inventory again and runs `cargo audit bin` on each extracted executable. It checks Desktop's `--version` command and compares the CLI's `about` report with the expected version, build number, commit, target and release profile. A missing inventory, unexpected dependency, scan failure or changed package member fails the job.
+   ```sh
+   git fetch origin main
+   git tag -a v0.1.0 "${REVIEWED_SHA:?Set REVIEWED_SHA to the reviewed commit}" -m "Mooseoft Encrypter 0.1.0"
+   git push origin refs/tags/v0.1.0
+   ```
 
-Require all three jobs to pass. Record the run link, commit, build number and checksums from the manual run. [Readers can download workflow artifacts](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts), so the jobs leave packages and inventories on the temporary runners and report only checksums in the summary. They have no release write permissions or production signing credentials.
+3. Open **Actions → Release candidate**. The workflow checks the tag against the checked-out commit, its ancestry on `main` and both Cargo versions. It ignores tag updates and deletions. The first write creates an unpublished draft marked **Incomplete build**. Existing releases and drafts for that tag block creation.
+4. After the run passes, review the draft in **Releases**. Expect two ZIPs, two CycloneDX SBOMs and one `SHA256SUMS-<target>` per platform, 15 assets in total. The final job removes the incomplete label and leaves the release in draft. Publication is a separate manual decision.
+
+Each platform builds each client once with the pinned Rust toolchain, locked dependencies and [cargo-auditable](https://github.com/rust-secure-code/cargo-auditable). It strips symbols, packages the executable and licenses, extracts the ZIP and compares its members with the staged files. It verifies macOS signatures, checks the embedded inventory again and runs `cargo audit bin` on each extracted executable. It checks Desktop's `--version` command and compares the CLI's `about` report with the expected version, build number, commit, target and release profile.
+
+[Public Actions artifacts are downloadable by readers](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts). Instead, each successful platform uploads directly to the run's [draft release](https://docs.github.com/en/rest/releases/releases#list-releases) and checks GitHub's SHA-256 against its local copy. Pull requests have read access only. Only the tag jobs creating, uploading to and checking the draft receive `contents: write`. No production signing credentials are used.
+
+**If a job fails**, the draft may be incomplete. Never publish a partial set. Inspect the failed job and draft before retrying. For a transient failure, remove only the failed run's incomplete draft, keep the same tag and rerun **all** jobs as the owner. For a source fix, merge it through review, bump the version and push a new tag. Avoid moving or reusing an existing tag.
 
 ## Keep a local set for inspection
 
@@ -33,7 +45,7 @@ When updating pins, inspect the lockfile changes and check each tool's lock with
 
 ## Inspect or rescan an archived download
 
-Compare the ZIP and SBOM hashes with a trusted record from the **same build**. A checksum delivered with a download alone cannot establish the publisher. In the directory containing both packages and inventories, check the manifest with `sha256sum -c SHA256SUMS` on Linux or Git Bash, or `shasum -a 256 -c SHA256SUMS` on macOS. Stop on any mismatch.
+Compare the ZIP and SBOM hashes with a trusted record from the **same build**. A checksum delivered with a download alone cannot establish the publisher. For a draft download, use the matching target's `SHA256SUMS-<target>` in place of `SHA256SUMS`. In the directory containing both packages and inventories, check the manifest with `sha256sum -c SHA256SUMS` on Linux or Git Bash, or `shasum -a 256 -c SHA256SUMS` on macOS. Stop on any mismatch.
 
 Extract the verified ZIP into an empty directory. Choose the executable inside it and compare its SHA-256 with the corresponding SBOM file entry. The CLI is `mooseoft`, Desktop is `mooseoft-desktop` and Windows adds `.exe`. On macOS, Desktop is `Mooseoft Encrypter.app/Contents/MacOS/Mooseoft Encrypter`.
 

@@ -202,6 +202,17 @@ class PackageTests(unittest.TestCase):
                 rc.main()
             self.assertEqual(list((self.root / "target/candidates").iterdir()), [])
 
+    def test_pull_request_audits_both_builds_without_making_packages(self):
+        built = (self.source, {"packages": []}, "1.0", [])
+        with patch.object(rc, "ROOT", self.root), patch.object(os, "chdir"), \
+             patch.dict(os.environ, MOOSEOFT_BUILD_NUMBER="42.1", GITHUB_SHA="abc"), \
+             patch.object(subprocess, "check_output", side_effect=["abc", b"", "host"]), \
+             patch.object(rc, "build", return_value=built) as build, patch.object(rc, "audit") as audit:
+            rc.main(audit_only=True)
+            self.assertEqual([c.args[0] for c in build.call_args_list], ["mooseoft", rc.DESKTOP])
+            self.assertEqual(audit.call_count, 2)
+            self.assertFalse((self.root / "target/candidates").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,6 @@
 """Build and audit local release candidates. Never publish or use signing credentials."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -263,7 +264,7 @@ def candidate(client, target, revision, stage, output):
     (output / f"{stem}.cdx.json").write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
 
 
-def main():
+def main(audit_only=False):
     os.chdir(ROOT)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     if revision != os.environ.get("GITHUB_SHA", revision):
@@ -280,6 +281,11 @@ def main():
         f"--remap-path-prefix={cargo_home}=/cargo", f"--remap-path-prefix={ROOT}=/source",
     ])
     os.environ["CARGO_TARGET_DIR"] = str(ROOT / "target/candidate-build")
+    if audit_only:
+        for client in ("mooseoft", DESKTOP):
+            binary, embedded, _, _ = build(client, target)
+            audit(binary, embedded)
+        return
     parent = ROOT / "target/candidates"
     parent.mkdir(parents=True, exist_ok=True)
     final = parent / f"{target}-{number}"
@@ -297,4 +303,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--audit-only", action="store_true", help="Check builds without packaging")
+    main(audit_only=parser.parse_args().audit_only)
