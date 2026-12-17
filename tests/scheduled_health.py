@@ -76,6 +76,7 @@ def notice(repo, check, result):
 
 
 def checks():
+    yield Check("miri.yml", "miri", 7)
     yield Check("security.yml", "RustSec advisories", 1)
     yield Check("security.yml", "CodeQL (Rust)", 7)
     yield Check("linux-native.yml", "enrollment", 7)
