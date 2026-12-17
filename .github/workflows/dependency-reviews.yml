@@ -1,0 +1,38 @@
+name: Dependency reviews
+on:
+  schedule:
+    - cron: '47 5 * * 2'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - '**/supply-chain/**'
+      - 'compat/**'
+      - '.cargo/**'
+      - 'rust-toolchain.toml'
+      - 'tests/dependency_reviews.py'
+      - '.github/workflows/dependency-reviews.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  reviews:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install cargo-vet 0.10.5
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o vet.tar.xz https://github.com/mozilla/cargo-vet/releases/download/v0.10.5/cargo-vet-x86_64-unknown-linux-gnu.tar.xz
+          echo 'b4f365ae6acf5f4600e3d4f39102e1ea01228e8b91690ca928324a0aadc267ae  vet.tar.xz' | sha256sum --check --strict
+          mkdir vet
+          tar -xJf vet.tar.xz -C vet --strip-components=1 cargo-vet-x86_64-unknown-linux-gnu/cargo-vet
+          echo "$RUNNER_TEMP/vet" >> "$GITHUB_PATH"
+      - name: Check both dependency graphs against pinned reviews
+        run: python3 -B tests/dependency_reviews.py
