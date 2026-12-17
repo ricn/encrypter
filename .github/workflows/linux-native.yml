@@ -6,6 +6,8 @@ on:
       - 'Cargo.*'
       - 'rust-toolchain.toml'
       - 'crates/**'
+  schedule:
+    - cron: '23 4 * * 4'
   workflow_dispatch:
 
 permissions:
@@ -51,5 +53,5 @@ jobs:
           {
             echo "Passed on $(git rev-parse HEAD), $(lsb_release -ds), $(uname -m)"
             dpkg-query -W gnome-keyring dbus-daemon
-            echo "Verified enrollment, failed publication, interrupted cleanup and reuse of the installed device."
+            echo "1 test passed covering failed publication, an unavailable bus, cleanup, migration and reuse."
           } >> "$GITHUB_STEP_SUMMARY"

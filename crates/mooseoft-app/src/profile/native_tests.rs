@@ -31,8 +31,8 @@ struct TestAccount(Card);
 
 impl Drop for TestAccount {
     fn drop(&mut self) {
-        if let Err(error) = Protected::remove_system_entry(&store_id(&self.0)) {
-            eprintln!("Disposable native account cleanup failed: {error:#}");
+        if Protected::remove_system_entry(&store_id(&self.0)).is_err() {
+            eprintln!("Disposable native account cleanup failed");
         }
     }
 }
@@ -49,10 +49,7 @@ fn native_entry(card: &Card) -> Result<bool> {
         match result.status.code() {
             Some(0) => Ok(true),
             Some(44) => Ok(false), // errSecItemNotFound
-            _ => anyhow::bail!(
-                "Keychain query failed: {}",
-                String::from_utf8_lossy(&result.stderr)
-            ),
+            _ => anyhow::bail!("Keychain query failed"),
         }
     }
     #[cfg(target_os = "linux")]
@@ -70,32 +67,35 @@ fn native_entry(card: &Card) -> Result<bool> {
                 &format!("{{'service':'{service}', 'username':'{account}'}}"),
             ])
             .output()?;
-        ensure!(
-            result.status.success(),
-            "Secret Service query failed: {}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+        ensure!(result.status.success(), "Secret Service query failed");
         // SearchItems returns two arrays of object paths, for unlocked and locked items.
         Ok(std::str::from_utf8(&result.stdout)?.contains('/'))
     }
 }
 
-fn interrupted_enrollment(home: &Path) -> Result<Card> {
+fn interrupted_enrollment(home: &Path) -> Result<TestAccount> {
     let status = Command::new(env::current_exe()?)
         .args(["--ignored", "--exact", TEST, "--nocapture"])
         .env(WORKER_HOME, home)
-        .status()?;
+        .output()?
+        .status;
     assert_eq!(status.signal(), Some(9));
     let bytes = bounded_read(open_state(&home.join(".native-enrollment"))?, 160 * 1024)?;
     let intent: serde_json::Value = serde_json::from_slice(&bytes)?;
     let pending = Card::verify(&hex::decode(intent["evidence"].as_str().unwrap())?)?;
-    assert!(native_entry(&pending)?);
-    Ok(pending)
+    let guard = TestAccount(pending);
+    assert!(native_entry(&guard.0)?);
+    Ok(guard)
 }
 
 #[test]
 #[ignore = "uses the real macOS Keychain or an unlocked Linux Secret Service"]
 fn unpublished_native_enrollments_are_reconciled() -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if let Some(home) = env::var_os("MOOSE_TEST_OFFLINE_BUS_HOME") {
+        assert!(Profile::discover(Path::new(&home)).is_err());
+        return Ok(());
+    }
     let owner = Recovery::derive(&new_phrase()?)?;
     if let Some(home) = env::var_os(WORKER_HOME) {
         AFTER_SEAL.set(Some(interrupt_worker));
@@ -126,15 +126,34 @@ fn unpublished_native_enrollments_are_reconciled() -> Result<()> {
 
     // Abrupt termination leaves a durable intent. Reopening the home reconciles it.
     let pending = interrupted_enrollment(home)?;
+    #[cfg(target_os = "linux")]
+    {
+        // A separate process cannot reuse the original session's cached connection.
+        let result = Command::new(env::current_exe()?)
+            .args(["--ignored", "--exact", TEST])
+            .env("MOOSE_TEST_OFFLINE_BUS_HOME", home)
+            .env(
+                "DBUS_SESSION_BUS_ADDRESS",
+                "unix:path=/nonexistent/mooseoft-test-bus",
+            )
+            .output()?;
+        ensure!(
+            result.status.success()
+                && String::from_utf8_lossy(&result.stdout).contains("1 passed; 0 failed"),
+            "offline cleanup did not fail safely"
+        );
+        assert!(home.join(".native-enrollment").try_exists()?);
+        assert!(native_entry(&pending.0)?);
+    }
     let restored_copy = tempfile::tempdir()?;
     std::fs::copy(
         home.join(".native-enrollment"),
         restored_copy.path().join(".native-enrollment"),
     )?;
     Profile::discover(restored_copy.path())?;
-    assert!(native_entry(&pending)?);
+    assert!(native_entry(&pending.0)?);
     Profile::discover(home)?;
-    assert!(!native_entry(&pending)?);
+    assert!(!native_entry(&pending.0)?);
     assert!(native_entry(&installed.0)?);
     assert!(!home.join(".native-enrollment").try_exists()?);
 
@@ -143,7 +162,7 @@ fn unpublished_native_enrollments_are_reconciled() -> Result<()> {
     let destination = tempfile::tempdir()?;
     let migrated = destination.path().join("encrypter");
     mooseoft_platform::migrate_home(home, &migrated, enrollment::reconcile_legacy)?;
-    assert!(!native_entry(&pending)?);
+    assert!(!native_entry(&pending.0)?);
     assert!(native_entry(&installed.0)?);
     assert!(!home.join(".native-enrollment").try_exists()?);
     let current = Profile::select(&migrated, None)?;
@@ -164,7 +183,7 @@ fn unpublished_native_enrollments_are_reconciled() -> Result<()> {
         Destination::Stream(&mut plain),
         Report::require_verified,
     )?;
-    assert_eq!(plain, b"receipt");
+    assert!(plain == b"receipt");
     drop(installed);
     assert!(!native_entry(&current.card)?);
     Ok(())
