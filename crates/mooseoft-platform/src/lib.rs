@@ -62,6 +62,37 @@ mod tests {
     }
 
     #[test]
+    fn bounded_reads_keep_the_original_error_after_an_interruption() {
+        use std::io::{self, ErrorKind};
+
+        struct InterruptedReader(u8);
+        impl Read for InterruptedReader {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if buf.is_empty() {
+                    return Ok(0);
+                }
+                self.0 += 1;
+                match self.0 {
+                    1 => Err(ErrorKind::Interrupted.into()),
+                    2 => {
+                        buf[0] = 42;
+                        Ok(1)
+                    }
+                    _ => Err(ErrorKind::BrokenPipe.into()),
+                }
+            }
+        }
+
+        let mut reader = InterruptedReader(0);
+        let error = bounded_read(&mut reader, 2).unwrap_err();
+        assert_eq!(reader.0, 3);
+        assert_eq!(
+            error.downcast::<io::Error>().unwrap().kind(),
+            ErrorKind::BrokenPipe
+        );
+    }
+
+    #[test]
     fn folder_publication_cleans_up_and_respects_a_concurrent_destination() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let out = dir.path().join("export");
@@ -120,4 +151,13 @@ mod tests {
         assert_eq!(winner, vec![winner[0]; 256]);
         Ok(())
     }
+}
+
+#[cfg(test)]
+mod publication_tests;
+
+fn sync_file(file: &File) -> std::io::Result<()> {
+    #[cfg(test)]
+    publication_tests::before_sync(file)?;
+    file.sync_all()
 }

@@ -61,6 +61,13 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/interop-env"
           "$RUNNER_TEMP/interop-env/bin/pip" install 'cryptography==51.0.0' 'cbor2==5.9.0' 'tink==1.14.1'
+          export MOOSEOFT_HPKE_VECTORS="$RUNNER_TEMP/hpke-pq-04.json"
+          curl --fail --silent --show-error --retry 3 --max-time 30 --max-filesize 150000 \
+            https://raw.githubusercontent.com/hpkewg/hpke-pq/0eb81b088a12a1ff9b6379cff52cc12f9ffd9021/test-vectors.json \
+            -o "$MOOSEOFT_HPKE_VECTORS"
+          "$RUNNER_TEMP/interop-env/bin/python" tests/hybrid_vector.py "$MOOSEOFT_HPKE_VECTORS"
+          cargo test --locked --release --workspace --test hybrid_vector -- --ignored --exact draft_four_base_receiver |
+            grep -E '^test result: ok\. 1 passed; 0 failed;'
           "$RUNNER_TEMP/interop-env/bin/python" tests/signature_interop.py target/release/mooseoft
           "$RUNNER_TEMP/interop-env/bin/python" tests/write_v1.py target/release/mooseoft
       - name: Report Linux workspace coverage

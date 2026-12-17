@@ -207,19 +207,31 @@ python3 -B tests/signature_interop.py target/release/mooseoft
 python3 -B tests/write_v1.py target/release/mooseoft
 ```
 
+For the pinned HPKE examples and a field-by-field map of the file and collection tests, see [v1 interoperability evidence](docs/formats/interop-v1.md).
+
 The [Python writer](tests/write_v1.py) creates fresh memberships, signatures, recipient slots and Tink streams. It covers empty input, segment and frame boundaries, and two recipients. It also uses a disposable CLI contact card to check that the same archive opens with both the daily key and recovery words.
 
 The tests check that the destination file is absent and standard output contains zero bytes while approval is pending. The same checks apply after declined review, truncation, an invalid membership or manifest signature, or a missing signed role.
 
 ### Native credential cleanup
 
-For changes to native enrollment or cleanup, use an isolated test account with an unlocked macOS Keychain or an unlocked Linux Secret Service in your D-Bus session. Linux also needs `gdbus`. This opt-in test checks that a second credential exists before profile publication fails and that cleanup removes it. It also interrupts enrollment before reopening the original home and again before migration. It uses the original device to sign and open a file from the migrated profile.
+Never use a personal login or an existing credential store. For changes to native enrollment or cleanup, use a fresh, disposable VM account with an unlocked macOS Keychain or an unlocked Linux Secret Service in your D-Bus session. Linux also needs `gdbus`. This opt-in test checks that a second credential exists before profile publication fails and that cleanup removes it. It also interrupts enrollment before reopening the original home and again before migration. It uses the original device to sign and open a file from the migrated profile.
 
 ```sh
-cargo test --locked --release -p mooseoft-app --lib profile::native_tests::unpublished_native_enrollments_are_reconciled -- --ignored --exact --nocapture
+cargo test --locked --release -p mooseoft-app --lib profile::native_tests::unpublished_native_enrollments_are_reconciled -- --ignored --exact
 ```
 
 The [Linux native enrollment job](.github/workflows/linux-native.yml) runs the same test on a fresh Ubuntu runner with a disposable home, private D-Bus session and unlocked GNOME Keyring. It runs on pull requests that change the workflow, a shared crate, the workspace manifest, the lockfile or the Rust toolchain. The job summary records the tested commit, environment and outcome. Keep provider review details and credentials private.
+
+The [macOS and Windows jobs](.github/workflows/native-recovery.yml) and the Linux test run weekly, on manual dispatch and on relevant pull requests. The Linux worker also disconnects from the session bus during cleanup and verifies retry after reconnecting. The macOS runner selects a disposable Keychain and restores the previous settings before deleting it. An injected deletion error in the ordinary enrollment tests covers a temporarily unavailable store without locking the system Keychain.
+
+For an interactive macOS check, create a temporary VM user, log in, unlock its empty login Keychain and use the exact test above. If prompted, allow access only for the test executable. In a disposable Windows VM account, run the following command.
+
+```sh
+cargo test --locked --release -p mooseoft-app --lib -- --ignored --exact profile::dpapi_tests::interrupted_dpapi_enrollment_reopens_and_retries
+```
+
+DPAPI protects a blob in the profile. Test exit immediately after sealing, retry, a conflicting publication, an unreadable blob and relocating the profile under the same Windows account. This does not test cross-account recovery. For each run, require exactly one passing test, record only the OS, revision and count, and discard the VM even on failure. Keep native diagnostics and session files private.
 
 **Linux release decision (14 December 2026).** The maintainer approved the current Linux native provider configuration for release for both clients. Revisit the decision when changing providers or provider features. This decision covers the credential backend only.
 

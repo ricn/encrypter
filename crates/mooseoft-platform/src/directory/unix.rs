@@ -103,7 +103,7 @@ pub(super) fn publish_file<T>(
         "filesystem cannot create a private staging file"
     );
     let value = write(&mut file)?;
-    file.sync_all()?;
+    crate::sync_file(&file)?;
     renameat_with(
         &parent,
         temp_name,
@@ -113,7 +113,8 @@ pub(super) fn publish_file<T>(
     )
     .context("publish completed file")?;
     stage.published = true;
-    destination.into_std_file().sync_all()?;
+    crate::sync_file(&destination.into_std_file())
+        .context("Output published, but syncing its directory failed. Check the destination before retrying.")?;
     Ok(value)
 }
 
@@ -155,7 +156,8 @@ pub(super) fn publish(
     )
     .context("publish completed folder")?;
     stage.published = true;
-    destination.into_std_file().sync_all()?;
+    crate::sync_file(&destination.into_std_file())
+        .context("Output published, but syncing its directory failed. Check the destination before retrying.")?;
     Ok(())
 }
 

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 from secrets import token_bytes, token_hex
+import tarfile
 import tempfile
 
 import cbor2
@@ -73,11 +74,13 @@ def block(data):
     return len(data).to_bytes(4, "big") + data
 
 
-def package(sender, recipients, content, *, manifest_signer=None):
+def package(sender, recipients, content, *, manifest_signer=None, collection=False, retain_sender=False):
+    kind = "mooseoft.collection.tar.mlkem1024.v1" if collection else "mooseoft.file.mlkem1024.v1"
+    roles = [device.role[:4] + [retain_sender and device is sender] for device in recipients]
     manifest = sign(manifest_signer or sender.signer, [
-        "mooseoft.file.mlkem1024.v1", token_hex(16), sender.role[0],
+        kind, token_hex(16), sender.role[0],
         digest(sender.signer.public_key().public_bytes_raw()), digest(sender.evidence),
-        sorted(device.role for device in recipients), "sample.bin", len(content), digest(content),
+        sorted(roles), "sample.bin", len(content), digest(content),
     ])
     frames = b"".join(block(content[i:i + 65536]) for i in range(0, len(content), 65536))
     return b"MOOSEPK\x01" + frames + block(b"") + block(manifest) + block(sender.evidence)
@@ -106,6 +109,63 @@ def vault_reader(binary, directory, paper):
     run_prompted(device + ["contact", "export", "--out", card], [unlock])
     introduction, _, _ = record(card.read_bytes())
     return device, unlock, Recipient(introduction[3])
+
+
+def check_collection_reader(archive, directory, sender, recipient, device, unlock, recovery, paper, sender_paper):
+    # Build exactly two end blocks instead of tarfile's default record padding.
+    def entry(name, data=None):
+        header = tarfile.TarInfo(name)
+        header.type = tarfile.DIRTYPE if data is None else tarfile.REGTYPE
+        header.mode = 0o700 if data is None else 0o600
+        body = data or b""
+        header.size = len(body)
+        # v1 directory names omit the trailing slash added by TarInfo.get_info.
+        fields = dict(header.get_info(), name=name)
+        return header.create_gnu_header(fields, "utf-8", "strict") + body + bytes(-len(body) % 512)
+
+    data = bytes(range(256)) * 257
+    tar = entry("nested") + entry("nested/sample", data) + entry("empty", b"") + bytes(1024)
+    members = [recipient, sender]
+
+    def emit(body):
+        inner = package(sender, members, body, collection=True, retain_sender=True)
+        write_archive(archive, members, inner)
+
+    emit(tar)
+    for name, cli, credential in (("paper", recovery, paper), ("retained", recovery, sender_paper),
+                                  ("daily", device + ["decrypt", archive], unlock)):
+        dest = directory / name
+
+        def approve(report):
+            assert not dest.exists()
+            assert sender.role[0].encode() in report.replace(b" ", b"")
+            return b"yes"
+
+        with tempfile.TemporaryFile() as output:
+            run_prompted(cli + ["--review", "--out-dir", dest],
+                         [credential, (b"Type yes to proceed: ", approve)], stdout=output)
+            assert os.fstat(output.fileno()).st_size == 0
+        assert {item.relative_to(dest).as_posix() for item in dest.rglob("*")} == {
+            "nested", "nested/sample", "empty",
+        }
+        assert (dest / "nested/sample").read_bytes() == data
+        assert (dest / "empty").read_bytes() == b""
+
+    dest = directory / "rejected"
+
+    def reject_collection():
+        for flag, target in (("--out-dir", dest), ("--out", "-")):
+            with tempfile.TemporaryFile() as output:
+                run_prompted(recovery + ["--review", flag, target], [paper], 1, stdout=output)
+                assert os.fstat(output.fileno()).st_size == 0
+            assert not dest.exists()
+
+    archive.write_bytes(archive.read_bytes()[:-1])
+    reject_collection()
+    # Valid signatures and outer stream, invalid tar termination or duplicate name.
+    for body in (tar[:-512], tar + bytes(512), tar[:-1024] + entry("empty", b"x") + bytes(1024)):
+        emit(body)
+        reject_collection()
 
 
 def check(binary, directory, vector):
@@ -181,6 +241,7 @@ def check(binary, directory, vector):
     write_archive(archive, [recipient], package(sender, [recipient], content))
     read(paper, content)
     read(unlock, content, cli=device + ["decrypt", archive])
+    check_collection_reader(archive, directory, sender, recipient, device, unlock, recovery, paper, other_paper)
 
 
 if __name__ == "__main__":
