@@ -1,7 +1,7 @@
 //! Atomic publication of verified directory exports.
 use anyhow::{Context, Result, ensure};
 use cap_std::fs::Dir;
-use rand::{RngCore, rngs::OsRng};
+use rand::{TryRng, rngs::SysRng};
 use std::{fs::File, path::Path};
 
 #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
@@ -11,7 +11,7 @@ pub(crate) mod windows;
 
 pub(crate) fn stage_name() -> Result<String> {
     let mut random = [0; 16];
-    OsRng.try_fill_bytes(&mut random)?;
+    SysRng.try_fill_bytes(&mut random)?;
     Ok(format!(".mooseoft-{:032x}", u128::from_be_bytes(random)))
 }
 

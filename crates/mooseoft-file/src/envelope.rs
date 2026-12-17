@@ -5,7 +5,7 @@ use anyhow::{Result, ensure};
 use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use hkdf::Hkdf;
 use mooseoft_identity::recipient::{Identity, Recipient, WRAP_BYTES};
-use rand::{RngCore, rngs::OsRng};
+use rand::{TryRng, rngs::SysRng};
 use sha2::{Digest, Sha256};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use zeroize::{Zeroize, Zeroizing};
@@ -118,7 +118,7 @@ pub fn encrypt_signed<T>(
         "invalid signed recipient count"
     );
     let mut secret = Zeroizing::new([0; 32]);
-    OsRng.try_fill_bytes(secret.as_mut())?;
+    SysRng.try_fill_bytes(secret.as_mut())?;
     let mut header = MAGIC.to_vec();
     header.push(keys.len() as u8);
     for key in keys {
@@ -126,7 +126,7 @@ pub fn encrypt_signed<T>(
     }
     let mut stream_header = [0; HEADER];
     stream_header[0] = HEADER as u8;
-    OsRng.try_fill_bytes(&mut stream_header[1..])?;
+    SysRng.try_fill_bytes(&mut stream_header[1..])?;
     let key = StreamKey::new(&secret, &header, &stream_header)?;
     drop(secret);
     out.write_all(&header)?;

@@ -2,7 +2,7 @@
 use anyhow::Result;
 use mooseoft_file::{CollectionIndex, open_signed, verify_into_staging};
 use mooseoft_identity::Recovery;
-use rand::{Rng, SeedableRng, rngs::StdRng};
+use rand::{RngExt, SeedableRng, rngs::StdRng};
 use std::io::{Cursor, Read};
 use tar::EntryType::{Directory, Fifo, Link, Symlink, XHeader};
 
@@ -24,15 +24,15 @@ fn campaign(mut check: impl FnMut(&mut StdRng)) {
 
 fn mutate(input: &[u8], rng: &mut StdRng) -> Vec<u8> {
     let mut bytes = input.to_vec();
-    let at = rng.gen_range(0..bytes.len());
-    match rng.gen_range(0..5) {
+    let at = rng.random_range(0..bytes.len());
+    match rng.random_range(0..5) {
         0 => bytes.truncate(at),
-        1 => bytes.push(rng.r#gen()),
+        1 => bytes.push(rng.random()),
         2 => {
             bytes.remove(at);
         }
-        3 => bytes.insert(at, rng.r#gen()),
-        _ => bytes[at] ^= 1 << rng.gen_range(0..8),
+        3 => bytes.insert(at, rng.random()),
+        _ => bytes[at] ^= 1 << rng.random_range(0..8),
     }
     bytes
 }
@@ -55,7 +55,11 @@ fn envelope() -> Result<()> {
         assert!(open(bytes, &owner).is_ok());
     }
     campaign(|rng| {
-        let bytes = if rng.gen_bool(0.5) { FILE } else { COLLECTION };
+        let bytes = if rng.random_bool(0.5) {
+            FILE
+        } else {
+            COLLECTION
+        };
         assert!(open(&mutate(bytes, rng), &owner).is_err());
     });
     Ok(())
@@ -78,13 +82,13 @@ fn package() -> Result<()> {
         assert!(original[12..12 + body.len()] == *body);
     }
     campaign(|rng| {
-        let (original, body) = fixtures[rng.gen_range(0..fixtures.len())];
+        let (original, body) = fixtures[rng.random_range(0..fixtures.len())];
         let changed = mutate(original, rng);
         assert!(verify_into_staging(&changed[..], std::io::sink()).is_err());
 
         // Splitting the content preserves its signed digest. Changing the final byte must fail.
         let mut reframed = original[..8].to_vec();
-        for part in body.chunks(rng.gen_range(1..body.len())) {
+        for part in body.chunks(rng.random_range(1..body.len())) {
             reframed.extend_from_slice(&(part.len() as u32).to_be_bytes());
             reframed.extend_from_slice(part);
         }
@@ -129,15 +133,15 @@ fn check_member_header(tar: &[u8], rng: &mut StdRng) {
         indexes_agree(&changed)
     };
 
-    let at = rng.gen_range(0..header.path_bytes().len());
+    let at = rng.random_range(0..header.path_bytes().len());
     header.as_old_mut().name[at] = b'?';
     assert!(!accepted(&mut header), "accepted a nonportable name");
-    header.as_old_mut().name[at] = rng.gen_range(b'a'..=b'z');
+    header.as_old_mut().name[at] = rng.random_range(b'a'..=b'z');
     assert!(accepted(&mut header), "rejected a portable name");
 
     // The fixture has a nonempty body, so a directory is also invalid here.
     let invalid = [Directory, Fifo, Link, Symlink, XHeader];
-    let kind = invalid[rng.gen_range(0..invalid.len())];
+    let kind = invalid[rng.random_range(0..invalid.len())];
     header.set_entry_type(kind);
     assert!(!accepted(&mut header), "accepted entry type {kind:?}");
 }
@@ -163,7 +167,11 @@ fn collection() -> Result<()> {
     let synthetic = builder.into_inner()?;
     assert!(indexes_agree(&synthetic));
     campaign(|rng| {
-        let original = if rng.gen_bool(0.5) { &tar } else { &synthetic };
+        let original = if rng.random_bool(0.5) {
+            &tar
+        } else {
+            &synthetic
+        };
         indexes_agree(&mutate(original, rng));
         check_member_header(&tar, rng);
     });

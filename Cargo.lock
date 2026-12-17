@@ -703,9 +703,9 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bip39"
-version = "2.2.2"
+version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "90dbd31c98227229239363921e60fcf5e558e43ec69094d46fc4996f08d1d5bc"
+checksum = "4559bb9225f8401dcea601cf8dc9ed81ea0dadd9cf7755fdefdd93ef7961e19e"
 dependencies = [
  "bitcoin_hashes",
  "serde",
@@ -4812,7 +4812,7 @@ dependencies = [
  "anyhow",
  "clap",
  "mooseoft-app",
- "rand 0.8.8",
+ "rand 0.10.4",
  "rpassword",
  "tempfile",
  "zeroize",
@@ -4855,7 +4855,7 @@ dependencies = [
  "gpui_platform",
  "libc",
  "mooseoft-app",
- "rand 0.8.8",
+ "rand 0.10.4",
  "sha2 0.11.3",
  "tempfile",
  "url",
@@ -4876,7 +4876,7 @@ dependencies = [
  "hkdf 0.13.0",
  "libc",
  "mooseoft-identity",
- "rand 0.8.8",
+ "rand 0.10.4",
  "serde",
  "serde_tuple",
  "sha2 0.11.3",
@@ -4899,7 +4899,7 @@ dependencies = [
  "hex",
  "hkdf 0.13.0",
  "hpke",
- "rand 0.8.8",
+ "rand 0.10.4",
  "serde",
  "serde_bytes",
  "serde_json",
@@ -4920,7 +4920,7 @@ dependencies = [
  "io-lifetimes 2.0.4",
  "keyring",
  "libc",
- "rand 0.8.8",
+ "rand 0.10.4",
  "remove_dir_all",
  "rustix",
  "scrypt",
@@ -5646,7 +5646,7 @@ dependencies = [
  "md-5",
  "num",
  "num-bigint-dig",
- "pbkdf2 0.13.0",
+ "pbkdf2",
  "serde",
  "serde_bytes",
  "sha2 0.11.3",
@@ -5859,16 +5859,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "866282e66a5609f51217181eecb81cf4f2bf78c79d41b662f9cf711e0fcb60ff"
 dependencies = [
  "rustc_version",
-]
-
-[[package]]
-name = "pbkdf2"
-version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8ed6a7761f76e3b9f92dfb0a60a6a6477c61024b775147ff0973a02653abaf2"
-dependencies = [
- "digest 0.10.7",
- "hmac 0.12.1",
 ]
 
 [[package]]
@@ -7020,11 +7010,12 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "salsa20"
-version = "0.10.2"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97a22f5af31f73a954c10289c93e8a50cc23d971e80ee446f1f6f7137a088213"
+checksum = "2f874456e72520ff1375a06c588eaf074b0f01f9e9e1aada45bd9b7954a6e42c"
 dependencies = [
- "cipher 0.4.4",
+ "cfg-if",
+ "cipher 0.5.2",
 ]
 
 [[package]]
@@ -7108,13 +7099,14 @@ dependencies = [
 
 [[package]]
 name = "scrypt"
-version = "0.11.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0516a385866c09368f0b5bcd1caff3366aace790fcd46e2bb032697bb172fd1f"
+checksum = "d87af57419b594aa23fa95f09f0e06d80d84ba01c26148c43844cad6ff4485f0"
 dependencies = [
- "pbkdf2 0.12.2",
+ "cfg-if",
+ "pbkdf2",
  "salsa20",
- "sha2 0.10.9",
+ "sha2 0.11.3",
 ]
 
 [[package]]
