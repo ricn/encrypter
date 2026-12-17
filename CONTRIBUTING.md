@@ -102,7 +102,11 @@ The [Security workflow](.github/workflows/security.yml) runs both checks on pull
 
 #### Review dependency updates
 
-[Dependabot](.github/dependabot.yml) checks the root workspace, the separate fuzz workspace and GitHub Actions on Tuesdays. Routine releases have a [seven-day cooldown](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#cooldown). Security updates remain enabled independently. Only the listed minor and patch updates are grouped. A maintainer reviews every merge.
+[Dependabot](.github/dependabot.yml) checks the root workspace, the separate fuzz workspace and GitHub Actions on Tuesdays. Routine releases have a [seven-day cooldown](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#cooldown). Security updates remain independent. A maintainer reviews every merge.
+
+For Cargo version updates, review `hkdf` with `sha2` and `cap-std` with `cap-fs-ext`. Each pair shares Rust traits and can require coordinated major upgrades. The routine Rust and Actions groups still cover only the listed minor and patch updates. For other crates, Dependabot [groups each crate across both workspaces](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#group-by-groups). Keep the named Rust groups out of `shared-crates` using `exclude-patterns` to avoid duplicate groups.
+
+Grouping only covers eligible updates. If a companion release is still in cooldown or the workspaces require different versions, check for a missing companion update and resolve both lockfiles before merging.
 
 - Compare both lockfiles and the affected manifests. Check transitive changes and enabled features with `cargo tree --locked --workspace -e features` or `cargo tree --locked --manifest-path fuzz/Cargo.toml -e features`. Review provider changes individually and rerun the independent archive exchange. Check that the root graph still resolves `gpui-pre` and `rpassword` to the two reviewed paths in `compat/`.
 - For actions, confirm the full commit hash belongs to the intended upstream release and update its version comment. Review changes to permissions and inputs. Manually check tools pinned in shell commands or installer inputs, including cargo-deny, cargo-llvm-cov, cargo-fuzz and the nightly toolchain. For [Gitleaks](.github/workflows/secret-scan.yml), match the Linux x64 archive to the upstream release digest and change the URL and SHA-256 together. Rerun the synthetic checks below.
