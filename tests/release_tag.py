@@ -7,9 +7,14 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 from urllib.parse import quote
 
+import release_provenance as proof
 from release_candidate import digest, DESKTOP
+from release_provenance import names
+
+VERSION_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?")
 
 
 def git(*args):
@@ -17,7 +22,7 @@ def git(*args):
 
 
 def check_tag(tag, sha, versions):
-    if (not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", tag)
+    if (not VERSION_TAG.fullmatch(tag)
             or versions != {"mooseoft": tag[1:], DESKTOP: tag[1:]}):
         raise ValueError("The tag must be v followed by both clients' Cargo version")
     if git("rev-parse", "HEAD") != sha or git("rev-parse", f"refs/tags/{tag}^{{commit}}") != sha:
@@ -81,12 +86,6 @@ def require_draft(release_id, tag, sha):
     return release
 
 
-def names(tag, number, target):
-    return [f"{client}-{tag[1:]}-{number}-{target}.{ext}"
-            for client in ("mooseoft", DESKTOP) for ext in ("cdx.json", "zip")] + [
-                f"SHA256SUMS-{target}"]
-
-
 def files(folder, tag, number, target):
     expected = names(tag, number, target)
     paths = {name: folder / name for name in expected[:-1]}
@@ -100,35 +99,82 @@ def files(folder, tag, number, target):
 
 
 def upload(release_id, tag, sha, paths):
+    hashes = {}
     for name, path in paths.items():
         require_draft(release_id, tag, sha)
         with path.open("rb") as stream:
             result = api(f"releases/{release_id}/assets?name={quote(name)}",
                          method="POST", asset=stream)
+        hashes[name] = digest(path)
         if (result["name"] != name or result["state"] != "uploaded"
-                or result["digest"] != "sha256:" + digest(path)):
+                or result["digest"] != "sha256:" + hashes[name]):
             raise ValueError("Uploaded asset does not match the candidate")
+    return hashes
 
 
-def finish(release_id, tag, sha, number):
-    release = require_draft(release_id, tag, sha)
-    assets = release["assets"]
-    targets = [a["name"][len("SHA256SUMS-"):] for a in assets if a["name"].startswith("SHA256SUMS-")]
-    platforms = ("-apple-darwin", "-unknown-linux-gnu", "-pc-windows-msvc")
-    expected = [name for target in targets for name in names(tag, number, target)]
-    if (len(targets) != 3 or not all(any(t.endswith(p) for t in targets) for p in platforms)
-            or sorted(a["name"] for a in assets) != sorted(expected)
-            or any(a["state"] != "uploaded" for a in assets)):
+def check_assets(assets, expected):
+    if (sorted(a["name"] for a in assets) != sorted(expected)
+            or any(a["state"] != "uploaded" or a["digest"] != "sha256:" + expected[a["name"]]
+                   for a in assets)):
         raise ValueError("Incomplete or unexpected draft assets")
+
+
+def finish(release_id, tag, sha, number, hashes):
+    required = {name for target in proof.TARGETS.values() for name in names(tag, number, target)}
+    if set(hashes) != required | {proof.MANIFEST, proof.BUNDLE}:
+        raise ValueError("Missing release files or attestation evidence")
+    check_assets(require_draft(release_id, tag, sha)["assets"], hashes)
     # GitHub can assign an untagged-* placeholder if a draft update omits tag_name.
     updated = api(f"releases/{release_id}", method="PATCH", body={
         "tag_name": tag, "target_commitish": sha,
         "draft": True, "name": f"Mooseoft Encrypter {tag}",
         "body": f"Build {number} from `{sha}` passed all three package audits. "
+                "Verified the downloaded ZIPs against provenance.jsonl and rejected altered "
+                "copies and an incorrect workflow identity. See release-manifest.json.\n\n"
                 "For evaluation with disposable data only. Publisher signing is pending.",
     })
     if not updated["draft"] or updated["tag_name"] != tag:
         raise ValueError("Expected the draft to retain its version tag")
+
+
+def review(release_id, tag, sha, number, outputs):
+    with tempfile.TemporaryDirectory() as work:
+        folder = Path(work)
+        hashes = proof.build_manifest(folder, tag, sha, number, outputs)
+        native = {n: d for n, d in hashes.items() if n != proof.MANIFEST}
+        assets = require_draft(release_id, tag, sha)["assets"]
+        check_assets(assets, native)
+        proof.verify(folder, assets, hashes, tag, sha, number)
+        evidence = {n: folder / n for n in (proof.MANIFEST, proof.BUNDLE)}
+        hashes.update(upload(release_id, tag, sha, evidence))
+        finish(release_id, tag, sha, number, hashes)
+
+
+def verify_published(release_id, tag, sha):
+    check_remote(tag, sha)
+    release = api(f"releases/{release_id}")
+    if release["draft"] or release["tag_name"] != tag or not VERSION_TAG.fullmatch(tag):
+        raise ValueError("Expected the published version tag")
+    assets = release["assets"]
+    with tempfile.TemporaryDirectory() as work:
+        folder = Path(work)
+        for name in (proof.MANIFEST, proof.BUNDLE):
+            matches = [a for a in assets if a["name"] == name and a["state"] == "uploaded"]
+            if len(matches) != 1:
+                raise ValueError("Missing or duplicate release evidence")
+            proof.download(folder, matches[0])
+        manifest = json.loads((folder / proof.MANIFEST).read_bytes())
+        number = manifest["build"]
+        if not re.fullmatch(r"[0-9]+\.[0-9]+", number):
+            raise ValueError("Invalid release build number")
+        hashes = manifest["assets"]
+        if (set(hashes) != {n for t in proof.TARGETS.values() for n in names(tag, number, t)}
+                or manifest != proof.manifest_data(tag, sha, number, hashes)):
+            raise ValueError("Unexpected release manifest")
+        native = [a for a in assets if a["name"] not in (proof.MANIFEST, proof.BUNDLE)]
+        check_assets(native, hashes)
+        proof.verify(folder, native, {**hashes, proof.MANIFEST: digest(folder / proof.MANIFEST)},
+                     tag, sha, number)
 
 
 def main(command):
@@ -142,15 +188,23 @@ def main(command):
                              if p["name"] in ("mooseoft", DESKTOP)})
     elif command == "create":
         print(f"release_id={int(create(tag, sha))}")
-    elif command in ("upload", "finish"):
-        release_id = int(os.environ["DRAFT_ID"])
+    elif command == "verify-published":
+        verify_published(int(os.environ["RELEASE_ID"]), tag, sha)
+    elif command in ("upload", "subjects", "finish"):
         number = os.environ["MOOSEOFT_BUILD_NUMBER"]
         if command == "upload":
             target = subprocess.check_output(["rustc", "--print", "host-tuple"], text=True).strip()
             folder = Path("target/candidates") / f"{target}-{number}"
-            upload(release_id, tag, sha, files(folder, tag, number, target))
+            hashes = upload(int(os.environ["DRAFT_ID"]), tag, sha, files(folder, tag, number, target))
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
+                print(f"{sys.platform}={json.dumps(hashes)}", file=outputs)
+        elif command == "subjects":
+            folder = Path.cwd()
+            hashes = proof.build_manifest(folder, tag, sha, number, json.loads(os.environ["BUILDS"]))
+            (folder / "subjects.sha256").write_text(
+                "".join(f"{d}  {n}\n" for n, d in sorted(hashes.items())), encoding="ascii")
         else:
-            finish(release_id, tag, sha, number)
+            review(int(os.environ["DRAFT_ID"]), tag, sha, number, json.loads(os.environ["BUILDS"]))
     else:
         raise ValueError("Unknown draft operation")
 

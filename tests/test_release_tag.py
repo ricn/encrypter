@@ -12,6 +12,7 @@ from unittest.mock import patch
 import release_tag as tag
 
 SHA = "1" * 40
+SHA256 = "1" * 64
 TAG = "v0.1.0"
 
 
@@ -68,7 +69,8 @@ class TagTests(unittest.TestCase):
                          "digest": "sha256:" + hashlib.sha256(content).hexdigest()}
                 with patch.object(tag, "api", side_effect=[{"sha": SHA}, draft, asset]) as api:
                     if content == path.read_bytes():
-                        tag.upload(42, TAG, SHA, {path.name: path})
+                        self.assertEqual(tag.upload(42, TAG, SHA, {path.name: path}),
+                                         {path.name: tag.digest(path)})
                     else:
                         with self.assertRaises(ValueError):
                             tag.upload(42, TAG, SHA, {path.name: path})
@@ -77,23 +79,32 @@ class TagTests(unittest.TestCase):
 
     def test_complete_set_is_left_in_draft_and_partial_sets_are_rejected(self):
         targets = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
-        assets = [{"name": name, "state": "uploaded"} for t in targets for name in tag.names(TAG, "7.1", t)]
+        assets = [{"name": name, "state": "uploaded", "digest": "sha256:" + SHA256}
+                  for t in targets for name in tag.names(TAG, "7.1", t)]
         self.assertEqual(len({a["name"] for a in assets}), 15)
         updated = {"draft": True, "tag_name": TAG}
+        expected = {a["name"]: SHA256 for a in assets}
         with patch.object(tag, "require_draft", return_value={"assets": assets}), \
              patch.object(tag, "api", return_value=updated) as api:
-            tag.finish(42, TAG, SHA, "7.1")
+            with self.assertRaises(ValueError):
+                tag.finish(42, TAG, SHA, "7.1", expected)
+            for name in ("release-manifest.json", "provenance.jsonl"):
+                assets.append({"name": name, "state": "uploaded", "digest": "sha256:" + SHA256})
+                expected[name] = SHA256
+            tag.finish(42, TAG, SHA, "7.1", expected)
             self.assertIs(api.call_args.kwargs["body"]["draft"], True)
             self.assertEqual(api.call_args.kwargs["body"].get("tag_name"), TAG)
             self.assertEqual(api.call_args.kwargs["method"], "PATCH")
             for change in ({"tag_name": "untagged-abc123"}, {"draft": False}):
                 api.return_value = {**updated, **change}
                 with self.assertRaisesRegex(ValueError, "version tag"):
-                    tag.finish(42, TAG, SHA, "7.1")
+                    tag.finish(42, TAG, SHA, "7.1", expected)
             api.reset_mock()
+            with patch.dict(assets[0], digest="sha256:" + "2" * 64), self.assertRaises(ValueError):
+                tag.finish(42, TAG, SHA, "7.1", expected)
             assets.pop()
             with self.assertRaises(ValueError):
-                tag.finish(42, TAG, SHA, "7.1")
+                tag.finish(42, TAG, SHA, "7.1", expected)
             api.assert_not_called()
 
     def test_github_redirect_is_rejected_without_forwarding_credentials(self):

@@ -1,0 +1,202 @@
+"""Offline checks for final release subjects and the independent download verifier."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import release_provenance as proof
+import release_tag
+from release_candidate import digest, sbom
+
+
+TAG, SHA, NUMBER = "v0.1.2", "a" * 40, "9.1"
+
+
+class ProvenanceTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.outputs = {}
+        self.hashes = {}
+        for platform, target in proof.TARGETS.items():
+            names = proof.names(TAG, NUMBER, target)
+            for i in (0, 2):
+                archive = self.folder / names[i + 1]
+                archive.write_bytes(archive.name.encode())
+                document = sbom(archive, archive, TAG[1:], target, SHA, [])
+                (self.folder / names[i]).write_text(json.dumps(document))
+            sums = "".join(f"{digest(self.folder / n)}  {n}\n" for n in sorted(names[:-1]))
+            (self.folder / names[-1]).write_text(sums)
+            hashes = {n: digest(self.folder / n) for n in names}
+            self.outputs[platform] = json.dumps(hashes)
+            self.hashes.update(hashes)
+
+    def manifest(self):
+        return proof.build_manifest(self.folder, TAG, SHA, NUMBER, self.outputs)
+
+    def test_exact_final_assets_and_deterministic_manifest_are_attested(self):
+        hashes = self.manifest()
+        self.assertEqual(len(hashes), 16)
+        manifest = self.folder / "release-manifest.json"
+        self.assertEqual(hashes, {**self.hashes, manifest.name: digest(manifest)})
+        self.assertEqual(json.loads(manifest.read_bytes())["assets"], self.hashes)
+        self.outputs = dict(reversed(list(self.outputs.items())))
+        self.assertEqual(hashes, self.manifest())
+        proof.check_downloads(self.folder, TAG, SHA, NUMBER)
+
+    def test_missing_platform_renamed_assets_and_checksum_injection_fail(self):
+        with patch.dict(self.outputs):
+            self.outputs.pop("linux")
+            with self.assertRaises(ValueError):
+                self.manifest()
+        original = json.loads(self.outputs["linux"])
+        for invalid in ({"other": SHA}, {next(iter(original)): "0" * 64 + "  extra.zip\n"}):
+            self.outputs["linux"] = json.dumps({**original, **invalid})
+            with self.assertRaises(ValueError):
+                self.manifest()
+
+    def test_matrix_outputs_feed_only_verified_filename_digest_pairs_to_attest(self):
+        outputs = {}
+        output_file = self.folder / "job-output"
+        env = dict(GITHUB_REF_NAME=TAG, GITHUB_SHA=SHA, MOOSEOFT_BUILD_NUMBER=NUMBER,
+                   DRAFT_ID="42", GITHUB_OUTPUT=str(output_file))
+        with patch.dict(os.environ, env), patch.object(release_tag, "files", return_value={}), \
+             patch.object(release_tag, "upload") as upload:
+            for platform, target in proof.TARGETS.items():
+                upload.return_value = json.loads(self.outputs[platform])
+                with patch.object(release_tag.sys, "platform", platform), \
+                     patch.object(subprocess, "check_output", return_value=target):
+                    release_tag.main("upload")
+            for line in output_file.read_text().splitlines():
+                key, value = line.split("=", 1)
+                outputs[key] = value
+            self.assertEqual(outputs, self.outputs)
+            os.environ["BUILDS"] = json.dumps(outputs)
+            with patch.object(Path, "cwd", return_value=self.folder):
+                release_tag.main("subjects")
+        lines = (self.folder / "subjects.sha256").read_text().splitlines()
+        self.assertEqual(lines, [f"{digest(self.folder / name)}  {name}"
+                                 for name in sorted([*self.hashes, proof.MANIFEST])])
+
+    def test_wrong_sbom_fails_even_if_uploaded(self):
+        path = next(self.folder.glob("*.cdx.json"))
+        data = json.loads(path.read_bytes())
+        data["metadata"]["component"]["hashes"][0]["content"] = "0" * 64
+        path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "SBOM"):
+            proof.check_downloads(self.folder, TAG, SHA, NUMBER)
+
+    def test_invalid_checksums_fail(self):
+        next(self.folder.glob("SHA256SUMS-*")).write_text("")
+        with self.assertRaisesRegex(ValueError, "checksums"):
+            proof.check_downloads(self.folder, TAG, SHA, NUMBER)
+
+    def test_replaced_download_is_rejected_without_execution(self):
+        asset = {"id": 314, "name": "client.zip", "digest": "sha256:" + "0" * 64,
+                 "size": 7, "state": "uploaded"}
+
+        def changed(args, **kwargs):
+            self.assertIn("releases/assets/314", args[2])
+            kwargs["stdout"].write(b"changed")
+
+        with patch.object(subprocess, "run", side_effect=changed), self.assertRaisesRegex(ValueError, "digest"):
+            proof.download(self.folder, asset)
+
+    def test_tag_review_then_public_download_check_are_bound_to_identical_files(self):
+        stored = {p.name: p.read_bytes() for p in self.folder.iterdir()}
+
+        def metadata():
+            return [{"name": n, "state": "uploaded", "digest": "sha256:" + hashlib.sha256(b).hexdigest()}
+                    for n, b in stored.items()]
+
+        def download(folder, asset):
+            name = asset["name"]
+            (folder / name).write_bytes(stored[name])
+
+        def upload(path, **kwargs):
+            if kwargs["method"] == "PATCH":
+                return {"draft": True, "tag_name": TAG}
+            name = path.split("?name=")[1]
+            self.assertNotIn(name, stored)
+            stored[name] = kwargs["asset"].read()
+            return metadata()[-1]
+
+        with patch.object(proof, "download", side_effect=download), \
+             patch.object(proof, "verified_bundle", return_value={"example": 1}), \
+             patch.object(proof, "verify_zip") as verify_zip, patch.object(subprocess, "run"), \
+             patch.object(release_tag, "require_draft", side_effect=lambda *a: {"assets": metadata()}), \
+             patch.object(release_tag, "check_remote"):
+            with patch.object(release_tag, "api", side_effect=upload):
+                release_tag.review(42, TAG, SHA, NUMBER, self.outputs)
+            self.assertEqual(len(stored), 17)
+            self.assertEqual(verify_zip.call_count, 6)
+            release = {"draft": False, "tag_name": TAG, "assets": metadata()}
+            with patch.object(release_tag, "api", return_value=release) as get:
+                release_tag.verify_published(42, TAG, SHA)
+                self.assertEqual(verify_zip.call_count, 12)
+                get.assert_called_once_with("releases/42")
+                stored[proof.BUNDLE] = b'{"replaced":true}'
+                release["assets"] = metadata()
+                with self.assertRaises(ValueError):
+                    release_tag.verify_published(42, TAG, SHA)
+                release["draft"] = True
+                with self.assertRaises(ValueError):
+                    release_tag.verify_published(42, TAG, SHA)
+
+    def test_verification_failure_leaves_draft_incomplete(self):
+        assets = [{"name": n, "state": "uploaded", "digest": "sha256:" + h}
+                  for n, h in self.hashes.items()]
+        with patch.object(release_tag, "require_draft", return_value={"assets": assets}), \
+             patch.object(proof, "verify", side_effect=ValueError("Invalid provenance")), \
+             patch.object(release_tag, "api") as api, self.assertRaisesRegex(ValueError, "Invalid provenance"):
+            release_tag.review(42, TAG, SHA, NUMBER, self.outputs)
+        api.assert_not_called()
+
+    def test_online_verification_must_cover_the_exact_subject_set(self):
+        hashes = self.manifest()
+        subjects = [{"name": n, "digest": {"sha256": d}} for n, d in hashes.items()]
+        result = {"attestation": {"bundle": {"example": 1}},
+                  "verificationResult": {"statement": {"subject": subjects}}}
+        with patch.object(subprocess, "check_output", return_value=json.dumps([result])) as verify:
+            bundle = proof.verified_bundle(self.folder, hashes, TAG, SHA)
+            self.assertEqual(bundle, {"example": 1})
+            args = verify.call_args.args[0]
+            for flag, value in (("--repo", "ricn/encrypter"), ("--source-digest", SHA),
+                                ("--source-ref", "refs/tags/" + TAG),
+                                ("--signer-workflow", "ricn/encrypter/.github/workflows/release-candidate.yml")):
+                self.assertEqual(args[args.index(flag) + 1], value)
+            self.assertIn("--deny-self-hosted-runners", args)
+            self.assertNotIn("--bundle", args)
+            subjects.pop(0)
+            verify.return_value = json.dumps([result])
+            with self.assertRaises(ValueError):
+                proof.verified_bundle(self.folder, hashes, TAG, SHA)
+
+    def test_forgeries_must_be_rejected_and_original_must_pass(self):
+        archive = next(self.folder.glob("*.zip"))
+        before = digest(archive)
+
+        def run(args, **kwargs):
+            changed = digest(Path(args[3])) != before
+            wrong_identity = args[args.index("--signer-workflow") + 1] != proof.WORKFLOW
+            self.assertIn("--bundle", args)
+            return subprocess.CompletedProcess(args, int(changed or wrong_identity))
+
+        with patch.object(subprocess, "run", side_effect=run) as verify, patch("builtins.print"):
+            proof.verify_zip(archive, TAG, SHA)
+            self.assertEqual(verify.call_count, 3)
+        self.assertEqual(digest(archive), before)
+        for status in (0, 1, 2):
+            with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], status)), \
+                 self.assertRaises(ValueError):
+                proof.verify_zip(archive, TAG, SHA)
+
+
+if __name__ == "__main__":
+    unittest.main()
