@@ -2,12 +2,15 @@ name: Release candidate
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+  release:
+    types: [published]
   pull_request:
     paths:
       - '.github/workflows/release-candidate.yml'
       - 'apps/desktop/bundle-macos.sh'
       - 'tests/install-release-tools.sh'
       - 'tests/*release_candidate.py'
+      - 'tests/*release_provenance.py'
       - 'tests/*release_tag.py'
 
 permissions:
@@ -36,6 +39,7 @@ jobs:
         run: |
           python3 -B tests/test_release_candidate.py
           python3 -B tests/test_release_tag.py
+          python3 -B tests/test_release_provenance.py
       - &linux
         name: Install Linux desktop build dependencies
         if: runner.os == 'Linux'
@@ -55,6 +59,7 @@ jobs:
   validate:
     if: >-
       github.event_name == 'push' && github.ref_type == 'tag' &&
+      github.repository == 'ricn/encrypter' &&
       github.event.created && !github.event.deleted && !github.event.forced &&
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-latest
@@ -88,6 +93,11 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
+    # Each native runner reports only its own verified digests.
+    outputs:
+      linux: ${{ steps.upload.outputs.linux }}
+      darwin: ${{ steps.upload.outputs.darwin }}
+      win32: ${{ steps.upload.outputs.win32 }}
     steps:
       - *checkout
       - *tests
@@ -100,21 +110,60 @@ jobs:
           python3 -B tests/release_candidate.py
       # Public Actions artifacts would expose the downloads before review.
       - name: Upload verified files directly to this run's draft
+        id: upload
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           DRAFT_ID: ${{ needs.draft.outputs.id }}
         run: python3 -B tests/release_tag.py upload
 
-  review:
-    needs: [draft, package]
+  attest:
+    needs: [validate, package]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
-      contents: write
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - *checkout
-      - name: Confirm all three sets of assets and leave the release in draft
+      - name: Collect exact final ZIP, SBOM, checksum and manifest digests
         env:
+          BUILDS: ${{ toJSON(needs.package.outputs) }}
+        run: python3 -B tests/release_tag.py subjects
+      - name: Record build provenance for all three platforms
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: subjects.sha256
+          create-storage-record: false
+
+  review:
+    needs: [draft, package, attest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - *checkout
+      - name: Verify the downloads on a fresh runner and leave the release in draft
+        env:
+          BUILDS: ${{ toJSON(needs.package.outputs) }}
           GH_TOKEN: ${{ github.token }}
           DRAFT_ID: ${{ needs.draft.outputs.id }}
         run: python3 -B tests/release_tag.py finish
+
+  verify-published:
+    if: github.event_name == 'release' && github.repository == 'ricn/encrypter'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - *checkout
+      - name: Recheck the public downloads and retained attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ github.event.release.id }}
+        run: python3 -B tests/release_tag.py verify-published

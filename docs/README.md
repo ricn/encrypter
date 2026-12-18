@@ -4,6 +4,7 @@
 
 | Guide | What you can do |
 | --- | --- |
+| [Verify a download](release-candidates.md#verify-a-download-before-opening-it) | Check a package against the expected repository, release workflow, tag and commit before opening it. |
 | [Desktop app](guides/desktop.md) | Build and open the app, set up an identity, and use the File desk to protect or share a document. |
 | [Command-line client](guides/cli.md) | Install the CLI, try a file round trip, share folders, and use pipes and exit codes. |
 | [Identities and contacts](guides/identities-and-contacts.md) | Choose a profile, find its files, and keep a colleague’s device verified. |

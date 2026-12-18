@@ -1,6 +1,26 @@
 # Audit a release candidate
 
-The [release-candidate workflow](../.github/workflows/release-candidate.yml) rehearses packaging the CLI and Desktop on Linux, macOS and Windows. **Keep the packages for testing with disposable data.** The macOS signatures are ad hoc. Windows and Linux packages are unsigned. Publisher verification, provenance and recovery drills remain open in [#56](https://github.com/ricn/encrypter/issues/56), [#57](https://github.com/ricn/encrypter/issues/57) and [#58](https://github.com/ricn/encrypter/issues/58).
+The [release-candidate workflow](../.github/workflows/release-candidate.yml) packages the CLI and Desktop on Linux, macOS and Windows. **Keep the packages for testing with disposable data.** The macOS signatures are ad hoc. Windows and Linux packages are unsigned. [Publisher signing](https://github.com/ricn/encrypter/issues/56) and [recovery drills](https://github.com/ricn/encrypter/issues/58) remain open.
+
+## Verify a download before opening it
+
+Starting with v0.1.2, a [GitHub artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations) ties each final ZIP, its CycloneDX SBOM and its platform checksum file to the release workflow and source commit. It establishes build origin. It cannot guarantee the software is secure or establish an operating system publisher identity.
+
+Use a current [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) with GitHub access. Get the expected tag and full commit ID from the independently reviewed merge on `main`. In Bash or Git Bash, set `REVIEWED_SHA` to that commit and `FILE` to the downloaded ZIP path. Run this before extracting or executing the download.
+
+```sh
+tag=v0.1.2
+gh attestation verify "${FILE:?Set FILE to the download path}" \
+  --repo ricn/encrypter \
+  --signer-workflow ricn/encrypter/.github/workflows/release-candidate.yml \
+  --source-ref "refs/tags/$tag" \
+  --source-digest "${REVIEWED_SHA:?Set REVIEWED_SHA to the reviewed commit}" \
+  --deny-self-hosted-runners
+```
+
+Stop on any error or missing proof. Repeat for the matching `.cdx.json`, `SHA256SUMS-<target>` and `release-manifest.json`. Check the filename and SHA-256 against the verified manifest. The same command works on Windows PowerShell with literal values and the flags on one line. Earlier drafts have no retroactive proof.
+
+For offline verification, save `provenance.jsonl` from the release. On a trusted connected machine, run `gh attestation trusted-root > trusted-root.jsonl`. Transfer that root independently and add `--bundle provenance.jsonl --custom-trusted-root trusted-root.jsonl` to the same verification command. Prefer the online check when available because it also checks the current repository identity.
 
 ## Create a draft from a version tag
 
@@ -16,11 +36,15 @@ Pull requests changing the workflow, its scripts or the macOS bundler run offlin
    ```
 
 3. Open **Actions → Release candidate**. The workflow checks the tag against the checked-out commit, its ancestry on `main` and both Cargo versions. It ignores tag updates and deletions. The first write creates an unpublished draft marked **Incomplete build**. Existing releases and drafts for that tag block creation.
-4. After the run passes, review the draft in **Releases**. Expect two ZIPs, two CycloneDX SBOMs and one `SHA256SUMS-<target>` per platform, 15 assets in total. The final job removes the incomplete label and leaves the release in draft. Publication is a separate manual decision.
+4. After the run passes, review the draft in **Releases**. Expect two ZIPs, two CycloneDX SBOMs and one `SHA256SUMS-<target>` per platform, plus `release-manifest.json` and `provenance.jsonl` for the whole release. The final job checks all 17 assets, removes the incomplete label and leaves the release in draft. Publication is a separate manual decision.
 
 Each platform builds each client once with the pinned Rust toolchain, locked dependencies and [cargo-auditable](https://github.com/rust-secure-code/cargo-auditable). It strips symbols, packages the executable and licenses, extracts the ZIP and compares its members with the staged files. It verifies macOS signatures, checks the embedded inventory again and runs `cargo audit bin` on each extracted executable. It checks Desktop's `--version` command and compares the CLI's `about` report with the expected version, build number, commit, target and release profile.
 
-[Public Actions artifacts are downloadable by readers](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts). Instead, each successful platform uploads directly to the run's [draft release](https://docs.github.com/en/rest/releases/releases#list-releases) and checks GitHub's SHA-256 against its local copy. Pull requests have read access only. Only the tag jobs creating, uploading to and checking the draft receive `contents: write`. No production signing credentials are used.
+[Public Actions artifacts are downloadable by readers](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts). Each successful platform uploads directly to the run's [draft release](https://docs.github.com/en/rest/releases/releases#list-releases) and checks GitHub's SHA-256 against its local copy. Pull requests have read access only. Only the tag jobs creating, uploading to and checking the draft receive `contents: write`. No production signing credentials are used.
+
+The native jobs pass the verified digests to an isolated tag job. Only this job can request an identity token and write attestations. It creates a single SLSA build provenance statement covering all 15 native files and the deterministic release manifest. **The attestation is public even while the release is a draft.** GitHub and the public Sigstore transparency log retain the filenames, digests and provenance. The statement includes the digest of each SBOM. The package and SBOM contents stay in the draft.
+
+A fresh runner downloads the 15 assets without executing them, checks their hashes and SBOM bindings and verifies the signed subject list. It tests each ZIP with the correct workflow, an incorrect workflow and an altered copy. Only a successful review adds the manifest and signed bundle to the draft. Publishing through GitHub triggers a second, read-only check of the public files. Inspect the **verify-published** job after publication. If any bytes change, including through future publisher signing, regenerate the packages, SBOMs, checksums and provenance on a new reviewed tag. Deleting a draft cannot retract a public transparency record.
 
 **If a job fails**, the draft may be incomplete. Never publish a partial set. Inspect the failed job and draft before retrying. For a transient failure, remove only the failed run's incomplete draft, keep the same tag and rerun **all** jobs as the owner. For a source fix, merge it through review, bump the version and push a new tag. Avoid moving or reusing an existing tag.
 
@@ -32,6 +56,8 @@ Use a clean checkout of the reviewed revision on each target OS. Install the [wo
 bash tests/install-release-tools.sh
 export PATH="$PWD/target/release-tools/bin:$PATH"
 python3 -B tests/test_release_candidate.py
+python3 -B tests/test_release_tag.py
+python3 -B tests/test_release_provenance.py
 export MOOSEOFT_BUILD_NUMBER=55.1
 python3 -B tests/release_candidate.py
 cd "target/candidates/$(rustc --print host-tuple)-$MOOSEOFT_BUILD_NUMBER"
