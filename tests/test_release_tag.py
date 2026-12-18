@@ -79,14 +79,22 @@ class TagTests(unittest.TestCase):
         targets = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
         assets = [{"name": name, "state": "uploaded"} for t in targets for name in tag.names(TAG, "7.1", t)]
         self.assertEqual(len({a["name"] for a in assets}), 15)
-        with patch.object(tag, "require_draft", return_value={"assets": assets}), patch.object(tag, "api") as api:
+        updated = {"draft": True, "tag_name": TAG}
+        with patch.object(tag, "require_draft", return_value={"assets": assets}), \
+             patch.object(tag, "api", return_value=updated) as api:
             tag.finish(42, TAG, SHA, "7.1")
             self.assertIs(api.call_args.kwargs["body"]["draft"], True)
+            self.assertEqual(api.call_args.kwargs["body"].get("tag_name"), TAG)
             self.assertEqual(api.call_args.kwargs["method"], "PATCH")
+            for change in ({"tag_name": "untagged-abc123"}, {"draft": False}):
+                api.return_value = {**updated, **change}
+                with self.assertRaisesRegex(ValueError, "version tag"):
+                    tag.finish(42, TAG, SHA, "7.1")
+            api.reset_mock()
             assets.pop()
             with self.assertRaises(ValueError):
                 tag.finish(42, TAG, SHA, "7.1")
-            self.assertEqual(api.call_count, 1)
+            api.assert_not_called()
 
     def test_github_redirect_is_rejected_without_forwarding_credentials(self):
         with patch.dict(os.environ, GITHUB_REPOSITORY="example/project", GH_TOKEN="test"), \

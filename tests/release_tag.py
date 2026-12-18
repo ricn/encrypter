@@ -120,11 +120,15 @@ def finish(release_id, tag, sha, number):
             or sorted(a["name"] for a in assets) != sorted(expected)
             or any(a["state"] != "uploaded" for a in assets)):
         raise ValueError("Incomplete or unexpected draft assets")
-    api(f"releases/{release_id}", method="PATCH", body={
+    # GitHub can assign an untagged-* placeholder if a draft update omits tag_name.
+    updated = api(f"releases/{release_id}", method="PATCH", body={
+        "tag_name": tag, "target_commitish": sha,
         "draft": True, "name": f"Mooseoft Encrypter {tag}",
         "body": f"Build {number} from `{sha}` passed all three package audits. "
                 "For evaluation with disposable data only. Publisher signing is pending.",
     })
+    if not updated["draft"] or updated["tag_name"] != tag:
+        raise ValueError("Expected the draft to retain its version tag")
 
 
 def main(command):
