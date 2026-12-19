@@ -1,8 +1,12 @@
 //! Anonymous signed-file key wrapping. Wire parameters belong to envelope v1.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use hpke::{
     Deserializable, Kem, OpModeR, OpModeS, Serializable, aead::AesGcm256, kdf::HkdfSha384,
     kem::MlKem1024P384 as Hybrid,
+};
+use rand::{
+    SeedableRng, TryRng,
+    rngs::{StdRng, SysError, SysRng},
 };
 use zeroize::Zeroizing;
 
@@ -28,12 +32,25 @@ impl Recipient {
     }
 
     pub fn wrap(&self, key: &[u8; 32]) -> Result<Vec<u8>> {
-        let (enc, body) = hpke::single_shot_seal::<AesGcm256, HkdfSha384, Hybrid>(
+        self.wrap_with_seed_source(key, |seed| SysRng.try_fill_bytes(seed))
+    }
+
+    fn wrap_with_seed_source(
+        &self,
+        key: &[u8; 32],
+        fill_seed: impl FnOnce(&mut [u8; 32]) -> Result<(), SysError>,
+    ) -> Result<Vec<u8>> {
+        // HPKE requires an infallible CryptoRng. Seed a fresh one per slot
+        // before starting either part of the hybrid encapsulation.
+        let mut seed = Zeroizing::new([0; 32]);
+        fill_seed(&mut seed).context("could not obtain secure randomness for encryption")?;
+        let (enc, body) = hpke::single_shot_seal_with_rng::<AesGcm256, HkdfSha384, Hybrid>(
             &OpModeS::Base,
             &self.0,
             INFO,
             key,
             &[],
+            &mut StdRng::from_seed(*seed),
         )?;
         let mut slot = enc.to_bytes().to_vec();
         slot.extend_from_slice(&body);
@@ -71,5 +88,36 @@ impl Identity {
             .ok()?,
         );
         Some(Zeroizing::new(plain.as_slice().try_into().ok()?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrapping_the_same_file_key_twice_uses_fresh_encapsulations() -> Result<()> {
+        let identity = Identity::from_seed(&[7; 32]);
+        let recipient = identity.to_public();
+        let key = [3; 32];
+        let first = recipient.wrap(&key)?;
+        let second = recipient.wrap(&key)?;
+        assert!(first[..ENCAP_BYTES] != second[..ENCAP_BYTES]);
+        for slot in [first, second] {
+            assert!(identity.unwrap(&slot).is_some_and(|plain| *plain == key));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unavailable_randomness_stops_key_wrapping() {
+        let recipient = Identity::from_seed(&[7; 32]).to_public();
+        for filled in [0, 16] {
+            let result = recipient.wrap_with_seed_source(&[3; 32], |seed| {
+                seed[..filled].fill(42);
+                Err(SysError::UNSUPPORTED)
+            });
+            assert!(result.is_err_and(|error| error.is::<SysError>()));
+        }
     }
 }

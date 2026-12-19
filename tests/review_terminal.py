@@ -88,11 +88,11 @@ def check_export(binary, home, fixture, answer):
 
 
 def run_prompted(command, replies, expected_status=0, *, stderr=None,
-                 stdout=subprocess.DEVNULL, stdin=None):
+                 stdout=subprocess.DEVNULL, stdin=None, env=None):
     master, slave = pty.openpty()
     with os.fdopen(master, "r+b", buffering=0) as terminal, os.fdopen(slave, "rb") as tty:
         with subprocess.Popen(command, stdin=tty if stdin is None else stdin, stdout=stdout,
-                              stderr=tty if stderr is None else stderr,
+                              stderr=tty if stderr is None else stderr, env=env,
                               pass_fds=(tty.fileno(),), preexec_fn=lambda: claim_terminal(tty.fileno())) as child:
             tty.close()
             try:
@@ -108,6 +108,20 @@ def run_prompted(command, replies, expected_status=0, *, stderr=None,
                     child.kill()
 
 
+def check_encryption_setup_error(cli, source, folder):
+    # Reject the package name after opening the private stage, before reading any input.
+    destination = folder / "rejected.moose"
+    with tempfile.TemporaryDirectory(dir=folder) as staging:
+        for target in (destination, "-"):
+            with source.open("rb") as data, tempfile.TemporaryFile() as output:
+                feedback = run_prompted(cli + ["encrypt", "-", "--name", "invalid/name", "--out", target],
+                                        [(b"Vault passphrase: ", b"fixture pass")], expected_status=1,
+                                        stdin=data, stdout=output, env=dict(os.environ, TMPDIR=staging))
+                assert b"mooseoft: unsafe display basename" in feedback
+                assert data.tell() == 0 and output.tell() == 0
+                assert not destination.exists() and not any(Path(staging).iterdir())
+
+
 def check_collection(binary, folder, fixture):
     folder = Path(folder)
     words = json.loads((fixture / "identity/recovery-v1.json").read_text())["mnemonic"].encode()
@@ -119,6 +133,7 @@ def check_collection(binary, folder, fixture):
     ])
     report = folder / "Letter.txt"
     report.write_bytes(b"Hello!\n")
+    check_encryption_setup_error(cli, report, folder)
     photos = folder / "Photos"
     (photos / "Summer" / "Empty").mkdir(parents=True)
     (photos / "Summer" / "photo.bin").write_bytes(bytes(range(256)))

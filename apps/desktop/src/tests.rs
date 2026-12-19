@@ -1168,6 +1168,51 @@ fn desktop_opens_a_cli_collection_using_only_paper(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn encryption_setup_error_keeps_the_file_available_for_retry(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("profile");
+    Profile::create(
+        &home,
+        "Sender",
+        &Recovery::derive(&core::new_phrase().unwrap()).unwrap(),
+        Some("test vault".into()),
+    )
+    .unwrap();
+    let input = dir.path().join("letter.txt");
+    fs::write(&input, b"hello").unwrap();
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(home),
+            file: None,
+            identity: None,
+            stdout: false,
+        },
+    );
+    cx.update(|w, cx| view.update(cx, |v, cx| v.drop_paths(&[input], w, cx)));
+    cx.run_until_parked();
+    click(cx, "options");
+    set_field(&view, cx, "pass", "test vault");
+    // A rejected package name exercises the worker's pre-publication error path.
+    set_field(&view, cx, "display", "invalid/name");
+    let archive = dir.path().join("letter.moose");
+    click(cx, "run-file");
+    save_to(cx, &archive);
+    assert!(!archive.exists());
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.busy.is_none() && v.progress.is_none());
+        assert!(v.screen == Screen::File(Mode::Protect));
+        assert_eq!(v.error.as_deref(), Some("unsafe display basename"));
+    });
+    set_field(&view, cx, "display", "letter.txt");
+    click(cx, "run-file");
+    save_to(cx, &archive);
+    assert!(archive.is_file());
+    cx.update(|_, cx| assert!(view.read(cx).screen == Screen::Done));
+}
+
+#[gpui::test]
 fn desktop_protects_files_and_folders_dropped_on_the_desk(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let words = core::new_phrase().unwrap();
