@@ -25,6 +25,12 @@ url = "2"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[build-dependencies]
+embed-resource = "3"
+
+[target.'cfg(windows)'.dev-dependencies]
+object = { version = "0.40", default-features = false, features = ["read_core", "pe"] }
+
 [dev-dependencies]
 gpui-component = { version = "=0.13.0", features = ["test-support"] }
 gpui = { version = "=0.3.0", features = ["test-support"] }

@@ -172,6 +172,8 @@ def native_components(versions, static):
 def desktop_assets(versions):
     files = [ASSETS / "dm-sans.ttf", ASSETS / "moose-mark.svg", *sorted(ASSETS.glob("icons/*.svg"))]
     components = [file_component(path) for path in files]
+    if sys.platform == "win32":
+        components.append(file_component(ASSETS / "Mooseoft.ico"))
     for crate, name in [("gpui-kit-assets", "Lucide icons"),
                         ("gpui_platform_apple", "Metal shaders"),
                         ("gpui_renderer_wgpu", "WGSL shaders"),
