@@ -171,6 +171,8 @@ def native_components(versions, static):
 
 def desktop_assets(versions):
     files = [ASSETS / "dm-sans.ttf", ASSETS / "moose-mark.svg", *sorted(ASSETS.glob("icons/*.svg"))]
+    if sys.platform == "linux":
+        files.append(ASSETS / "Mooseoft.png")
     components = [file_component(path) for path in files]
     for crate, name in [("gpui-kit-assets", "Lucide icons"),
                         ("gpui_platform_apple", "Metal shaders"),

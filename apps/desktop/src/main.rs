@@ -10,6 +10,8 @@ mod file_view;
 mod files;
 mod identicon;
 mod identity;
+#[cfg(target_os = "linux")]
+mod linux;
 mod output;
 mod policy;
 mod progress;
@@ -24,6 +26,9 @@ use gpui::{prelude::*, *};
 use gpui_component::Root;
 use output::StdoutExport;
 use std::{path::PathBuf, process::ExitCode, sync::Arc};
+
+const WINDOW_TITLE: &str = "Mooseoft Encrypter";
+const APP_ID: &str = "com.mooseoft.encrypter";
 
 #[derive(Parser, Clone)]
 #[command(version, about = "Mooseoft's offline desktop file workspace")]
@@ -70,6 +75,10 @@ fn main() -> ExitCode {
         }
     });
     app.run(move |cx| {
+        #[cfg(target_os = "linux")]
+        if cx.graphical_environment().is_some() && linux::register_launcher().is_err() {
+            eprintln!("Could not register the Mooseoft desktop launcher.");
+        }
         ui::theme(cx);
         let shortcut = |keys, action| {
             KeyBinding::load(keys, action, None, false, None, cx).expect("valid menu shortcut")
@@ -169,14 +178,14 @@ fn open_workspace(
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(570.), px(440.))),
             titlebar: Some(TitlebarOptions {
-                title: Some("Mooseoft Encrypter".into()),
+                title: Some(WINDOW_TITLE.into()),
                 ..if cfg!(target_os = "macos") {
                     gpui_component::TitleBar::title_bar_options()
                 } else {
                     Default::default()
                 }
             }),
-            app_id: Some("com.mooseoft.encrypter".into()),
+            app_id: Some(APP_ID.into()),
             ..Default::default()
         },
         move |w, cx| {
