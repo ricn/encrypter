@@ -2,10 +2,11 @@
 
 ## Published reviews
 
-The model-assisted review below applies to the listed commit. Independent security review remains open.
+Each model-assisted review applies to the listed commit. Independent [protocol](https://github.com/ricn/encrypter/issues/54) and [application](https://github.com/ricn/encrypter/issues/59) reviews remain open.
 
 | Date | Scope | Reviewed commit |
 | --- | --- | --- |
+| [19 December 2026](2026-12-19-model-96f34ef.md) | **NemoChonk-Nano-95B-A7B-MXFP4** · v0.1.2 on Linux x86_64, CLI and shared crates, parser replay, v1 interoperability and Desktop source review | [`96f34ef`](https://github.com/ricn/encrypter/tree/96f34ef6ecf9b950911a89e152c2a8c9e809e2ce) |
 | [15 December 2026](2026-12-15-model-a7d9a11.md) | **DeepSeek V4.1 Flash 1214** · Full checkout, including both clients, shared crates, format interoperability, parser replay and release checks | [`a7d9a11`](https://github.com/ricn/encrypter/tree/a7d9a11d524f995bff264d12721a6562f79c42d8) |
 | [11 December 2026](2026-12-11-6.3-astra-ultra-80bf463.md) | **6.3 Astra Ultra** · Full checkout, including both clients, shared crates, format interoperability and release checks | [`80bf463`](https://github.com/ricn/encrypter/tree/80bf463a11acb02089e5d882f3f8f166171ceaac) |
 
