@@ -1,7 +1,10 @@
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+
     println!("cargo::rerun-if-changed=assets/windows.rc");
     println!("cargo::rerun-if-changed=assets/Mooseoft.ico");
-    // embed-resource selects the Windows target, including when cross-compiling.
     embed_resource::compile(
         "assets/windows.rc",
         embed_resource::ParamsIncludeDirs(["assets"]),
