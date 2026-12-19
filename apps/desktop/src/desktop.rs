@@ -407,11 +407,13 @@ impl Desktop {
     }
     pub fn set_error(&mut self, e: anyhow::Error, cx: &mut Context<Self>) {
         let detail = e.to_string();
-        let message = if matches!(
-            e.downcast_ref::<core::FileError>(),
-            Some(core::FileError::WrongKey | core::FileError::WrongAudience)
-        ) {
-            "This identity can’t decrypt this file. Choose another identity or ask the sender for a new copy.".into()
+        let message = if matches!(e.downcast_ref(), Some(core::FileError::WrongKey)) {
+            match self.draft.key {
+                KeySource::Device => "This device could not open the archive. If you replaced your device, try Recovery words for one-time access or Advanced → Recover encrypted copy for daily use.".into(),
+                KeySource::Paper => "These recovery words could not open the archive. Check which identity the sender used.".into(),
+            }
+        } else if matches!(e.downcast_ref(), Some(core::FileError::WrongAudience)) {
+            "The signed recipient list does not authorize this identity. Choose another identity or ask the sender for a new copy.".into()
         } else if let Some(conflict) = e.downcast_ref::<core::OwnDeviceConflict>() {
             format!(
                 "{conflict} In Identities & recovery, select the signing identity with fingerprint {}. Check its device code, then open the same fingerprint in Contacts to verify it.",

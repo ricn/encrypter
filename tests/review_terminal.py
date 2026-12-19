@@ -415,6 +415,38 @@ def cli_device_code(cli):
     return re.search(rb"(?m)^Device code  ([0-9a-f]{64})$", details)[1]
 
 
+def check_device_guidance(binary, directory, fixture):
+    archive = fixture / "packages/signed-v1.moose"
+    words = json.loads((fixture / "identity/recovery-v1.json").read_text())["mnemonic"].encode()
+    other = b"zoo " * 23 + b"vote"
+    unlock = (b"Vault passphrase: ", b"fixture pass")
+    prompt = b"24 English recovery words: "
+    for name, phrase in [("Replacement", words), ("Unrelated", other)]:
+        cli = [binary, "--home", Path(directory) / name]
+        run_prompted(cli + ["identity", "recover", "--name", name, "--vault"], [
+            (prompt, phrase), (b"Type yes to enroll a replacement: ", b"yes"),
+            (b"Choose a vault passphrase: ", unlock[1]), (b"Repeat the vault passphrase: ", unlock[1]),
+        ])
+        with tempfile.TemporaryFile() as output:
+            failure = run_prompted(cli + ["decrypt", archive, "--out", "-"], [unlock],
+                                   expected_status=3, stdout=output)
+            assert output.tell() == 0
+            assert b"this device" in failure.lower() and b"if you replaced" in failure.lower()
+            assert b"--recovery --review" in failure and b"--archive" in failure
+            assert b"this identity cannot" not in failure
+
+    # A paper mismatch and a damaged archive must not suggest replacing credentials.
+    with tempfile.TemporaryFile() as output:
+        wrong = run_prompted(cli + ["decrypt", archive, "--recovery", "--out", "-"],
+                             [(prompt, other)], expected_status=3, stdout=output)
+        local = Path(directory) / "damaged-daily.moose"
+        run_prompted(cli + ["encrypt", fixture / "packages/message.txt", "--out", local], [unlock])
+        local.write_bytes(local.read_bytes()[:-1])
+        damaged = run_prompted(cli + ["decrypt", local, "--out", "-"], [unlock],
+                               expected_status=1, stdout=output)
+        assert b"--recovery" not in wrong + damaged and output.tell() == 0
+
+
 def check_restored_signing(binary, directory, fixture):
     vector = json.loads((fixture / "identity/recovery-v1.json").read_text())
     home = [binary, "--home", Path(directory) / "restored-signing"]
@@ -662,4 +694,5 @@ if __name__ == "__main__":
         check_company_retirement_exit_status(binary, home, fixture)
         check_collection(binary, home, fixture)
         check_exposed_words(binary, home, fixture)
+        check_device_guidance(binary, home, fixture)
         check_restored_signing(binary, home, fixture)
