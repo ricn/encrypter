@@ -12,6 +12,10 @@ cargo run --locked --release -p mooseoft-desktop
 
 On Linux the app uses X11 or Wayland with Vulkan. File dialogs use the desktop portal. The Rust workflow lists the packages used to build the app on Ubuntu. [Linux build dependencies](../../.github/workflows/rust.yml)
 
+For a Linux ZIP, keep the extracted executable in a folder you control and run `./mooseoft-desktop`. The first graphical launch registers **Mooseoft Encrypter** in your applications menu so GNOME can show its dock icon. The launcher points to that executable. An existing user or system launcher takes precedence.
+
+To move the app, remove the generated `applications/com.mooseoft.encrypter.desktop` and launch the executable from its new folder. To uninstall, remove the executable, the generated launcher and `icons/hicolor/256x256/apps/com.mooseoft.encrypter.png`. Both desktop files are relative to `$XDG_DATA_HOME`, which defaults to `~/.local/share`. These files are separate from your identity folder.
+
 On macOS you can also build a local Finder app with **Open With** support for `.moose` files. The bundle includes the project, font, and icon licenses in `Contents/Resources`.
 
 ```sh

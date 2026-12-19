@@ -348,6 +348,18 @@ impl Render for Desktop {
             },
         ));
         let frame = v_flex().size_full();
+        #[cfg(target_os = "linux")]
+        let frame = frame.when(
+            !w.is_fullscreen() && matches!(w.window_decorations(), Decorations::Client { .. }),
+            |f| {
+                f.child(
+                    gpui_component::TitleBar::new()
+                        .bg(rgb(CANVAS))
+                        .border_color(rgb(LINE))
+                        .child(ink(crate::WINDOW_TITLE).text_sm()),
+                )
+            },
+        );
         #[cfg(target_os = "macos")]
         let frame = frame.when(!w.is_fullscreen(), |f| {
             f.child(
