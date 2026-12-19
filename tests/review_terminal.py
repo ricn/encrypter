@@ -512,16 +512,17 @@ def check_archive_retry(binary, directory, fixture):
     words = json.loads((fixture / "identity/recovery-v1.json").read_text())["mnemonic"].encode()
     paper = (b"24 English recovery words: ", words)
     password = b"fixture pass"
-    enroll = cli + ["identity", "recover", "--name", "Replacement", "--vault",
-                    "--file", missing, "--out", copy, "--review"]
+    recover = ["identity", "recover", "--name", "Replacement", "--vault", "--review"]
+    enroll = cli + recover + ["--file", missing, "--out", copy]
     folder.mkdir()
     confirm = b"Type yes to enroll a replacement: "
     declined = run_prompted(enroll, [paper, (confirm, b"no")], expected_status=1)
     assert b"identity restored" not in declined.lower() and not list(folder.glob("*.profile"))
-    failure = run_prompted(enroll, [
+    credentials = [
         paper, (confirm, b"yes"), (b"Choose a vault passphrase: ", password),
         (b"Repeat the vault passphrase: ", password),
-    ], expected_status=1)
+    ]
+    failure = run_prompted(enroll, credentials, expected_status=1)
     assert not copy.exists() and b"open " + os.fsencode(missing) in failure
     assert words not in failure and password not in failure
     assert b"identity restored" in failure.lower() and b"decrypt" in failure
@@ -535,6 +536,15 @@ def check_archive_retry(binary, directory, fixture):
     plain = folder / "plain.txt"
     run_prompted(cli + ["decrypt", copy, "--review", "--out", plain], [unlock, approve])
     assert plain.read_bytes() == (fixture / "packages/message.txt").read_bytes()
+
+    # A readable input reaches review in the same command that enrolls the device.
+    for answer, status in [(b"no", 1), (b"yes", 0)]:
+        home = Path(directory) / f"combined-{status}"
+        saved = Path(directory) / f"combined-{status}.moose"
+        result = run_prompted([binary, "--home", home] + recover + ["--file", archive, "--out", saved],
+                              credentials + [(approve[0], answer)], expected_status=status)
+        assert saved.exists() == (status == 0)
+        assert (b"--recovery --archive --review" in result) == (status != 0)
 
 
 def check_recovery_confirmation(binary, directory, fixture):
