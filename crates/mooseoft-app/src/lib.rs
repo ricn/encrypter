@@ -6,6 +6,8 @@ mod space;
 pub use space::FileOperation;
 mod local_format;
 mod profile;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 pub use contacts::*;
 pub use files::*;
 pub use local_format::UnsupportedLocalFormat;

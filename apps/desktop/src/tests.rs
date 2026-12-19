@@ -1191,21 +1191,34 @@ fn encryption_setup_error_keeps_the_file_available_for_retry(cx: &mut TestAppCon
     );
     cx.update(|w, cx| view.update(cx, |v, cx| v.drop_paths(&[input], w, cx)));
     cx.run_until_parked();
-    click(cx, "options");
     set_field(&view, cx, "pass", "test vault");
-    // A rejected package name exercises the worker's pre-publication error path.
-    set_field(&view, cx, "display", "invalid/name");
     let archive = dir.path().join("letter.moose");
-    click(cx, "run-file");
-    save_to(cx, &archive);
-    assert!(!archive.exists());
-    cx.update(|_, cx| {
-        let v = view.read(cx);
-        assert!(v.busy.is_none() && v.progress.is_none());
-        assert!(v.screen == Screen::File(Mode::Protect));
-        assert_eq!(v.error.as_deref(), Some("unsafe display basename"));
-    });
-    set_field(&view, cx, "display", "letter.txt");
+    for slot in 0..2 {
+        for stream in [false, true] {
+            let pipe = stream.then(std::sync::Arc::<crate::output::StdoutExport>::default);
+            cx.update(|_, cx| view.update(cx, |v, _| v.stdout = pipe.clone()));
+            core::test_support::fail_wrap_at(slot);
+            click(cx, "run-file");
+            if let Some(pipe) = pipe {
+                assert!(!pipe.complete());
+                // Even one published byte would make another attempt fail.
+                pipe.write_to(&mut Vec::new(), |_| Ok(())).unwrap();
+            } else {
+                save_to(cx, &archive);
+            }
+            assert!(!archive.try_exists().unwrap());
+            cx.update(|_, cx| {
+                let v = view.read(cx);
+                assert!(v.busy.is_none() && v.progress.is_none());
+                assert!(v.screen == Screen::File(Mode::Protect));
+                assert!(v.error.as_deref().is_some_and(|e| {
+                    e.starts_with("could not obtain secure randomness for encryption")
+                }));
+            });
+            core::test_support::assert_stage_released();
+        }
+    }
+    cx.update(|_, cx| view.update(cx, |v, _| v.stdout = None));
     click(cx, "run-file");
     save_to(cx, &archive);
     assert!(archive.is_file());

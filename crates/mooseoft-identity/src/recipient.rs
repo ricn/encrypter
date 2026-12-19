@@ -6,16 +6,33 @@ use hpke::{
 };
 use rand::{
     SeedableRng, TryRng,
-    rngs::{StdRng, SysError, SysRng},
+    rngs::{ChaCha12Rng, SysError, SysRng},
 };
+use std::mem::MaybeUninit;
 use zeroize::Zeroizing;
 
 const INFO: &[u8] = b"Mooseoft signed envelope v1 file key";
 pub const ENCAP_BYTES: usize = 1665;
 pub const WRAP_BYTES: usize = ENCAP_BYTES + 32 + 16;
 
+// The pinned ChaCha12Rng holds its state and buffered output inline.
+// MaybeUninit lets Zeroizing wipe both on exit without requiring a valid
+// all-zero RNG. It skips the inner destructor, so keep this type inline-only.
+type WrappingRngStorage = Zeroizing<MaybeUninit<ChaCha12Rng>>;
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct Recipient(<Hybrid as Kem>::PublicKey);
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static FAIL_SLOT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// The GPUI test executor runs its background jobs on the test thread.
+#[cfg(feature = "test-support")]
+pub fn fail_wrap_at(slot: usize) {
+    FAIL_SLOT.set(Some(slot));
+}
 
 impl Recipient {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
@@ -32,7 +49,16 @@ impl Recipient {
     }
 
     pub fn wrap(&self, key: &[u8; 32]) -> Result<Vec<u8>> {
-        self.wrap_with_seed_source(key, |seed| SysRng.try_fill_bytes(seed))
+        self.wrap_with_seed_source(key, |seed| {
+            #[cfg(feature = "test-support")]
+            if let Some(slot) = FAIL_SLOT.take() {
+                if slot == 0 {
+                    return Err(SysError::UNSUPPORTED);
+                }
+                FAIL_SLOT.set(Some(slot - 1));
+            }
+            SysRng.try_fill_bytes(seed)
+        })
     }
 
     fn wrap_with_seed_source(
@@ -44,13 +70,14 @@ impl Recipient {
         // before starting either part of the hybrid encapsulation.
         let mut seed = Zeroizing::new([0; 32]);
         fill_seed(&mut seed).context("could not obtain secure randomness for encryption")?;
+        let mut rng = WrappingRngStorage::new(MaybeUninit::uninit());
         let (enc, body) = hpke::single_shot_seal_with_rng::<AesGcm256, HkdfSha384, Hybrid>(
             &OpModeS::Base,
             &self.0,
             INFO,
             key,
             &[],
-            &mut StdRng::from_seed(*seed),
+            rng.write(ChaCha12Rng::from_seed(*seed)),
         )?;
         let mut slot = enc.to_bytes().to_vec();
         slot.extend_from_slice(&body);
@@ -94,6 +121,12 @@ impl Identity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrapping_rng_storage_requires_zeroize_on_drop() {
+        fn require_zeroizing<T: zeroize::ZeroizeOnDrop>() {}
+        require_zeroizing::<WrappingRngStorage>();
+    }
 
     #[test]
     fn wrapping_the_same_file_key_twice_uses_fresh_encapsulations() -> Result<()> {

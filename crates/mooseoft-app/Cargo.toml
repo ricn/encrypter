@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+test-support = ["mooseoft-identity/test-support"]
+
 [dependencies]
 secrecy.workspace = true
 anyhow.workspace = true

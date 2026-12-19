@@ -26,6 +26,7 @@ url = "2"
 libc = "0.2"
 
 [dev-dependencies]
+mooseoft-app = { workspace = true, features = ["test-support"] }
 gpui-component = { version = "=0.13.0", features = ["test-support"] }
 gpui = { version = "=0.3.0", features = ["test-support"] }
 tempfile.workspace = true
