@@ -494,6 +494,53 @@ fn signed_fixture_requires_review_and_exports_the_checked_bytes(cx: &mut TestApp
     cx.update(|_, cx| assert!(view.read(cx).screen == Screen::Done));
 }
 
+fn check_replacement_banners(view: &Entity<Desktop>, cx: &mut VisualTestContext, input: &Path) {
+    let normal = cx.update(|_, cx| gpui_component::Theme::global(cx).font_size);
+    for selected in [false, true] {
+        if selected {
+            cx.update(|_, cx| view.update(cx, |v, cx| v.selected_file(input.to_path_buf(), cx)));
+        }
+        for font_size in [normal, normal * 1.25] {
+            cx.update(|_, cx| {
+                gpui_component::Theme::update(cx, |theme| theme.font_size = font_size)
+            });
+            for (width, height) in [(1010., 730.), (570., 440.)] {
+                cx.simulate_resize(size(px(width), px(height)));
+                cx.run_until_parked();
+                let text = element_bounds(cx, "info-text").unwrap();
+                let footer = element_bounds(cx, "run-file").unwrap();
+                assert!(
+                    text.right() < px(width),
+                    "banner overflow at {width}: {text:?}"
+                );
+                assert!(
+                    text.size.height > font_size * 1.5,
+                    "expected wrapped instructions: {text:?}"
+                );
+                assert!(text.bottom() < footer.top() && footer.bottom() <= px(height));
+            }
+        }
+    }
+    cx.update(|_, cx| {
+        gpui_component::Theme::update(cx, |theme| theme.font_size = normal);
+        view.update(cx, |v, cx| {
+            v.info = None;
+            v.set_error(
+                anyhow::anyhow!(
+                    "Check the selected archive and the destination folder before trying again. "
+                        .repeat(3)
+                ),
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    let error = element_bounds(cx, ("error-text", 0usize)).unwrap();
+    assert!(error.right() < px(570.) && error.size.height > normal * 1.5);
+    cx.simulate_resize(size(px(1010.), px(730.)));
+    cx.run_until_parked();
+}
+
 #[gpui::test]
 fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     cx: &mut TestAppContext,
@@ -526,13 +573,17 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     click(cx, "setup-next");
     click(cx, "enroll");
     cx.update(|_, cx| {
-        view.update(cx, |v, cx| {
-            assert!(v.screen == Screen::File(Mode::Archive), "{:?}", v.error);
-            assert!(v.restored.is_some());
-            v.selected_file(input, cx);
-        })
+        let v = view.read(cx);
+        assert!(v.screen == Screen::File(Mode::Archive), "{:?}", v.error);
+        assert!(v.restored.is_some());
+        assert!(
+            v.info
+                .as_deref()
+                .unwrap()
+                .ends_with("recover an archive here.")
+        );
     });
-    cx.run_until_parked();
+    check_replacement_banners(&view, cx, &input);
     let restored = dir.path().join("restored.moose");
     set_staging_limit(&view, cx, "1 MB");
     click(cx, "run-file");
