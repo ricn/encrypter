@@ -190,6 +190,38 @@ class PackageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rc.audit(self.source, {"packages": [{"name": "missing"}]})
 
+    def test_linux_executables_must_load_on_ubuntu_24_04(self):
+        for client in ("mooseoft", rc.DESKTOP):
+            with self.subTest(client=client), patch.object(rc.sys, "platform", "linux"), \
+                 patch.object(rc, "audit"), patch.object(rc, "check_build_details"), \
+                 patch.object(subprocess, "run"), patch.object(subprocess, "check_output") as read:
+                def check():
+                    rc.check_executable(client, self.source, {}, "1", "2", "host", "abc")
+
+                baseline = "Name: GLIBC_2.9  Flags: none\nName: GLIBC_2.39  Flags: none"
+                read.return_value = baseline
+                check()
+                for extra in ("2.43", "2.39.1", "3.0"):
+                    read.return_value = f"Name: GLIBC_{extra}  Flags: none\n{baseline}"
+                    with self.assertRaisesRegex(ValueError, "GLIBC_"):
+                        check()
+                read.return_value = "No version information found"
+                with self.assertRaisesRegex(ValueError, "GLIBC"):
+                    check()
+
+    def test_linux_launch_checks_the_extracted_desktop_before_accepting_it(self):
+        built = (self.source, {}, "1.0", [])
+        stage = self.root / "stage"
+        with patch.object(rc.sys, "platform", "linux"), \
+             patch.dict(os.environ, MOOSEOFT_BUILD_NUMBER="42.1"), \
+             patch.object(rc, "build", return_value=built), patch.object(rc, "check_executable"), \
+             patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("launch", 60)) as run:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                rc.candidate(rc.DESKTOP, "target", "abc", stage, self.root)
+            self.assertEqual(run.call_args.args[0][-1], stage / "extracted" / self.source.name)
+            self.assertTrue(run.call_args.kwargs["check"])
+            self.assertFalse(Path(run.call_args.kwargs["env"]["HOME"]).exists())
+
     def test_extracted_cli_must_identify_the_requested_revision(self):
         report = "Version 1.0\nBuild 42.1\nSource revision abc\nTarget host\nProfile release\n"
         with patch.object(subprocess, "check_output", return_value=report) as about:
@@ -213,9 +245,10 @@ class PackageTests(unittest.TestCase):
                 rc.main()
             self.assertEqual(list((self.root / "target/candidates").iterdir()), [])
 
-    def test_pull_request_audits_both_builds_without_making_packages(self):
+    def test_audit_only_checks_both_builds_without_making_packages(self):
         built = (self.source, {"packages": []}, "1.0", [])
         with patch.object(rc, "ROOT", self.root), patch.object(os, "chdir"), \
+             patch.object(rc.sys, "platform", "darwin"), \
              patch.dict(os.environ, MOOSEOFT_BUILD_NUMBER="42.1", GITHUB_SHA="abc"), \
              patch.object(subprocess, "check_output", side_effect=["abc", b"", "host"]), \
              patch.object(rc, "build", return_value=built) as build, patch.object(rc, "audit") as audit, \

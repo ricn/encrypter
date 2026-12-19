@@ -13,6 +13,8 @@ The desktop app and CLI run on macOS, Windows, and Linux. They share the same lo
 
 **Project status.** This is a pre-release build. Use disposable data for evaluation. [Security policy](SECURITY.md)
 
+**Linux downloads.** The next x86-64 CLI and Desktop ZIPs target Ubuntu 24.04 LTS (glibc 2.39) or newer. Desktop also needs X11 or Wayland and Vulkan. The [v0.1.2 Desktop ZIP requires glibc 2.43](https://github.com/ricn/encrypter/issues/119). [Verify a download](docs/release-candidates.md#verify-a-download-before-opening-it)
+
 **[Run your own security audit](docs/audits/README.md#reviewer-instructions)** and **[contribute a report](docs/audits/README.md#contribute-a-review)**, even if you find no issues. Include the commit you reviewed, the checks you ran, and what you left untested so others can repeat and build on your work. [Report suspected vulnerabilities privately](SECURITY.md#reporting-a-vulnerability).
 
 ## Desktop app
