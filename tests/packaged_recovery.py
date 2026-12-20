@@ -74,19 +74,30 @@ def contents(path):
             for entry in path.rglob("*")}
 
 
-def check_result(status, output, expected):
+CATEGORIES = (b"vault passphrases differ", b"passphrase is required",
+                       b"profile directory", b"Access is denied", b"device conflict",
+                       b"operation canceled", b"stack overflow")
+
+
+def check_result(status, output, expected, errors=b""):
     if status != expected or (expected and output):
+        # Classify known errors without exposing any command, path or response.
+        for marker in CATEGORIES:
+            if marker in errors:
+                print(f"drill-category {marker.decode()}", flush=True)
+                break
+        print(f"drill-status {status}", flush=True)
         raise RuntimeError("Unexpected exit status or output on failure")
 
 
 def run(cli, *args, replies=(), expected=0):
     command = [*cli, *args]
     if replies:
-        status, output = prompted(command, replies)
+        status, output, errors = prompted(command, replies)
     else:
         result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
-        status, output = result.returncode, result.stdout
-    check_result(status, output, expected)
+        status, output, errors = result.returncode, result.stdout, result.stderr
+    check_result(status, output, expected, errors)
     return output
 
 
@@ -103,7 +114,7 @@ def enroll(cli, name, words, password, *args, interrupt=False):
                         (b"Repeat the vault passphrase: ", password)])
     command = [*cli, "identity", "recover", "--name", name, *args]
     if interrupt:
-        status, output = prompted(command, [*replies, (APPROVE[0], None)])
+        status, output, _ = prompted(command, [*replies, (APPROVE[0], None)])
         require(status != 0 and b"Device code" in output)
     else:
         run(command, replies=replies)
@@ -260,7 +271,12 @@ def rehearse(cli, desktop, backend):
                 result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL,
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=240)
                 if result.returncode:
-                    # Only allow source line numbers from the worker, never terminal output.
+                    # Only forward allowlisted failure details from the worker.
+                    for status in re.findall(rb"^drill-status (-?[0-9]{1,10})\r?$", result.stdout, re.M):
+                        print("Unexpected CLI exit status " + status.decode(), flush=True)
+                    for category in CATEGORIES:
+                        if b"drill-category " + category in result.stdout.splitlines():
+                            print("CLI failure category " + category.decode(), flush=True)
                     for marker in re.findall(rb"drill-failure ([0-9,]{1,60})\r?$", result.stdout, re.M):
                         print("Worker error code and source lines " + marker.decode(), flush=True)
                     raise RuntimeError("Recovery phase failed")

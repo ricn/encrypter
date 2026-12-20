@@ -83,7 +83,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_denial_requires_expected_exit_and_zero_stdout(self):
         for status, data in [(0, b""), (1, b""), (3, b"unexpected")]:
-            with self.subTest(status=status), self.assertRaises(RuntimeError):
+            with self.subTest(status=status), patch("sys.stdout", new_callable=io.StringIO), self.assertRaises(RuntimeError):
                 drill.check_result(status, data, 3)
         drill.check_result(3, b"", 3)
 

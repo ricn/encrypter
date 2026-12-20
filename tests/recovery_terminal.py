@@ -9,13 +9,13 @@ import time
 
 
 @contextmanager
-def unix_prompt(command, output):
+def unix_prompt(command, output, errors):
     import pty
     from review_terminal import claim_terminal, read_terminal
 
     master, slave = pty.openpty()
     with os.fdopen(master, "r+b", buffering=0) as terminal, os.fdopen(slave, "rb") as tty:
-        with subprocess.Popen(command, stdin=tty, stdout=output, stderr=subprocess.DEVNULL,
+        with subprocess.Popen(command, stdin=tty, stdout=output, stderr=errors,
                               preexec_fn=claim_terminal) as child:
             tty.close()
             try:
@@ -26,7 +26,7 @@ def unix_prompt(command, output):
 
 
 @contextmanager
-def windows_prompt(command, output):
+def windows_prompt(command, output, errors):
     import ctypes as c
     from ctypes import wintypes as w
 
@@ -38,7 +38,7 @@ def windows_prompt(command, output):
     startup.wShowWindow = subprocess.SW_HIDE
     kernel.FreeConsole()
     with subprocess.Popen(command, creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=startup,
-                          stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.DEVNULL) as child:
+                          stdin=subprocess.DEVNULL, stdout=output, stderr=errors) as child:
         try:
             deadline = time.monotonic() + 10
             while not kernel.AttachConsole(child.pid):
@@ -99,8 +99,8 @@ def windows_prompt(command, output):
 
 def prompted(command, replies):
     session = windows_prompt if sys.platform == "win32" else unix_prompt
-    with tempfile.TemporaryFile() as output:
-        with session(command, output) as (child, wait, send, drain):
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+        with session(command, output, errors) as (child, wait, send, drain):
             for prompt, answer in replies:
                 wait(prompt)
                 if answer is not None and output.tell():
@@ -112,4 +112,5 @@ def prompted(command, replies):
             drain()
             status = child.wait(timeout=30)
         output.seek(0)
-        return status, output.read()
+        errors.seek(0)
+        return status, output.read(), errors.read(4096)
