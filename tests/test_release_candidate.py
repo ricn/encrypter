@@ -1,6 +1,7 @@
 """Offline checks for the release-candidate inventory and package boundary."""
 
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,18 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 import release_candidate as rc
+
+
+def executable_header(target):
+    arm = target.startswith("aarch64-")
+    if target.endswith("linux-gnu"):
+        return b"\x7fELF\x02\x01".ljust(18, b"\0") + (183 if arm else 62).to_bytes(2, "little")
+    if target.endswith("windows-msvc"):
+        return (b"MZ".ljust(60, b"\0") + (64).to_bytes(4, "little") + b"PE\0\0"
+                + (0xaa64 if arm else 0x8664).to_bytes(2, "little"))
+    if target == "aarch64-apple-darwin":
+        return bytes.fromhex("cffaedfe0c000001")
+    raise AssertionError(target)
 
 
 def package(name, version="1", local=False):
@@ -203,13 +216,46 @@ class PackageTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rc.audit(self.source, {"packages": [{"name": "missing"}]})
 
+    def test_wrong_cpu_is_rejected_before_launch_even_with_emulation(self):
+        for target in ("aarch64-unknown-linux-gnu", "aarch64-pc-windows-msvc"):
+            self.source.write_bytes(executable_header(target.replace("aarch64", "x86_64")))
+            with self.subTest(target=target), patch.object(rc.sys, "platform", rc.TARGETS[target][0]), \
+                 patch.object(rc, "audit"), patch.object(subprocess, "run") as run:
+                with self.assertRaisesRegex(ValueError, "architecture"):
+                    rc.check_executable(rc.DESKTOP, self.source, {}, "1", "2", target, "abc")
+                run.assert_not_called()
+
+    def test_truncated_or_malformed_executable_headers_are_rejected(self):
+        for target in rc.TARGETS:
+            header = executable_header(target)
+            for bad in (b"", header[:-1], b"!" + header[1:]):
+                with self.subTest(target=target), self.assertRaisesRegex(ValueError, "format"):
+                    rc.check_architecture(BytesIO(bad), target)
+        stream = BytesIO(b"MZ".ljust(60, b"\0") + b"\xff" * 8192)
+        with self.assertRaisesRegex(ValueError, "format"):
+            rc.check_architecture(stream, "aarch64-pc-windows-msvc")
+        self.assertEqual(stream.tell(), 4096)
+
+    def test_only_the_requested_native_host_can_produce_a_release(self):
+        target = "aarch64-pc-windows-msvc"
+        with patch.dict(os.environ, MOOSEOFT_RELEASE_TARGET=target), \
+             patch.object(rc.sys, "platform", "win32"), patch.object(subprocess, "check_output") as rustc:
+            rustc.return_value = target
+            self.assertEqual(rc.native_target(), target)
+            for wrong in ("x86_64-pc-windows-msvc", "aarch64-unknown-linux-gnu", "unknown"):
+                rustc.return_value = wrong
+                with self.assertRaises(ValueError):
+                    rc.native_target()
+
     def test_linux_executables_must_load_on_ubuntu_24_04(self):
+        target = "x86_64-unknown-linux-gnu"
+        self.source.write_bytes(executable_header(target))
         for client in ("mooseoft", rc.DESKTOP):
             with self.subTest(client=client), patch.object(rc.sys, "platform", "linux"), \
                  patch.object(rc, "audit"), patch.object(rc, "check_build_details"), \
                  patch.object(subprocess, "run"), patch.object(subprocess, "check_output") as read:
                 def check():
-                    rc.check_executable(client, self.source, {}, "1", "2", "host", "abc")
+                    rc.check_executable(client, self.source, {}, "1", "2", target, "abc")
 
                 baseline = "Name: GLIBC_2.9  Flags: none\nName: GLIBC_2.39  Flags: none"
                 read.return_value = baseline
@@ -252,24 +298,40 @@ class PackageTests(unittest.TestCase):
 
         with patch.object(rc, "ROOT", self.root), patch.object(os, "chdir"), \
              patch.dict(os.environ, MOOSEOFT_BUILD_NUMBER="42.1", GITHUB_SHA="abc"), \
-             patch.object(subprocess, "check_output", side_effect=["abc", b"", "host"]), \
+             patch.object(subprocess, "check_output", side_effect=["abc", b""]), \
+             patch.object(rc, "native_target", return_value="aarch64-apple-darwin"), \
              patch.object(rc, "candidate", side_effect=partial_run):
             with self.assertRaisesRegex(ValueError, "Desktop audit failed"):
                 rc.main()
             self.assertEqual(list((self.root / "target/candidates").iterdir()), [])
 
+    def test_failed_arm_exchange_prevents_publication_of_both_packages(self):
+        for target in ("aarch64-unknown-linux-gnu", "aarch64-pc-windows-msvc"):
+            with self.subTest(target=target), patch.object(rc, "ROOT", self.root), \
+                 patch.object(os, "chdir"), patch.object(rc, "native_target", return_value=target), \
+                 patch.dict(os.environ, MOOSEOFT_BUILD_NUMBER="42.1", GITHUB_SHA="abc"), \
+                 patch.object(subprocess, "check_output", side_effect=["abc", b""]), \
+                 patch.object(rc, "candidate", side_effect=["cli", "desktop"]), \
+                 patch.object(rc, "exchange", side_effect=ValueError("exchange failed")) as exchange:
+                with self.assertRaisesRegex(ValueError, "exchange failed"):
+                    rc.main()
+                exchange.assert_called_once_with("cli", "desktop")
+                self.assertEqual(list((self.root / "target/candidates").iterdir()), [])
+
     def test_audit_only_checks_both_builds_without_making_packages(self):
+        self.source.write_bytes(executable_header("aarch64-apple-darwin"))
         built = (self.source, {"packages": []}, "1.0", [])
         with patch.object(rc, "ROOT", self.root), patch.object(os, "chdir"), \
              patch.object(rc.sys, "platform", "darwin"), \
              patch.dict(os.environ, MOOSEOFT_BUILD_NUMBER="42.1", GITHUB_SHA="abc"), \
-             patch.object(subprocess, "check_output", side_effect=["abc", b"", "host"]), \
+             patch.object(subprocess, "check_output", side_effect=["abc", b""]), \
+             patch.object(rc, "native_target", return_value="aarch64-apple-darwin"), \
              patch.object(rc, "build", return_value=built) as build, patch.object(rc, "audit") as audit, \
              patch.object(rc, "check_build_details") as about, patch.object(subprocess, "run") as run:
             rc.main(audit_only=True)
             self.assertEqual([c.args[0] for c in build.call_args_list], ["mooseoft", rc.DESKTOP])
             self.assertEqual(audit.call_count, 2)
-            about.assert_called_once_with(self.source, "1.0", "42.1", "host", "abc")
+            about.assert_called_once_with(self.source, "1.0", "42.1", "aarch64-apple-darwin", "abc")
             run.assert_called_once_with([self.source, "--version"], check=True)
             self.assertFalse((self.root / "target/candidates").exists())
 

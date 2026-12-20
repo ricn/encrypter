@@ -5,13 +5,12 @@ import re
 import shutil
 import subprocess
 import time
+from zipfile import ZipFile
 
-from release_candidate import DESKTOP, digest
+from release_candidate import DESKTOP, TARGETS, check_architecture, digest, executable_name
 
 REPO = "ricn/encrypter"
 WORKFLOW = f"{REPO}/.github/workflows/release-candidate.yml"
-TARGETS = {"darwin": "aarch64-apple-darwin", "linux": "x86_64-unknown-linux-gnu",
-           "win32": "x86_64-pc-windows-msvc"}
 MANIFEST = "release-manifest.json"
 BUNDLE = "provenance.jsonl"
 
@@ -33,8 +32,8 @@ def build_manifest(folder, tag, sha, number, outputs):
     if set(outputs) != set(TARGETS):
         raise ValueError("Missing or unexpected native build")
     hashes = {}
-    for platform, target in TARGETS.items():
-        native = json.loads(outputs[platform])
+    for target in TARGETS:
+        native = json.loads(outputs[target])
         if (set(native) != set(names(tag, number, target))
                 or not all(re.fullmatch("[0-9a-f]{64}", d) for d in native.values())):
             raise ValueError("Unexpected build assets or digest")
@@ -60,9 +59,9 @@ def download(folder, asset):
 
 
 def check_downloads(folder, tag, sha, number):
-    for target in TARGETS.values():
+    for target in TARGETS:
         files = names(tag, number, target)
-        for sbom, archive in zip(files[:4:2], files[1:4:2]):
+        for client, sbom, archive in zip(("mooseoft", DESKTOP), files[:4:2], files[1:4:2]):
             component = json.loads((folder / sbom).read_bytes())["metadata"]["component"]
             properties = {p["name"]: p["value"] for p in component["properties"]}
             if (component["name"] != archive or component["version"] != tag[1:]
@@ -70,6 +69,12 @@ def check_downloads(folder, tag, sha, number):
                     or properties.get("mooseoft:target") != target
                     or properties.get("mooseoft:revision") != sha):
                 raise ValueError("SBOM does not describe the released ZIP")
+            name = executable_name(client, target)
+            with ZipFile(folder / archive) as package:
+                if package.namelist().count(name) != 1:
+                    raise ValueError("Missing or duplicate packaged executable")
+                with package.open(name) as stream:
+                    check_architecture(stream, target)
         expected = "".join(f"{digest(folder / n)}  {n}\n" for n in sorted(files[:-1]))
         if (folder / files[-1]).read_text(encoding="ascii") != expected:
             raise ValueError("Downloaded checksums differ from the final assets")

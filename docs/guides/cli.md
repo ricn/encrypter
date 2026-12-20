@@ -4,6 +4,8 @@ The `mooseoft` command works with the same identities, contacts, and `.moose` ar
 
 ## Install and try it
 
+For a packaged build, [choose and verify the CLI ZIP for your system](../release-candidates.md#choose-a-download).
+
 Install Rust through rustup and a native C/C++ toolchain for AWS-LC. From the repository root, install the CLI into Cargo’s binary directory and show its command overview.
 
 ```sh

@@ -11,7 +11,7 @@ import tempfile
 from urllib.parse import quote
 
 import release_provenance as proof
-from release_candidate import digest, DESKTOP
+from release_candidate import digest, DESKTOP, native_target
 from release_provenance import names
 
 VERSION_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?")
@@ -71,7 +71,7 @@ def create(tag, sha):
     release = api("releases", method="POST", body={
         "tag_name": tag, "target_commitish": sha, "draft": True, "prerelease": "-" in tag,
         "name": f"Incomplete build — {tag}",
-        "body": f"Waiting for all three platform audits of `{sha}`. Do not publish.",
+        "body": f"Waiting for all native package audits of `{sha}`. Do not publish.",
     })
     if not release["draft"] or release["tag_name"] != tag:
         raise ValueError("Unexpected release response")
@@ -120,7 +120,7 @@ def check_assets(assets, expected):
 
 
 def finish(release_id, tag, sha, number, hashes):
-    required = {name for target in proof.TARGETS.values() for name in names(tag, number, target)}
+    required = {name for target in proof.TARGETS for name in names(tag, number, target)}
     if set(hashes) != required | {proof.MANIFEST, proof.BUNDLE}:
         raise ValueError("Missing release files or attestation evidence")
     check_assets(require_draft(release_id, tag, sha)["assets"], hashes)
@@ -128,12 +128,13 @@ def finish(release_id, tag, sha, number, hashes):
     updated = api(f"releases/{release_id}", method="PATCH", body={
         "tag_name": tag, "target_commitish": sha,
         "draft": True, "name": f"Mooseoft Encrypter {tag}",
-        "body": f"Build {number} from `{sha}` passed all three package audits. "
+        "body": f"Build {number} from `{sha}` passed all native package audits. "
                 "Verified the downloaded ZIPs against provenance.jsonl and rejected altered "
                 "copies and an incorrect workflow identity. See release-manifest.json.\n\n"
-                "Linux x86-64 CLI and Desktop require glibc 2.39 or newer (Ubuntu 24.04 LTS). "
+                "Choose aarch64 for ARM64 or x86_64 for x86-64. macOS requires Apple Silicon.\n\n"
+                "Both Linux architectures require glibc 2.39 or newer (Ubuntu 24.04 LTS). "
                 "Desktop also needs X11 or Wayland and Vulkan.\n\n"
-                "For evaluation with disposable data only. Publisher signing is pending.",
+                "Keep a separate backup and test recovery. Publisher signing is pending.",
     })
     if not updated["draft"] or updated["tag_name"] != tag:
         raise ValueError("Expected the draft to retain its version tag")
@@ -170,7 +171,7 @@ def verify_published(release_id, tag, sha):
         if not re.fullmatch(r"[0-9]+\.[0-9]+", number):
             raise ValueError("Invalid release build number")
         hashes = manifest["assets"]
-        if (set(hashes) != {n for t in proof.TARGETS.values() for n in names(tag, number, t)}
+        if (set(hashes) != {n for t in proof.TARGETS for n in names(tag, number, t)}
                 or manifest != proof.manifest_data(tag, sha, number, hashes)):
             raise ValueError("Unexpected release manifest")
         native = [a for a in assets if a["name"] not in (proof.MANIFEST, proof.BUNDLE)]
@@ -195,11 +196,11 @@ def main(command):
     elif command in ("upload", "subjects", "finish"):
         number = os.environ["MOOSEOFT_BUILD_NUMBER"]
         if command == "upload":
-            target = subprocess.check_output(["rustc", "--print", "host-tuple"], text=True).strip()
+            target = native_target()
             folder = Path("target/candidates") / f"{target}-{number}"
             hashes = upload(int(os.environ["DRAFT_ID"]), tag, sha, files(folder, tag, number, target))
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
-                print(f"{sys.platform}={json.dumps(hashes)}", file=outputs)
+                print(f"{target}={json.dumps(hashes)}", file=outputs)
         elif command == "subjects":
             folder = Path.cwd()
             hashes = proof.build_manifest(folder, tag, sha, number, json.loads(os.environ["BUILDS"]))

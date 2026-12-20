@@ -13,11 +13,57 @@ import tempfile
 from urllib.parse import quote
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from release_exchange import exchange
+
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "apps/desktop/assets"
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 DESKTOP = "mooseoft-desktop"
 BUNDLE = "Mooseoft Encrypter.app"
+BUNDLE_EXECUTABLE = f"{BUNDLE}/Contents/MacOS/Mooseoft Encrypter"
+
+# A target triple identifies one native job, its output, and its executable format.
+TARGETS = {
+    "aarch64-apple-darwin": ("darwin", 0x0100000C),
+    "aarch64-unknown-linux-gnu": ("linux", 183),
+    "x86_64-unknown-linux-gnu": ("linux", 62),
+    "aarch64-pc-windows-msvc": ("win32", 0xAA64),
+    "x86_64-pc-windows-msvc": ("win32", 0x8664),
+}
+
+
+def native_target():
+    host = subprocess.check_output(["rustc", "--print", "host-tuple"], text=True).strip()
+    if host not in TARGETS or TARGETS[host][0] != sys.platform:
+        raise ValueError(f"Unsupported release host: {host}")
+    if host != os.environ.get("MOOSEOFT_RELEASE_TARGET", host):
+        raise ValueError(f"Rust host {host} does not match the requested release target")
+    return host
+
+
+def check_architecture(stream, target):
+    # Check the bytes before launching. In particular Windows on ARM can run x64
+    # programs transparently. Only inspect the first page, even inside a ZIP.
+    platform, machine = TARGETS[target]
+    header = stream.read(4096)
+    if platform == "linux":
+        valid = (header.startswith(b"\x7fELF\x02\x01")
+                 and header[18:20] == machine.to_bytes(2, "little"))
+    elif platform == "win32":
+        offset = int.from_bytes(header[60:64], "little")
+        valid = (header.startswith(b"MZ") and offset >= 64
+                 and header[offset:offset+6] == b"PE\0\0" + machine.to_bytes(2, "little"))
+    else:
+        valid = header.startswith(b"\xcf\xfa\xed\xfe" + machine.to_bytes(4, "little"))
+    if not valid:
+        raise ValueError(f"Unexpected executable format or architecture for {target}")
+
+
+def executable_name(client, target):
+    platform, _ = TARGETS[target]
+    if platform == "darwin" and client == DESKTOP:
+        return BUNDLE_EXECUTABLE
+    return client + (".exe" if platform == "win32" else "")
 
 
 def resolved_packages(metadata):
@@ -192,7 +238,7 @@ def package_files(client, binary):
         bundle = binary.parent / BUNDLE
         files = {path.relative_to(binary.parent).as_posix(): path
                  for path in bundle.rglob("*") if path.is_file()}
-        return files, f"{BUNDLE}/Contents/MacOS/Mooseoft Encrypter"
+        return files, BUNDLE_EXECUTABLE
 
     if sys.platform == "darwin":
         subprocess.run(["codesign", "--force", "--sign", "-", binary], check=True)
@@ -248,6 +294,8 @@ def check_build_details(binary, version, number, target, revision):
 
 
 def check_executable(client, binary, embedded, version, number, target, revision):
+    with binary.open("rb") as stream:
+        check_architecture(stream, target)
     if sys.platform == "linux":
         versions = subprocess.check_output(["readelf", "--version-info", "--wide", binary], text=True)
         required = re.findall(r"\bGLIBC_([0-9]+(?:\.[0-9]+)+)\b", versions)
@@ -288,6 +336,7 @@ def candidate(client, target, revision, stage, output):
     components.extend(file_component(extraction / path) for path in sorted(files) if path != name)
     document = sbom(archive, extracted, version, target, revision, components)
     (output / f"{stem}.cdx.json").write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    return extracted
 
 
 def main(audit_only=False):
@@ -297,7 +346,7 @@ def main(audit_only=False):
         raise ValueError("Checkout does not match the workflow revision")
     if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=normal"]):
         raise ValueError("Build candidates from a clean checkout")
-    target = subprocess.check_output(["rustc", "--print", "host-tuple"], text=True).strip()
+    target = native_target()
     number = os.environ.get("MOOSEOFT_BUILD_NUMBER", "")
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", number):
         raise ValueError("Set MOOSEOFT_BUILD_NUMBER to one to three dot-separated integers")
@@ -320,8 +369,10 @@ def main(audit_only=False):
     with tempfile.TemporaryDirectory(dir=parent) as work:
         output = Path(work) / "packages"
         output.mkdir()
-        for client in ("mooseoft", DESKTOP):
-            candidate(client, target, revision, Path(work) / client, output)
+        cli, desktop = [candidate(client, target, revision, Path(work) / client, output)
+                        for client in ("mooseoft", DESKTOP)]
+        if target in ("aarch64-unknown-linux-gnu", "aarch64-pc-windows-msvc"):
+            exchange(cli, desktop)
         checksums = "".join(f"{digest(p)}  {p.name}\n" for p in sorted(output.iterdir()))
         (output / "SHA256SUMS").write_text(checksums, encoding="ascii")
         output.rename(final)

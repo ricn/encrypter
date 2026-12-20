@@ -1,19 +1,33 @@
 # Audit a release candidate
 
-The [release-candidate workflow](../.github/workflows/release-candidate.yml) packages the CLI and Desktop on Linux, macOS and Windows. **Keep the packages for testing with disposable data.** The macOS signatures are ad hoc. Windows and Linux packages are unsigned. [Publisher signing](https://github.com/ricn/encrypter/issues/56) and [recovery drills](https://github.com/ricn/encrypter/issues/58) remain open.
+The [release-candidate workflow](../.github/workflows/release-candidate.yml) packages the CLI and Desktop on Linux, macOS and Windows. The macOS signatures are ad hoc. Windows and Linux packages are unsigned. [Publisher signing](https://github.com/ricn/encrypter/issues/56) and [recovery drills](https://github.com/ricn/encrypter/issues/58) remain open.
+
+## Choose a download
+
+Open [Releases](https://github.com/ricn/encrypter/releases) and choose a version. The CLI ZIP starts with `mooseoft-` followed by the version number. The Desktop ZIP starts with `mooseoft-desktop-`. Match the suffix to your system. For both clients, use the same version, build number and target.
+
+| System | CPU | ZIP suffix |
+| --- | --- | --- |
+| Linux | ARM64 | `aarch64-unknown-linux-gnu.zip` |
+| Linux | x86-64 | `x86_64-unknown-linux-gnu.zip` |
+| Windows 11 | ARM64 | `aarch64-pc-windows-msvc.zip` |
+| Windows | x64 | `x86_64-pc-windows-msvc.zip` |
+| macOS | Apple Silicon | `aarch64-apple-darwin.zip` |
+
+On Linux run `uname -m`. On Windows see **Settings → System → About → System type**. On macOS check **About This Mac** for an Apple chip. Linux and Windows ARM64 packages are new after v0.1.3. Earlier versions have only x86-64 packages for those systems.
 
 ## Linux requirements
 
-For the x86-64 CLI and Desktop ZIPs after v0.1.2, use Ubuntu 24.04 LTS or a compatible system with glibc 2.39 or newer. Check with `ldd --version`. Desktop also needs X11 or Wayland and Vulkan. The older v0.1.2 Desktop ZIP needs glibc 2.43.
+For CLI and Desktop ZIPs after v0.1.2 on either architecture, use Ubuntu 24.04 LTS or a compatible system with glibc 2.39 or newer. Check with `ldd --version`. Desktop also needs X11 or Wayland and Vulkan. The older v0.1.2 Desktop ZIP needs glibc 2.43.
 
 ## Verify a download before opening it
 
-Starting with v0.1.2, a [GitHub artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations) ties each final ZIP, its CycloneDX SBOM and its platform checksum file to the release workflow and source commit. It establishes build origin. It cannot guarantee the software is secure or establish an operating system publisher identity.
+Starting with v0.1.2, a [GitHub artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations) ties each final ZIP, its CycloneDX SBOM and its target checksum file to the release workflow and source commit. It establishes build origin. It cannot guarantee the software is secure or establish an operating system publisher identity.
 
-Use a current [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) with GitHub access. Get the expected tag and full commit ID from the independently reviewed merge on `main`. In Bash or Git Bash, set `REVIEWED_SHA` to that commit and `FILE` to the downloaded ZIP path. Run this before extracting or executing the download.
+Use a current [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) with GitHub access. Check the release tag against the expected commit on `main` and record its full commit ID. In Bash or Git Bash, set `REVIEWED_SHA` to that commit and `FILE` to the downloaded ZIP path. Run this before extracting or executing the download.
 
 ```sh
-tag=v0.1.2
+tag=v0.1.3  # Replace with the exact tag for your download.
 gh attestation verify "${FILE:?Set FILE to the download path}" \
   --repo ricn/encrypter \
   --signer-workflow ricn/encrypter/.github/workflows/release-candidate.yml \
@@ -28,7 +42,9 @@ For offline verification, save `provenance.jsonl` from the release. On a trusted
 
 ## Create a draft from a version tag
 
-Pull requests changing the workflow, its scripts or the macOS bundler run offline checks, audit native builds and exercise both clients. Linux builds on a fresh Ubuntu 24.04 runner, checks the glibc versions in both extracted executables, verifies the CLI build report and checks for a visible Desktop window on a private X display. Pull requests keep these ZIPs on the runner. The same checks run before a tag build uploads anything from Linux. Ordinary branch pushes do not trigger packaging.
+Pull requests changing the workflow, its scripts or the macOS bundler exercise the same five native targets as a tag build. Pull requests keep ZIPs on the runners. Ordinary branch pushes do not trigger packaging.
+
+The workflow checks the Rust host against the expected target, then checks each extracted executable header before launching that client. Linux also checks glibc requirements and looks for a visible Desktop window on a private X display. On ARM64 Linux and Windows 11, the extracted Desktop encrypts synthetic input and the extracted CLI must restore the exact bytes with the same temporary profile. The test uses a private Secret Service session on Linux and the disposable runner account on Windows. A failed exchange blocks upload.
 
 1. Set the workspace version in `Cargo.toml`, refresh `Cargo.lock` if needed and merge through the normal checks. Both clients must have the same version. Wait for the checks on the intended `main` commit to pass.
 2. As the repository owner, push one new version tag pointing at that commit. Use `v` followed by the exact Cargo version, for example `v0.1.0` or `v0.2.0-rc.1`. Creating a local tag alone does not start GitHub Actions.
@@ -40,21 +56,21 @@ Pull requests changing the workflow, its scripts or the macOS bundler run offlin
    ```
 
 3. Open **Actions → Release candidate**. The workflow checks the tag against the checked-out commit, its ancestry on `main` and both Cargo versions. It ignores tag updates and deletions. The first write creates an unpublished draft marked **Incomplete build**. Existing releases and drafts for that tag block creation.
-4. After the run passes, review the draft in **Releases**. Expect two ZIPs, two CycloneDX SBOMs and one `SHA256SUMS-<target>` per platform, plus `release-manifest.json` and `provenance.jsonl` for the whole release. The final job checks all 17 assets, removes the incomplete label and leaves the release in draft. Publication is a separate manual decision.
+4. After the run passes, review the draft in **Releases**. Expect two ZIPs, two CycloneDX SBOMs and one `SHA256SUMS-<target>` per target, plus `release-manifest.json` and `provenance.jsonl` for the whole release. The final job checks all 27 assets, removes the incomplete label and leaves the release in draft. Publication is a separate manual decision.
 
-Each platform builds each client once with the pinned Rust toolchain, locked dependencies and [cargo-auditable](https://github.com/rust-secure-code/cargo-auditable). It strips symbols, packages the executable and licenses, extracts the ZIP and compares its members with the staged files. It verifies macOS signatures, checks the embedded inventory again and runs `cargo audit bin` on each extracted executable. It checks Desktop's `--version` command and compares the CLI's `about` report with the expected version, build number, commit, target and release profile.
+Each target builds each client once with the pinned Rust toolchain, locked dependencies and [cargo-auditable](https://github.com/rust-secure-code/cargo-auditable). It strips symbols, packages the executable and licenses, extracts the ZIP and compares its members with the staged files. It verifies macOS signatures, checks the embedded inventory again and runs `cargo audit bin` on each extracted executable. It checks Desktop's `--version` command and compares the CLI's `about` report with the expected version, build number, commit, target and release profile.
 
-[Public Actions artifacts are downloadable by readers](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts). Each successful platform uploads directly to the run's [draft release](https://docs.github.com/en/rest/releases/releases#list-releases) and checks GitHub's SHA-256 against its local copy. Pull requests have read access only. Only the tag jobs creating, uploading to and checking the draft receive `contents: write`. No production signing credentials are used.
+[Public Actions artifacts are downloadable by readers](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts). Each successful native job uploads directly to the run's [draft release](https://docs.github.com/en/rest/releases/releases#list-releases) and checks GitHub's SHA-256 against its local copy. Pull requests have read access only. Only the tag jobs creating, uploading to and checking the draft receive `contents: write`. No production signing credentials are used.
 
-The native jobs pass the verified digests to an isolated tag job. Only this job can request an identity token and write attestations. It creates a single SLSA build provenance statement covering all 15 native files and the deterministic release manifest. **The attestation is public even while the release is a draft.** GitHub and the public Sigstore transparency log retain the filenames, digests and provenance. The statement includes the digest of each SBOM. The package and SBOM contents stay in the draft.
+The native jobs pass the verified digests to an isolated tag job. Only this job can request an identity token and write attestations. It creates a single SLSA build provenance statement covering all 25 native files and the deterministic release manifest. **The attestation is public even while the release is a draft.** GitHub and the public Sigstore transparency log retain the filenames, digests and provenance. The statement includes the digest of each SBOM. The package and SBOM contents stay in the draft.
 
-A fresh runner downloads the 15 assets without executing them, checks their hashes and SBOM bindings and verifies the signed subject list. It tests each ZIP with the correct workflow, an incorrect workflow and an altered copy. Only a successful review adds the manifest and signed bundle to the draft. Publishing through GitHub triggers a second, read-only check of the public files. Inspect the **verify-published** job after publication. If any bytes change, including through future publisher signing, regenerate the packages, SBOMs, checksums and provenance on a new reviewed tag. Deleting a draft cannot retract a public transparency record.
+A fresh runner downloads the 25 assets without executing them, checks their hashes, executable architectures and SBOM bindings and verifies the signed subject list. It tests each ZIP with the correct workflow, an incorrect workflow and an altered copy. Only a successful review adds the manifest and signed bundle to the draft. Publishing through GitHub triggers a second, read-only check of the public files. Inspect the **verify-published** job after publication. If any bytes change, including through future publisher signing, regenerate the packages, SBOMs, checksums and provenance on a new reviewed tag. Deleting a draft cannot retract a public transparency record.
 
 **If a job fails**, the draft may be incomplete. Never publish a partial set. Inspect the failed job and draft before retrying. For a transient failure, remove only the failed run's incomplete draft, keep the same tag and rerun **all** jobs as the owner. For a source fix, merge it through review, bump the version and push a new tag. Avoid moving or reusing an existing tag.
 
 ## Keep a local set for inspection
 
-Use a clean checkout of the reviewed revision on each target OS. Install the [workspace build prerequisites](../.github/workflows/rust.yml), Git and Python 3.9 or newer. On Ubuntu also install `binutils mesa-vulkan-drivers xvfb xauth xdotool` for the executable and window checks. From the repository root in Bash or Git Bash, use an unused build number.
+Use a clean checkout of the reviewed revision on each target OS. Install the [workspace build prerequisites](../.github/workflows/rust.yml), Git and Python 3.9 or newer. On Ubuntu also install `binutils mesa-vulkan-drivers xvfb xauth xdotool`. For ARM64 Linux add `dbus-daemon gnome-keyring openssl`. On Windows ARM64 use a disposable Windows 11 VM account with a graphical session. Confirm `rustc --print host-tuple` matches the target in the table above, without `.zip`. From the repository root in Bash or Git Bash, use an unused build number.
 
 ```sh
 bash tests/install-release-tools.sh
@@ -72,6 +88,15 @@ The [runner](../tests/release_candidate.py) keeps a ZIP and a [CycloneDX 1.6](ht
 The [installer](../tests/install-release-tools.sh) puts the tools under `target/release-tools`. The published cargo-auditable 0.7.8 lock predates [serde_json](https://rustsec.org/advisories/RUSTSEC-2026-0650.html) and [rustix](https://rustsec.org/advisories/RUSTSEC-2026-0486.html) fixes, so the installer pins the source archive, updates those dependencies and verifies the resulting lock digest before compiling. It uses a [pinned RustSec revision](https://github.com/rustsec/rustsec/commit/5e1cc17be066e5cc1381c8c0cef20f003a0a3ee3) because the cargo-audit 0.23.0 lock includes yanked and affected dependencies.
 
 When updating pins, inspect the lockfile changes and check each tool's lock with `cargo audit --deny unsound --deny yanked --file PATH`. Return to published locks when they pass. Investigate digest changes before replacing a pin.
+
+## Test the downloaded clients together
+
+Use a fresh account in an ARM64 Linux session or a Windows 11 ARM64 VM. Verify both ZIPs first. Extract them to separate directories. Run the CLI’s `about` command and match **Target** to the ZIP suffix without `.zip`. To check both executables on Linux use `readelf -h` and look for `AArch64`. On Windows use `dumpbin /headers` in a Visual Studio developer shell and look for `AA64 machine (ARM64)`. A successful launch alone can miss x64 emulation.
+
+1. Launch Desktop with `--home PATH` pointing to a new profile directory. Create a test identity and keep its words out of logs.
+2. Encrypt a small synthetic file in Desktop. Run `mooseoft --home PATH decrypt sample.moose --out restored.bin` with that same profile.
+3. Compare the original with `restored.bin` using `cmp` on Linux or `fc.exe /b` on Windows. Expect identical bytes.
+4. Reverse the direction with `mooseoft --home PATH encrypt restored.bin --out return.moose`. Open it in Desktop, check the sender, save to a new path and repeat the comparison. Discard the test account and files.
 
 ## Inspect or rescan an archived download
 
