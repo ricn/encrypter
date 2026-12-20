@@ -4,9 +4,19 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use gpui_component::{IconName, h_flex, v_flex};
-use mooseoft_app::{self as core, CompanyPolicy, Recovery};
+use mooseoft_app::{self as core, CompanyPolicy, CompanyRecoveryDevice, Recovery};
 use std::{fs::File, io::Write, path::PathBuf};
 use zeroize::Zeroizing;
+
+fn recovery_warning(message: &str) -> Div {
+    crate::views::notification(
+        "recovery-device-warning",
+        message,
+        IconName::TriangleAlert,
+        RED,
+        0xffeee8,
+    )
+}
 
 impl Desktop {
     pub fn policy_view(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -71,23 +81,42 @@ impl Desktop {
             );
         }
         let status = match profile.company_policy() {
-            Some(p) => v_flex().p_4().gap_2()
-                .child(ink(format!("Required recipient · {}", p.name)))
-                .child(self.fingerprint_value("Recovery identity", &p.recipient, cx))
-                .child(self.fingerprint_value("Signing authority", &p.issuer, cx))
-                .child(note(format!("Installed revision {}", p.revision)))
-                .when(p.recipient != profile.card.fingerprint(), |s| {
-                    let status = match self.people.iter().find(|person| person.id == p.recipient) {
-                        Some(person) if person.usable => person.recovery_renewal.as_ref().map(|date|
-                            format!("Renew the contact card and device confirmation before {date}.")).unwrap_or_default(),
-                        Some(person) => format!("Recovery contact · {}", person.status),
-                        None => "Import and verify the company recovery contact before encrypting files.".into(),
-                    };
-                    s.child(note(status))
-                }),
-            None => v_flex().p_4().gap_1().child(ink("Personal profile")).child(note(
-                "Install a policy to include company recovery on new signed archives.",
-            )),
+            Some(p) => {
+                let status = v_flex()
+                    .p_4()
+                    .gap_2()
+                    .child(ink(format!("Required recipient · {}", p.name)))
+                    .child(self.fingerprint_value("Recovery identity", &p.recipient, cx));
+                let status = match &self.recovery_device {
+                    Some(CompanyRecoveryDevice::ThisProfile) => status.child(self.public_value(
+                        "Recovery device code (this profile)",
+                        profile.card.head(),
+                        cx,
+                    )),
+                    Some(CompanyRecoveryDevice::VerifiedContact { code, renew_before }) => status
+                        .child(self.public_value("Locally verified recovery device code", code, cx))
+                        .child(note(format!(
+                            "Renew the contact card and device confirmation before {renew_before}."
+                        ))),
+                    Some(CompanyRecoveryDevice::NeedsConfirmation) => status.child(recovery_warning(
+                        "Sending paused. Ask the custodian for the current device code over an independent channel, then verify it in Contacts.",
+                    )),
+                    Some(CompanyRecoveryDevice::Unavailable(error)) => status.child(recovery_warning(
+                        &format!("Recovery contact needs attention · {}", error.root_cause()),
+                    )),
+                    None => status,
+                };
+                status
+                    .child(self.fingerprint_value("Signing authority", &p.issuer, cx))
+                    .child(note(format!("Installed revision {}", p.revision)))
+            }
+            None => v_flex()
+                .p_4()
+                .gap_1()
+                .child(ink("Personal profile"))
+                .child(note(
+                    "Install a policy to include company recovery on new signed archives.",
+                )),
         };
         body = body.child(sheet().child(header).child(status));
         if let Some((_, p)) = &self.pending_policy {

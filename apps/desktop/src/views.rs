@@ -7,7 +7,7 @@ use gpui_component::{ActiveTheme, scroll::ScrollableElement};
 use gpui_component::{IconName, h_flex, spinner::Spinner, v_flex};
 use std::path::PathBuf;
 
-fn notification(
+pub(crate) fn notification(
     id: impl Into<ElementId>,
     message: &str,
     icon: IconName,
