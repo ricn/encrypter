@@ -1,13 +1,15 @@
 """Attest native build digests and independently check the final GitHub downloads."""
 
 import json
+from pathlib import Path
 import re
 import shutil
 import subprocess
 import time
 from zipfile import ZipFile
 
-from release_candidate import DESKTOP, TARGETS, check_architecture, digest, executable_name
+from release_installers import extensions
+from release_candidate import DESKTOP, TARGETS, check_architecture, digest, executable_name, stream_digest
 
 REPO = "ricn/encrypter"
 WORKFLOW = f"{REPO}/.github/workflows/release-candidate.yml"
@@ -15,10 +17,24 @@ MANIFEST = "release-manifest.json"
 BUNDLE = "provenance.jsonl"
 
 
+def downloads(tag, number, target):
+    suffix = f"{tag[1:]}-{number}-{target}"
+    # Existing ZIP names and their inventories are part of the recovery contract.
+    for client in ("mooseoft", DESKTOP):
+        stem = f"{client}-{suffix}"
+        yield client, stem + ".cdx.json", stem + ".zip"
+    for ext in extensions(target):
+        installer = f"{DESKTOP}-{suffix}{ext}"
+        yield DESKTOP, installer + ".cdx.json", installer
+
+
 def names(tag, number, target):
-    return [f"{client}-{tag[1:]}-{number}-{target}.{ext}"
-            for client in ("mooseoft", DESKTOP) for ext in ("cdx.json", "zip")] + [
-                f"SHA256SUMS-{target}"]
+    return [name for _, sbom, package in downloads(tag, number, target)
+            for name in (sbom, package)] + [f"SHA256SUMS-{target}"]
+
+
+def is_package(name):
+    return name.endswith(".zip") or any(name.endswith(extensions(target)) for target in TARGETS)
 
 
 def manifest_data(tag, sha, number, hashes):
@@ -46,7 +62,7 @@ def build_manifest(folder, tag, sha, number, outputs):
 
 def download(folder, asset):
     # The caller has already checked the complete name and digest allowlist.
-    limit = 268435456 if asset["name"].endswith(".zip") else 16777216
+    limit = 268435456 if is_package(asset["name"]) else 16777216
     if not 0 < asset["size"] <= limit:
         raise ValueError("Unexpected release asset size")
     path = folder / asset["name"]
@@ -61,20 +77,36 @@ def download(folder, asset):
 def check_downloads(folder, tag, sha, number):
     for target in TARGETS:
         files = names(tag, number, target)
-        for client, sbom, archive in zip(("mooseoft", DESKTOP), files[:4:2], files[1:4:2]):
-            component = json.loads((folder / sbom).read_bytes())["metadata"]["component"]
+        desktop_binary = None
+        for client, sbom, archive in downloads(tag, number, target):
+            document = json.loads((folder / sbom).read_bytes())
+            component = document["metadata"]["component"]
             properties = {p["name"]: p["value"] for p in component["properties"]}
             if (component["name"] != archive or component["version"] != tag[1:]
                     or component["hashes"] != [{"alg": "SHA-256", "content": digest(folder / archive)}]
                     or properties.get("mooseoft:target") != target
                     or properties.get("mooseoft:revision") != sha):
-                raise ValueError("SBOM does not describe the released ZIP")
+                raise ValueError("SBOM does not describe the released package")
+            if not archive.endswith(".zip"):
+                if not desktop_binary or document["components"][0] != desktop_binary:
+                    raise ValueError("Installer SBOM differs from the verified Desktop ZIP")
+                continue
             name = executable_name(client, target)
             with ZipFile(folder / archive) as package:
                 if package.namelist().count(name) != 1:
                     raise ValueError("Missing or duplicate packaged executable")
+                if package.getinfo(name).file_size > 268435456:
+                    raise ValueError("Oversized packaged executable")
                 with package.open(name) as stream:
                     check_architecture(stream, target)
+                    stream.seek(0)
+                    sha256 = stream_digest(stream)
+                binary = {"type": "file", "name": Path(name).name,
+                          "hashes": [{"alg": "SHA-256", "content": sha256}]}
+                if document["components"][0] != binary:
+                    raise ValueError("SBOM differs from the packaged executable")
+                if client == DESKTOP:
+                    desktop_binary = binary
         expected = "".join(f"{digest(folder / n)}  {n}\n" for n in sorted(files[:-1]))
         if (folder / files[-1]).read_text(encoding="ascii") != expected:
             raise ValueError("Downloaded checksums differ from the final assets")
@@ -106,12 +138,12 @@ def verified_bundle(folder, hashes, tag, sha):
     raise ValueError("Verified provenance does not cover the exact release asset set")
 
 
-def verify_zip(archive, tag, sha):
+def verify_package(archive, tag, sha):
     # Use the same signed evidence and trusted root for both controls and the
     # genuine file. Run the positive check last so an outage cannot pass the job.
     options = ["--bundle", str(archive.parent / BUNDLE),
                "--custom-trusted-root", str(archive.parent / "trusted-root.jsonl")]
-    changed = archive.with_suffix(".altered.zip")
+    changed = archive.with_name("altered-" + archive.name)
     shutil.copyfile(archive, changed)
     with changed.open("ab") as stream:
         stream.write(b"altered")
@@ -122,7 +154,7 @@ def verify_zip(archive, tag, sha):
         if result.returncode != expected:
             raise ValueError(f"Unexpected provenance verification result for {path.name} with {workflow}")
     changed.unlink()
-    print(f"Verified {archive.name} and rejected both an altered ZIP and the wrong workflow")
+    print(f"Verified {archive.name} and rejected both an altered copy and the wrong workflow")
 
 
 def verify(folder, assets, hashes, tag, sha, number):
@@ -139,5 +171,5 @@ def verify(folder, assets, hashes, tag, sha, number):
     with (folder / "trusted-root.jsonl").open("xb") as root:
         subprocess.run(["gh", "attestation", "trusted-root"], stdout=root, check=True, timeout=90)
     for name in hashes:
-        if name.endswith(".zip"):
-            verify_zip(folder / name, tag, sha)
+        if is_package(name):
+            verify_package(folder / name, tag, sha)

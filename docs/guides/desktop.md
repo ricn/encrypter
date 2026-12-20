@@ -4,7 +4,7 @@ Use the File desk to make a signed, encrypted copy or check an archive someone s
 
 ## Build and launch
 
-For a packaged build, [choose and verify the Desktop ZIP for your system](../release-candidates.md#choose-a-download).
+[Choose and verify your download](../release-candidates.md#choose-a-download) before installing it. The [installer guide](../release-candidates.md#install-update-or-remove-desktop) covers the macOS disk image, Windows Setup, Debian, Fedora and Arch packages, including Omarchy. The CLI has its own ZIP. Releases through v0.1.3 have portable ZIPs only.
 
 From a checkout of the repository, install Rust through rustup and a native C/C++ toolchain for AWS-LC. Run this from the repository root. Cargo uses the project's pinned Rust version.
 
@@ -16,7 +16,7 @@ On Linux the app uses X11 or Wayland with Vulkan. File dialogs use the desktop p
 
 For a Linux ZIP, keep the extracted executable in a folder you control and run `./mooseoft-desktop`. The first graphical launch registers **Mooseoft Encrypter** in your applications menu so GNOME can show its dock icon. The launcher points to that executable. An existing user or system launcher takes precedence.
 
-To move the app, remove the generated `applications/com.mooseoft.encrypter.desktop` and launch the executable from its new folder. To uninstall, remove the executable, the generated launcher and `icons/hicolor/256x256/apps/com.mooseoft.encrypter.png`. Both desktop files are relative to `$XDG_DATA_HOME`, which defaults to `~/.local/share`. These files are separate from your identity folder.
+To move a portable copy or switch to a Linux package, remove only the ZIP-generated `applications/com.mooseoft.encrypter.desktop` if it still points at your old executable. For another portable copy, launch the executable from its new folder. To uninstall a portable copy, remove the executable, the generated launcher and `icons/hicolor/256x256/apps/com.mooseoft.encrypter.png`. Both desktop files are relative to `$XDG_DATA_HOME`, which defaults to `~/.local/share`. These files are separate from your identity folder.
 
 On macOS you can also build a local Finder app with **Open With** support for `.moose` files. The bundle includes the project, font, and icon licenses in `Contents/Resources`.
 

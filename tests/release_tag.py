@@ -129,9 +129,13 @@ def finish(release_id, tag, sha, number, hashes):
         "tag_name": tag, "target_commitish": sha,
         "draft": True, "name": f"Mooseoft Encrypter {tag}",
         "body": f"Build {number} from `{sha}` passed all native package audits. "
-                "Verified the downloaded ZIPs against provenance.jsonl and rejected altered "
+                "Verified the downloaded ZIPs and installers against provenance.jsonl and rejected altered "
                 "copies and an incorrect workflow identity. See release-manifest.json.\n\n"
                 "Choose aarch64 for ARM64 or x86_64 for x86-64. macOS requires Apple Silicon.\n\n"
+                "Install Desktop from the .dmg on macOS, Setup.exe on Windows or the .deb, "
+                ".rpm or Arch Linux .pkg.tar.zst on Linux. Portable ZIPs include separate CLI "
+                "and Desktop downloads. [Installation and verification]"
+                f"(https://github.com/ricn/encrypter/blob/{sha}/docs/release-candidates.md).\n\n"
                 "Both Linux architectures require glibc 2.39 or newer (Ubuntu 24.04 LTS). "
                 "Desktop also needs X11 or Wayland and Vulkan.\n\n"
                 "Keep a separate backup and test recovery. Publisher signing is pending.",

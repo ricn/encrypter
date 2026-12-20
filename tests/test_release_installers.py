@@ -1,0 +1,91 @@
+"""Offline release checks. Native installer transactions run in the candidate jobs."""
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import release_candidate as rc
+import release_provenance as proof
+import release_installers as installers
+
+
+class InstallerTests(unittest.TestCase):
+    def test_exact_installer_matrix_including_both_arch_targets(self):
+        downloads = set()
+        for target in rc.TARGETS:
+            names = proof.names("v1.2.3-rc.1", "9.2", target)
+            stem = f"mooseoft-desktop-1.2.3-rc.1-9.2-{target}"
+            if "linux" in target:
+                extensions = (".deb", ".rpm", ".pkg.tar.zst")
+            elif "windows" in target:
+                extensions = ("-Setup.exe",)
+            else:
+                extensions = (".dmg",)
+            self.assertEqual(names[3], stem + ".zip")
+            self.assertEqual(names[-1], "SHA256SUMS-" + target)
+            self.assertEqual(set(names[4:-1]), {
+                stem + ext + suffix for ext in extensions for suffix in ("", ".cdx.json")
+            })
+            downloads.update(n for n in names[:-1] if not n.endswith(".json"))
+        self.assertEqual(len(downloads), 19)
+
+    def test_linux_payload_is_system_wide_and_arch_prereleases_remain_distinct(self):
+        for cpu, arch in (("x86_64", "amd64"), ("aarch64", "arm64")):
+            for ext in (".deb", ".rpm", ".pkg.tar.zst"):
+                config = installers.linux_config(Path("payload/mooseoft-desktop"), "1.0.0-rc.2",
+                                                 cpu + "-unknown-linux-gnu", ext)
+                self.assertEqual(config["arch"], arch)
+                if ext == ".pkg.tar.zst":
+                    self.assertEqual(config["version"], "1.0.0rc.2")
+                    self.assertIn("glibc>=2.39", config["depends"])
+                paths = {f["dst"]: f["file_info"]["mode"] for f in config["contents"]}
+                self.assertEqual(paths.pop("/usr/bin/mooseoft-desktop"), 0o755)
+                self.assertEqual(len(paths), 5)
+                self.assertIn("/usr/share/applications/com.mooseoft.encrypter.desktop", paths)
+                self.assertTrue(all(path.startswith("/usr/share/") and mode == 0o644
+                                    for path, mode in paths.items()))
+                self.assertIn("xdg-desktop-portal", config["depends"])
+
+    def test_installer_check_failure_prevents_candidate_publication(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(rc, "ROOT", Path(work)), \
+             patch.object(rc.os, "chdir"), patch.dict(rc.os.environ, MOOSEOFT_BUILD_NUMBER="8.1",
+                                                       GITHUB_SHA="abc"), \
+             patch.object(rc.subprocess, "check_output", side_effect=["abc", b""]), \
+             patch.object(rc, "native_target", return_value="aarch64-apple-darwin"), \
+             patch.object(rc, "candidate", side_effect=["cli", "desktop"]), \
+             patch.object(rc, "check_installers", side_effect=ValueError("upgrade failed")):
+            with self.assertRaisesRegex(ValueError, "upgrade failed"):
+                rc.main()
+            self.assertEqual(list((rc.ROOT / "target/candidates").iterdir()), [])
+
+    def test_installer_sbom_binds_final_bytes_to_the_audited_executable(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            stage = folder / "stage"
+            binary = folder / rc.DESKTOP
+            binary.write_bytes(b"audited")
+            target = "aarch64-unknown-linux-gnu"
+            with patch.object(rc, "build", return_value=(binary, {}, "1.2.3", [])), \
+                 patch.object(rc, "check_executable"), patch.object(rc.subprocess, "run"), \
+                 patch.object(rc.sys, "platform", "linux"), \
+                 patch.dict(rc.os.environ, MOOSEOFT_BUILD_NUMBER="9.2"), \
+                 patch.object(rc, "build_installers") as build:
+                def package(extracted, version, target, output, stem):
+                    self.assertEqual(extracted.read_bytes(), binary.read_bytes())
+                    for ext in (".deb", ".rpm", ".pkg.tar.zst"):
+                        path = output / (stem + ext)
+                        path.write_bytes(b"final" + ext.encode())
+                        yield path, []
+                build.side_effect = package
+                rc.candidate(rc.DESKTOP, target, "abc", stage, folder)
+            for ext in (".deb", ".rpm", ".pkg.tar.zst"):
+                path = folder / f"mooseoft-desktop-1.2.3-9.2-{target}{ext}"
+                doc = json.loads(path.with_name(path.name + ".cdx.json").read_bytes())
+                self.assertEqual(doc["metadata"]["component"]["hashes"], rc.file_component(path)["hashes"])
+                self.assertIn(rc.file_component(binary), doc["components"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -13,7 +13,7 @@ The desktop app and CLI run on macOS, Windows, and Linux. They share the same lo
 
 **Project status.** This is a pre-release build. Keep a separate backup and [test recovery](docs/guides/recovery.md) before relying on an archive as your only copy. [Security policy](SECURITY.md)
 
-**Downloads.** [Choose the CLI or Desktop ZIP for your operating system and CPU](docs/release-candidates.md#choose-a-download), then [verify the download](docs/release-candidates.md#verify-a-download-before-opening-it) before you run it.
+**Downloads.** [Choose a Desktop installer or a portable CLI or Desktop ZIP](docs/release-candidates.md#choose-a-download), then [verify the download](docs/release-candidates.md#verify-a-download-before-opening-it) before you run it.
 
 **[Run your own security audit](docs/audits/README.md#reviewer-instructions)** and **[contribute a report](docs/audits/README.md#contribute-a-review)**, even if you find no issues. Include the commit you reviewed, the checks you ran, and what you left untested so others can repeat and build on your work. [Report suspected vulnerabilities privately](SECURITY.md#reporting-a-vulnerability).
 

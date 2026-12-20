@@ -28,12 +28,18 @@ class ProvenanceTests(unittest.TestCase):
         self.hashes = {}
         for target in proof.TARGETS:
             names = proof.names(TAG, NUMBER, target)
-            for i in (0, 2):
+            for i in range(0, len(names) - 1, 2):
                 archive = self.folder / names[i + 1]
                 client = DESKTOP if i else "mooseoft"
-                with ZipFile(archive, "x") as package:
-                    package.writestr(executable_name(client, target), executable_header(target))
-                document = sbom(archive, archive, TAG[1:], target, SHA, [])
+                binary = self.folder / Path(executable_name(client, target)).name
+                binary.write_bytes(executable_header(target))
+                if i < 4:
+                    with ZipFile(archive, "x") as package:
+                        package.write(binary, executable_name(client, target))
+                else:
+                    archive.write_bytes(b"synthetic installer")
+                document = sbom(archive, binary, TAG[1:], target, SHA, [])
+                binary.unlink()
                 (self.folder / names[i]).write_text(json.dumps(document))
             sums = "".join(f"{digest(self.folder / n)}  {n}\n" for n in sorted(names[:-1]))
             (self.folder / names[-1]).write_text(sums)
@@ -56,7 +62,7 @@ class ProvenanceTests(unittest.TestCase):
 
     def test_exact_final_assets_and_deterministic_manifest_are_attested(self):
         hashes = self.manifest()
-        self.assertEqual(len(hashes), 26)
+        self.assertEqual(len(hashes), 44)
         manifest = self.folder / "release-manifest.json"
         self.assertEqual(hashes, {**self.hashes, manifest.name: digest(manifest)})
         self.assertEqual(json.loads(manifest.read_bytes())["assets"], self.hashes)
@@ -128,6 +134,40 @@ class ProvenanceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SBOM"):
             proof.check_downloads(self.folder, TAG, SHA, NUMBER)
 
+    def test_absent_installer_or_inventory_blocks_attestation(self):
+        target = "aarch64-unknown-linux-gnu"
+        for name in proof.names(TAG, NUMBER, target)[4:-1]:
+            with self.subTest(name=name), patch.dict(self.outputs):
+                assets = json.loads(self.outputs[target])
+                del assets[name]
+                self.outputs[target] = json.dumps(assets)
+                with self.assertRaisesRegex(ValueError, "build assets"):
+                    self.manifest()
+
+    def test_installer_inventory_must_describe_final_file_and_same_desktop(self):
+        inventory = next(self.folder.glob("*.pkg.tar.zst.cdx.json"))
+        for section in ("metadata", "components"):
+            doc = json.loads(inventory.read_bytes())
+            element = doc["metadata"]["component"] if section == "metadata" else doc["components"][0]
+            element["hashes"][0]["content"] = "0" * 64
+            original = inventory.read_bytes()
+            inventory.write_text(json.dumps(doc))
+            with self.assertRaisesRegex(ValueError, "SBOM"):
+                proof.check_downloads(self.folder, TAG, SHA, NUMBER)
+            inventory.write_bytes(original)
+
+    def test_inventories_cannot_agree_on_a_different_executable(self):
+        names = proof.names(TAG, NUMBER, "aarch64-apple-darwin")
+        for index in (2, 4):
+            path = self.folder / names[index]
+            doc = json.loads(path.read_bytes())
+            doc["components"][0]["hashes"][0]["content"] = "0" * 64
+            path.write_text(json.dumps(doc))
+        sums = "".join(f"{digest(self.folder / n)}  {n}\n" for n in sorted(names[:-1]))
+        (self.folder / names[-1]).write_text(sums)
+        with self.assertRaisesRegex(ValueError, "executable"):
+            proof.check_downloads(self.folder, TAG, SHA, NUMBER)
+
     def test_invalid_checksums_fail(self):
         next(self.folder.glob("SHA256SUMS-*")).write_text("")
         with self.assertRaisesRegex(ValueError, "checksums"):
@@ -165,17 +205,17 @@ class ProvenanceTests(unittest.TestCase):
 
         with patch.object(proof, "download", side_effect=download), \
              patch.object(proof, "verified_bundle", return_value={"example": 1}), \
-             patch.object(proof, "verify_zip") as verify_zip, patch.object(subprocess, "run"), \
+             patch.object(proof, "verify_package") as verify_package, patch.object(subprocess, "run"), \
              patch.object(release_tag, "require_draft", side_effect=lambda *a: {"assets": metadata()}), \
              patch.object(release_tag, "check_remote"):
             with patch.object(release_tag, "api", side_effect=upload):
                 release_tag.review(42, TAG, SHA, NUMBER, self.outputs)
-            self.assertEqual(len(stored), 27)
-            self.assertEqual(verify_zip.call_count, 10)
+            self.assertEqual(len(stored), 45)
+            self.assertEqual(verify_package.call_count, 19)
             release = {"draft": False, "tag_name": TAG, "assets": metadata()}
             with patch.object(release_tag, "api", return_value=release) as get:
                 release_tag.verify_published(42, TAG, SHA)
-                self.assertEqual(verify_zip.call_count, 20)
+                self.assertEqual(verify_package.call_count, 38)
                 get.assert_called_once_with("releases/42")
                 stored[proof.BUNDLE] = b'{"replaced":true}'
                 release["assets"] = metadata()
@@ -225,13 +265,13 @@ class ProvenanceTests(unittest.TestCase):
             return subprocess.CompletedProcess(args, int(changed or wrong_identity))
 
         with patch.object(subprocess, "run", side_effect=run) as verify, patch("builtins.print"):
-            proof.verify_zip(archive, TAG, SHA)
+            proof.verify_package(archive, TAG, SHA)
             self.assertEqual(verify.call_count, 3)
         self.assertEqual(digest(archive), before)
         for status in (0, 1, 2):
             with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], status)), \
                  self.assertRaises(ValueError):
-                proof.verify_zip(archive, TAG, SHA)
+                proof.verify_package(archive, TAG, SHA)
 
 
 if __name__ == "__main__":

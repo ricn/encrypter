@@ -82,7 +82,7 @@ class TagTests(unittest.TestCase):
                    "aarch64-pc-windows-msvc", "aarch64-unknown-linux-gnu"]
         assets = [{"name": name, "state": "uploaded", "digest": "sha256:" + SHA256}
                   for t in targets for name in tag.names(TAG, "7.1", t)]
-        self.assertEqual(len({a["name"] for a in assets}), 25)
+        self.assertEqual(len({a["name"] for a in assets}), 43)
         updated = {"draft": True, "tag_name": TAG}
         expected = {a["name"]: SHA256 for a in assets}
         with patch.object(tag, "require_draft", return_value={"assets": assets}), \
@@ -96,7 +96,8 @@ class TagTests(unittest.TestCase):
             self.assertIs(api.call_args.kwargs["body"]["draft"], True)
             self.assertEqual(api.call_args.kwargs["body"].get("tag_name"), TAG)
             notes = api.call_args.kwargs["body"]["body"]
-            for requirement in ("Ubuntu 24.04", "glibc 2.39", "Vulkan", "ARM64", "x86-64"):
+            for requirement in ("Ubuntu 24.04", "glibc 2.39", "Vulkan", "ARM64", "x86-64",
+                                "Setup.exe", ".dmg", ".deb", ".rpm", ".pkg.tar.zst"):
                 self.assertIn(requirement, notes)
             self.assertNotIn("disposable data", notes)
             self.assertEqual(api.call_args.kwargs["method"], "PATCH")
