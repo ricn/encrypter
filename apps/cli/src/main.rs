@@ -632,6 +632,10 @@ fn main() -> ExitCode {
     } else {
         run(Cli::parse())
     };
+    finish(result)
+}
+
+fn finish(result: Result<()>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

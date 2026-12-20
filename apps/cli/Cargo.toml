@@ -15,4 +15,5 @@ rpassword.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+mooseoft-app = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

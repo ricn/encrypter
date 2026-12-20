@@ -7,6 +7,15 @@ use std::{
 };
 
 pub fn run(args: Encrypt, profile: &Profile) -> Result<()> {
+    run_with(args, profile, terminal::unlock, &mut io::stdout().lock())
+}
+
+fn run_with(
+    args: Encrypt,
+    profile: &Profile,
+    unlock: impl FnOnce(&Profile) -> Result<app::Device>,
+    stdout: &mut dyn Write,
+) -> Result<()> {
     let first = args.inputs.first().context("choose a file or folder")?;
     let collection = if args.inputs.len() == 1 && (first == Path::new("-") || !first.is_dir()) {
         None
@@ -40,25 +49,23 @@ pub fn run(args: Encrypt, profile: &Profile) -> Result<()> {
                 "stream".to_owned()
             }
         };
-        let mut report = io::stdout().lock();
-        writeln!(report, "Signed name  {name}\nInput  {size}")?;
+        writeln!(stdout, "Signed name  {name}\nInput  {size}")?;
         for path in &args.inputs {
-            writeln!(report, "  {path:?}")?;
+            writeln!(stdout, "  {path:?}")?;
         }
-        return write_audience(&mut report, profile, &audience);
+        return write_audience(stdout, profile, &audience);
     }
 
     let out = args.out.as_deref().context("choose --out or --preview")?;
     report_company_access(profile);
-    let mut stdout = io::stdout().lock();
-    let dest = destination(out, &mut stdout);
+    let dest = destination(out, stdout);
     let audience = if let Some(tree) = &collection {
         eprintln!("{} files · {} bytes", tree.file_count(), tree.byte_length());
-        let device = terminal::unlock(profile)?;
+        let device = unlock(profile)?;
         terminal::stage("Encrypting and signing the collection…");
         profile.encrypt_collection(&device, tree, dest, name, &args.to, keep_copy)?
     } else {
-        let device = terminal::unlock(profile)?;
+        let device = unlock(profile)?;
         let input = file_input(first, Some(out), app::FileOperation::Protect)?;
         terminal::stage("Encrypting and signing the file…");
         profile.encrypt(&device, input, dest, name, &args.to, keep_copy)?
@@ -91,4 +98,50 @@ fn write_audience(
         writeln!(out, "  {}{owner}{recovery}  {id}", recipient.name)?;
     }
     Ok(out.flush()?)
+}
+
+#[test]
+fn wrapping_failure_returns_status_one_without_output() -> Result<()> {
+    use app::{Recovery, test_support};
+    use std::{fs, process::ExitCode};
+
+    let dir = tempfile::tempdir()?;
+    let profile = Profile::create(
+        &dir.path().join("home"),
+        "Sender",
+        &Recovery::derive(&app::new_phrase()?)?,
+        Some("test vault".into()),
+    )?;
+    let input = dir.path().join("letter.txt");
+    fs::write(&input, b"hello")?;
+    let archive = dir.path().join("letter.moose");
+    for slot in 0..2 {
+        for out in [&archive, Path::new("-")] {
+            let args = Encrypt {
+                inputs: vec![input.clone()],
+                out: Some(out.to_owned()),
+                preview: false,
+                to: vec![],
+                no_sender_copy: false,
+                name: None,
+            };
+            let mut stdout = Vec::new();
+            test_support::fail_wrap_at(slot);
+            let result = run_with(
+                args,
+                &profile,
+                |p| p.unlock(Some("test vault".into())),
+                &mut stdout,
+            );
+            assert!(
+                result
+                    .as_ref()
+                    .is_err_and(|e| e.is::<rand::rngs::SysError>())
+            );
+            assert_eq!(crate::finish(result), ExitCode::from(1));
+            assert!(!archive.try_exists()? && stdout.is_empty());
+            test_support::assert_stage_released();
+        }
+    }
+    Ok(())
 }

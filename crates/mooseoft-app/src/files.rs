@@ -208,10 +208,15 @@ impl Profile {
         }
         // The destination directory can be shared. Even its temporary files
         // must only receive ciphertext after the final trust check.
-        let mut stage = private_stage()?;
+        #[cfg(not(feature = "test-support"))]
+        let stage = &mut private_stage()?;
+        #[cfg(feature = "test-support")]
+        let observed = test_support::observe_stage(private_stage()?);
+        #[cfg(feature = "test-support")]
+        let stage = &mut *observed.borrow_mut();
         let recipients = protect_payload(
             input,
-            DiskWriter::new(&mut stage, Location::Temporary),
+            DiskWriter::new(&mut *stage, Location::Temporary),
             name,
             &self.card,
             device,
@@ -234,7 +239,7 @@ impl Profile {
             Destination::Directory(_) => unreachable!(),
             Destination::File(path) => {
                 Destination::File(path).write(stage.metadata()?.len(), |file| {
-                    io::copy(&mut stage, file)?;
+                    io::copy(stage, file)?;
                     Ok(())
                 })?;
             }
@@ -246,7 +251,7 @@ impl Profile {
                 stream.write_all(&first)?;
                 stream.flush()?;
                 drop(guard);
-                io::copy(&mut stage, stream)?;
+                io::copy(stage, stream)?;
                 stream.flush()?;
             }
         }
