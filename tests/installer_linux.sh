@@ -23,9 +23,15 @@ case "$1" in
   archlinux)
     upgrade="/usr/bin/pacman -U --noconfirm /input/candidate.pkg.tar.zst"
     remove="/usr/bin/pacman -R --noconfirm mooseoft-desktop"
-    pacman -Syu --noconfirm >/dev/null
-    pacman -U --noconfirm /input/previous.pkg.tar.zst >/dev/null
-    pacman -S --needed --noconfirm python xorg-server-xvfb xdotool vulkan-swrast \
+    # Docker on the hosted ARM runner rejects the downloader's Landlock
+    # rules. Keep the alpm user, syscall filter and package signature checks.
+    download=(pacman)
+    if [[ $(uname -m) == aarch64 ]]; then
+      download+=(--disable-sandbox-filesystem)
+    fi
+    "${download[@]}" -Syu --noconfirm >/dev/null
+    "${download[@]}" -U --noconfirm /input/previous.pkg.tar.zst >/dev/null
+    "${download[@]}" -S --needed --noconfirm python xorg-server-xvfb xdotool vulkan-swrast \
       ttf-dejavu dbus gnome-keyring openssl desktop-file-utils sudo >/dev/null
     ;;
   *) exit 1 ;;

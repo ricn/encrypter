@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import installer_check as lifecycle
 import release_candidate as rc
 import release_provenance as proof
 import release_installers as installers
@@ -80,6 +81,38 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(extra[0]["name"], "Inno Setup")
             script = (installers.ROOT / "tests/install-release-tools.sh").read_text()
             self.assertIn(f"innosetup-{extra[0]['version']}-x86.exe", script)
+
+    def test_both_cli_and_desktop_archives_survive_uninstall(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            installed = folder / "installed"
+            original = folder / "audited"
+            original.write_bytes(b"audited desktop")
+
+            def command(owner, operation, path, *args, **kwargs):
+                if operation == "encrypt":
+                    args[-1].write_bytes(b"CLI archive")
+                else:
+                    return (folder / "sample").read_bytes()
+
+            def encrypt(app, home, source, dest):
+                self.assertEqual(app.read_bytes(), original.read_bytes())
+                self.assertEqual(home, folder / "profile")
+                self.assertEqual(source, folder / "sample")
+                dest.write_bytes(b"Desktop archive")
+
+            def remove():
+                installed.unlink()
+                (folder / "desktop.moose").write_bytes(b"changed")
+
+            installed.write_bytes(installers.UPGRADE_MARKER)
+            with patch.object(lifecycle.sys, "platform", "win32"), patch.object(lifecycle, "enroll"), \
+                 patch.object(lifecycle, "device", return_value="same"), patch.object(lifecycle, "command"), \
+                 patch.object(lifecycle, "run", side_effect=command), \
+                 patch.object(lifecycle, "desktop_encrypt", side_effect=encrypt), \
+                 self.assertRaisesRegex(ValueError, "archive changed"):
+                lifecycle.exercise(folder, "cli", installed, {installed: original},
+                                   lambda: installed.write_bytes(original.read_bytes()), remove)
 
     def test_installer_check_failure_prevents_candidate_publication(self):
         with tempfile.TemporaryDirectory() as work, patch.object(rc, "ROOT", Path(work)), \

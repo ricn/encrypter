@@ -14,6 +14,7 @@ on:
       - 'tests/installer_*'
       - 'tests/packaged_recovery.py'
       - 'tests/recovery_terminal.py'
+      - 'tests/recovery_desktop.py'
       - 'tests/native_recovery.py'
       - 'tests/review_terminal.py'
       - 'testdata/identity/recovery-v1.json'

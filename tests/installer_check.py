@@ -13,7 +13,7 @@ import time
 from native_recovery import temporary_keychain
 from packaged_recovery import OWNER, device, enroll, prepare_windows_folder, run
 from release_candidate import BUNDLE, BUNDLE_EXECUTABLE, digest
-from release_exchange import desktop_to_cli
+from recovery_desktop import encrypt as desktop_encrypt
 from release_installers import UPGRADE_MARKER
 
 
@@ -40,20 +40,25 @@ def exercise(folder, cli, installed, files, upgrade, remove, *, vault=False):
     sample.write_bytes(os.urandom(256))
     archive = folder / "sample.moose"
     run(owner, "encrypt", sample, "--out", archive, replies=unlock)
-    saved = digest(archive)
+    saved = {archive: digest(archive)}
 
     def verify_identity():
-        check(device(owner) == before and digest(archive) == saved, "Identity or archive changed")
-        plaintext = run(owner, "decrypt", archive, "--out", "-", replies=unlock)
-        check(plaintext == sample.read_bytes(), "Cannot use the original credential")
+        check(device(owner) == before, "Identity changed")
+        for path, expected in saved.items():
+            check(digest(path) == expected, "User archive changed")
+            plaintext = run(owner, "decrypt", path, "--out", "-", replies=unlock)
+            check(plaintext == sample.read_bytes(), "Cannot use the original credential")
 
     upgrade()
     for path, original in files.items():
         check(not path.is_symlink() and digest(path) == digest(original), "Installed payload changed")
     command(installed, "--version")
-    verify_identity()
     if sys.platform in ("win32", "linux"):
-        desktop_to_cli(home, cli, installed)
+        # The Windows enrollment prompt detaches its private console. Use the
+        # recovery driver's explicit input file and run the CLI with stdin closed.
+        other = folder / "desktop.moose"
+        desktop_encrypt(installed, home, sample, other)
+        saved[other] = digest(other)
     elif not vault:
         # A hosted Mac has a graphical session. Keep the local check headless.
         with subprocess.Popen([installed, "--home", home], stdout=subprocess.DEVNULL,
@@ -64,6 +69,7 @@ def exercise(folder, cli, installed, files, upgrade, remove, *, vault=False):
             finally:
                 if app.poll() is None:
                     app.kill()
+    verify_identity()
     remove()
     check(not any(p.exists() or p.is_symlink() for p in files), "Installed files left behind")
     verify_identity()
@@ -157,5 +163,7 @@ if __name__ == "__main__":
         # Some Keychain commands include a temporary password in their arguments.
         import traceback
         frames = traceback.extract_tb(error.__traceback__)
-        lines = [str(frame.lineno) for frame in frames if frame.filename == __file__]
-        sys.exit(f"Installer check failed ({type(error).__name__}) at lines {','.join(lines)}")
+        lines = [f"{Path(frame.filename).name}:{frame.lineno}" for frame in frames
+                 if Path(frame.filename).parent == Path(__file__).parent]
+        code = getattr(error, "winerror", None) or getattr(error, "errno", None) or 0
+        sys.exit(f"Installer check failed ({type(error).__name__}, OS {code}) at {', '.join(lines)}")
