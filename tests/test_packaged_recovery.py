@@ -87,6 +87,18 @@ class RecoveryTests(unittest.TestCase):
                 drill.check_result(status, data, 3)
         drill.check_result(3, b"", 3)
 
+    def test_only_a_new_empty_windows_workspace_can_be_prepared(self):
+        folder = self.root / "work"
+        folder.mkdir()
+        with patch.object(subprocess, "run") as prepare:
+            drill.prepare_windows_folder(folder)
+            self.assertTrue(prepare.call_args.kwargs["check"])
+            self.assertEqual(prepare.call_args.kwargs["env"]["DRILL_PATH"], str(folder))
+            (folder / "existing").touch()
+            with self.assertRaises(ValueError):
+                drill.prepare_windows_folder(folder)
+            self.assertEqual(prepare.call_count, 1)
+
     def test_worker_failure_is_redacted_on_windows_and_unix(self):
         for end in (b"\r\n", b"\n"):
             result = subprocess.CompletedProcess([], 1, b"private" + end + b"drill-failure 140,9,2" + end)

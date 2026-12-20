@@ -227,11 +227,30 @@ def recover(cli, desktop, folder, transfer, password):
     require(fresh.is_file())
 
 
+def prepare_windows_folder(folder):
+    # CPython 3.13+ gives a 0700 directory an OWNER RIGHTS ACE. The profile
+    # checker requires an explicit trusted SID even on ancestor directories.
+    # Restrict only this newly allocated, empty scratch directory to its user.
+    if any(folder.iterdir()):
+        raise ValueError("Expected an empty rehearsal directory")
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", """
+        $ErrorActionPreference = 'Stop'
+        $acl = [System.Security.AccessControl.DirectorySecurity]::new()
+        $acl.SetAccessRuleProtection($true, $false)
+        $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+        $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
+            $user, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+        Set-Acl -LiteralPath $env:DRILL_PATH -AclObject $acl
+    """], env=dict(os.environ, DRILL_PATH=str(folder)), check=True, capture_output=True, timeout=30)
+
+
 def phase(action, backend, cli, desktop, transfer):
     from native_recovery import temporary_keychain
 
     with tempfile.TemporaryDirectory() as work:
         folder = Path(work)
+        if sys.platform == "win32":
+            prepare_windows_folder(folder)
         store = (temporary_keychain(folder) if backend == "native" and sys.platform == "darwin"
                  else nullcontext())
         password = secrets.token_hex(24).encode() if backend == "vault" else None
