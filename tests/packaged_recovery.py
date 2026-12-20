@@ -233,6 +233,7 @@ def prepare_windows_folder(folder):
     # Restrict only this newly allocated, empty scratch directory to its user.
     if any(folder.iterdir()):
         raise ValueError("Expected an empty rehearsal directory")
+    # Cold PowerShell startup on the hosted ARM64 image can exceed 30 seconds.
     subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", """
         $ErrorActionPreference = 'Stop'
         $acl = [System.Security.AccessControl.DirectorySecurity]::new()
@@ -241,7 +242,7 @@ def prepare_windows_folder(folder):
         $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
             $user, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
         Set-Acl -LiteralPath $env:DRILL_PATH -AclObject $acl
-    """], env=dict(os.environ, DRILL_PATH=str(folder)), check=True, capture_output=True, timeout=30)
+    """], env=dict(os.environ, DRILL_PATH=str(folder)), check=True, capture_output=True, timeout=90)
 
 
 def phase(action, backend, cli, desktop, transfer):
