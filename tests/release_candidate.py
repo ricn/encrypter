@@ -14,6 +14,7 @@ from urllib.parse import quote
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from release_exchange import exchange
+from release_installers import ENTRY, LINUX, build_installers, check_installers
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "apps/desktop/assets"
@@ -127,12 +128,16 @@ def check_inventory(client, metadata, actual, embedded):
     return components
 
 
-def digest(path):
+def stream_digest(stream):
     result = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            result.update(chunk)
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        result.update(chunk)
     return result.hexdigest()
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return stream_digest(stream)
 
 
 def file_component(path):
@@ -311,6 +316,15 @@ def check_executable(client, binary, embedded, version, number, target, revision
         check_build_details(binary, version, number, target, revision)
 
 
+def installer_components(installer):
+    if installer.name.endswith(tuple(LINUX)):
+        return [file_component(ENTRY)]
+    if installer.name.endswith("-Setup.exe"):
+        return [{"type": "application", "name": "Inno Setup", "version": "7.1.1",
+                 "description": "Windows installer and uninstaller runtime"}]
+    return []
+
+
 def candidate(client, target, revision, stage, output):
     binary, embedded, version, components = build(client, target)
     stage.mkdir()
@@ -334,8 +348,16 @@ def candidate(client, target, revision, stage, output):
             subprocess.run(["xvfb-run", "-a", "bash", "tests/launch-linux.sh", extracted],
                            env={**os.environ, "HOME": home}, check=True, timeout=60)
     components.extend(file_component(extraction / path) for path in sorted(files) if path != name)
-    document = sbom(archive, extracted, version, target, revision, components)
-    (output / f"{stem}.cdx.json").write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+
+    def inventory(package, filename, extra=()):
+        items = [*components, *extra]
+        document = sbom(package, extracted, version, target, revision, items)
+        (output / filename).write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+
+    inventory(archive, f"{stem}.cdx.json")
+    if client == DESKTOP:
+        for installer in build_installers(extracted, version, target, output, stem):
+            inventory(installer, installer.name + ".cdx.json", installer_components(installer))
     return extracted
 
 
@@ -373,6 +395,7 @@ def main(audit_only=False):
                         for client in ("mooseoft", DESKTOP)]
         if target in ("aarch64-unknown-linux-gnu", "aarch64-pc-windows-msvc"):
             exchange(cli, desktop)
+        check_installers(cli, desktop, output, target)
         checksums = "".join(f"{digest(p)}  {p.name}\n" for p in sorted(output.iterdir()))
         (output / "SHA256SUMS").write_text(checksums, encoding="ascii")
         output.rename(final)

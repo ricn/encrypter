@@ -93,6 +93,8 @@ class RecoveryTests(unittest.TestCase):
         with patch.object(subprocess, "run") as prepare:
             drill.prepare_windows_folder(folder)
             self.assertTrue(prepare.call_args.kwargs["check"])
+            self.assertGreaterEqual(prepare.call_args.kwargs["timeout"], 60)
+            self.assertTrue(prepare.call_args.kwargs["capture_output"])
             self.assertEqual(prepare.call_args.kwargs["env"]["DRILL_PATH"], str(folder))
             (folder / "existing").touch()
             with self.assertRaises(ValueError):

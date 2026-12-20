@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Mooseoft Encrypter
+Comment=Encrypt files and open signed archives
+Exec=/usr/bin/mooseoft-desktop %f
+Icon=com.mooseoft.encrypter
+StartupWMClass=com.mooseoft.encrypter
+Categories=Utility;
+Terminal=false

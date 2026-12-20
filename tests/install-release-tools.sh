@@ -33,3 +33,27 @@ cargo install --root "$tools" --locked rust-audit-info@0.5.4
 # packages. Return to a release tag once its lock passes the same checks.
 cargo install --root "$tools" --locked --git https://github.com/rustsec/rustsec \
     --rev 5e1cc17be066e5cc1381c8c0cef20f003a0a3ee3 cargo-audit
+
+# Use the same verified packaging tools on both Linux and both Windows hosts.
+case "$(python3 -c 'import sys; print(sys.platform)')" in
+    linux)
+        case "$(uname -m)" in
+            aarch64) cpu=arm64; sha=c8fbda66464c76d0dff238ac6edbca5d818c14b333a10611f7dd9a492b7cefde ;;
+            x86_64) cpu=x86_64; sha=494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15 ;;
+            *) exit 1 ;;
+        esac
+        curl -fsSL --retry 3 --max-time 120 --max-filesize 67108864 \
+            "https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Linux_${cpu}.tar.gz" \
+            -o "$work/nfpm.tar.gz"
+        verify_digest "$work/nfpm.tar.gz" "$sha"
+        tar -xzf "$work/nfpm.tar.gz" -C "$tools/bin" nfpm
+        ;;
+    win32)
+        curl -fsSL --retry 3 --max-time 120 --max-filesize 67108864 \
+            https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x86.exe \
+            -o "$work/inno.exe"
+        verify_digest "$work/inno.exe" 03446e46f5da932e408881168c01afc59cc667cb5bc927d839c5526ace5cc0d3
+        MSYS2_ARG_CONV_EXCL='*' "$work/inno.exe" /PORTABLE=1 /CURRENTUSER /VERYSILENT \
+            /NOICONS /SUPPRESSMSGBOXES /NORESTART "/DIR=$(cygpath -aw "$tools/inno")"
+        ;;
+esac
