@@ -1,6 +1,6 @@
 # Audit a release candidate
 
-The [release-candidate workflow](../.github/workflows/release-candidate.yml) packages the CLI and Desktop on Linux, macOS and Windows. The macOS signatures are ad hoc. Windows and Linux packages are unsigned. [Publisher signing](https://github.com/ricn/encrypter/issues/56) and [recovery drills](https://github.com/ricn/encrypter/issues/58) remain open.
+The [release-candidate workflow](../.github/workflows/release-candidate.yml) packages the CLI and Desktop on Linux, macOS and Windows. The macOS signatures are ad hoc. Windows and Linux packages are unsigned. [Publisher signing](https://github.com/ricn/encrypter/issues/56) remains open. [Recovery drills](#rehearse-recovery) run against published downloads.
 
 ## Choose a download
 
@@ -97,6 +97,14 @@ Use a fresh account in an ARM64 Linux session or a Windows 11 ARM64 VM. Verify b
 2. Encrypt a small synthetic file in Desktop. Run `mooseoft --home PATH decrypt sample.moose --out restored.bin` with that same profile.
 3. Compare the original with `restored.bin` using `cmp` on Linux or `fc.exe /b` on Windows. Expect identical bytes.
 4. Reverse the direction with `mooseoft --home PATH encrypt restored.bin --out return.moose`. Open it in Desktop, check the sender, save to a new path and repeat the comparison. Discard the test account and files.
+
+## Rehearse recovery
+
+After publishing, check **Actions → Packaged recovery** for the release event. Match the tag, source commit, target and both SHA-256 digests in each job summary against the verified manifest. The workflow runs on a fresh account per target. The original profiles, input files and credential session are removed before the second phase. Only the test archives, their expected content digests and the old public device code pass between phases. The second phase uses the public test words and a new vault passphrase or a fresh native store.
+
+For a repeatable comparison, **Run workflow** replays the v0.1.3 baseline on its three original targets. Pull requests changing the drill or the recovery guides run that same baseline. New publication runs include ARM64 Linux and Windows. The [security policy](../SECURITY.md#release-recovery-evidence) lists the client coverage on each system.
+
+Use the [paper recovery guide](guides/recovery.md) and [company recovery guide](guides/company-recovery.md) to reproduce a failure with a fresh test account and synthetic files. Never copy a personal profile or use real recovery words. Keep only the public build details, pass or fail and a description of the affected step. Discard the account and rerun the failing case after a fix.
 
 ## Inspect or rescan an archived download
 

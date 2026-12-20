@@ -1,6 +1,14 @@
 # Security
 
-Mooseoft Encrypter is a pre-release application for offline file encryption. Keep a separate backup and [test recovery](docs/guides/recovery.md) before relying on an archive as your only copy. The [model-assisted reviews](docs/audits/README.md#published-reviews) cover commits `96f34ef`, `a7d9a11` and `80bf463`. The protocol and application have not had an independent human security audit. [Packaged recovery drills](https://github.com/ricn/encrypter/issues/58) remain open.
+Mooseoft Encrypter is a pre-release application for offline file encryption. Keep a separate backup and [test recovery](docs/guides/recovery.md) before relying on an archive as your only copy. The [model-assisted reviews](docs/audits/README.md#published-reviews) cover commits `96f34ef`, `a7d9a11` and `80bf463`. The protocol and application have not had an independent human security audit.
+
+## Release recovery evidence
+
+The [packaged recovery workflow](.github/workflows/packaged-recovery.yml) verifies downloaded CLI and Desktop ZIPs against the release workflow, tag, source revision and attested manifest before running them. Each passing [run](https://github.com/ricn/encrypter/actions/workflows/packaged-recovery.yml) records the release commit, ZIP digests, operating systems, credential stores and client coverage. Check the release tag in the summary. Pull request and manual runs use the v0.1.3 baseline. Publication runs test the new release.
+
+The CLI exercises the portable vault and each native store on a disposable hosted account. The test removes the original profiles and starts a fresh credential session before recovering files and collections with employee and company paper. It also checks denial, cancellation, an occupied destination, interruption after enrollment and reconciliation of the replacement device.
+
+Linux exercises the packaged Desktop in both directions on a private display. A test file chooser supplies paths. Windows exercises Desktop file encryption and CLI recovery. On macOS the Desktop check covers launch with `--version` only. These automated checks do not measure usability or simulate physical disk loss. [Rehearsal instructions](docs/release-candidates.md#rehearse-recovery)
 
 ## Reporting a vulnerability
 

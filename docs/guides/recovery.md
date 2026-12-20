@@ -2,6 +2,10 @@
 
 Gather the 24 words, the public fingerprint written with them, and a surviving encrypted archive addressed to that identity. You can restore the identity without a file and recover individual archives later. If someone else has seen the words, move to a fresh identity. [Steps after exposure](#if-someone-else-has-the-words)
 
+## Test your backup
+
+Keep the original file and archive. Try recovering a sample in a separate account without the original profile or device credentials. Use a new destination and compare the recovered bytes with the original. For a folder, check every file and empty directory. Canceling at sender review should leave the destination absent.
+
 ## Open an archive with just the paper
 
 On a clean computer, choose **File desk → Decrypt**, open the archive, and select **Recovery words**. Enter one word in each numbered box, or paste all 24 into the first box. Spaces, line breaks, and the printed `v1:` prefix are accepted. Words stay hidden until you choose **Show words**.
@@ -29,7 +33,7 @@ mooseoft identity recover --name Bob --file parcel.moose --out restored.moose --
 mooseoft decrypt restored.moose --out recovered.pdf --review
 ```
 
-For identity-only recovery, omit the file options. Add `--vault` during enrollment if you want a passphrase vault. If enrollment succeeds and the file step fails, the new identity is already installed. Once the device is enrolled, use the following command to recover another archive. Open a recovered collection with `decrypt --out-dir`.
+For identity-only recovery, omit the file options. Add `--vault` during enrollment if you want a passphrase vault. If enrollment succeeds and the file step fails or is interrupted, check `mooseoft identity show` in the same profile directory. If the restored fingerprint is present, keep that device and retry only the archive step. Once the device is enrolled, use the following command to recover another archive. Open a recovered collection with `decrypt --out-dir`.
 
 ```sh
 mooseoft decrypt another.moose --recovery --archive --review --out restored-another.moose
