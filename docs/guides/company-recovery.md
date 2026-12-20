@@ -45,7 +45,7 @@ Take the test archive and the **company’s** paper words to a clean offline com
 mooseoft decrypt Project.moose --recovery --review --out-dir "Restored project"
 ```
 
-Use `--out` for one regular file. The employee’s profile and words can stay on their workstation.
+Use `--out` for one regular file. Test an archive created by each client. Compare the recovered bytes and check that nested files and empty folders are present. The employee’s profile and words can stay on their workstation. A policy signer that is separate from the designated custodian needs its own recipient role to open the archive.
 
 ## Renew or change the recovery recipient
 

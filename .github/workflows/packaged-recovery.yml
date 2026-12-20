@@ -1,0 +1,53 @@
+name: Packaged recovery
+on:
+  release:
+    types: [published]
+  pull_request:
+    paths:
+      - '.github/workflows/packaged-recovery.yml'
+      - 'tests/*packaged_recovery.py'
+      - 'tests/recovery_*.py'
+      - 'tests/native_recovery.py'
+      - 'tests/review_terminal.py'
+      - 'tests/release_*.py'
+      - 'docs/guides/recovery.md'
+      - 'docs/guides/company-recovery.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  attestations: read
+
+jobs:
+  recovery:
+    if: github.repository == 'ricn/encrypter'
+    strategy:
+      fail-fast: false
+      matrix:
+        # The published v0.1.3 baseline predates Linux and Windows ARM64.
+        os: ${{ fromJSON(github.event_name == 'release' && '["ubuntu-24.04","ubuntu-24.04-arm","macos-latest","windows-latest","windows-11-arm"]' || '["ubuntu-24.04","macos-latest","windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test release selection and failure handling offline
+        run: python3 -B tests/test_packaged_recovery.py
+      - name: Prepare isolated desktop and credential store
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus-daemon gnome-keyring openssl python3-dbus python3-gi xauth xvfb xclip xdotool mesa-vulkan-drivers fonts-dejavu-core libxkbcommon-x11-0 libx11-xcb1 libfontconfig1 libxcb-randr0 libxcb-shape0 libxcb-xfixes0 libvulkan1 libwayland-client0 libwayland-cursor0
+      - name: Verify the two ZIPs and rehearse recovery from paper
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || 'v0.1.3' }}
+          RELEASE_SHA: ${{ github.event_name == 'release' && github.sha || 'd3a1a79835c8ecfb1ac382adb7e4899924fd483d' }}
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            /usr/bin/python3 -B tests/packaged_recovery.py
+          else
+            python3 -B tests/packaged_recovery.py
+          fi
