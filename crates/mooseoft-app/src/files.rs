@@ -24,7 +24,7 @@ pub const WARN_HISTORICAL: &str = "Valid signature; historical device status unc
 
 #[derive(Debug, Error)]
 pub enum FileError {
-    #[error("this identity cannot decrypt the file")]
+    #[error("no matching key for this archive")]
     WrongKey,
     #[error("the active identity has no signed recipient or retained-sender role")]
     WrongAudience,

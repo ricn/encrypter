@@ -78,7 +78,15 @@ fn check_input(
         reader.check_archive(input()?, &device)
     } else {
         terminal::stage("Checking the encrypted file and its signature…");
-        reader.check_file(input()?)
+        reader.check_file(input()?).inspect_err(|error| {
+            if !source.recovery
+                && matches!(error.downcast_ref(), Some(app::FileError::WrongKey))
+            {
+                eprintln!(
+                    "This device could not open the archive. If you replaced your device, try `mooseoft decrypt INPUT --recovery --review` for one-time access. Add `--archive` to save an encrypted copy for daily use."
+                );
+            }
+        })
     }
 }
 

@@ -409,6 +409,61 @@ fn archive_validation_keeps_standard_input_available_for_retry(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn daily_access_failure_offers_conditional_recovery(tcx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("original.moose");
+    fs::write(
+        &input,
+        include_bytes!("../../../testdata/packages/signed-v1.moose"),
+    )
+    .unwrap();
+    let replacement = Recovery::from_paper(&format!("{}art", "abandon ".repeat(23))).unwrap();
+    let other = Recovery::derive(&core::new_phrase().unwrap()).unwrap();
+    for (name, owner) in [("Replacement", replacement), ("Unrelated", other)] {
+        let home = dir.path().join(name);
+        Profile::create(&home, name, &owner, Some("fixture vault".into())).unwrap();
+        let (view, cx) = desk(
+            tcx,
+            Launch {
+                home: Some(home),
+                file: Some(input.clone()),
+                identity: None,
+                stdout: false,
+            },
+        );
+        set_field(&view, cx, "pass", "fixture vault");
+        click(cx, "run-file");
+        cx.update(|_, cx| {
+            let v = view.read(cx);
+            assert!(v.staged.is_none() && v.screen == Screen::File(Mode::Open));
+            let message = v.error.as_deref().unwrap();
+            assert!(message.contains("This device") && message.contains("If you replaced"));
+            assert!(
+                message.contains("Recovery words") && message.contains("Recover encrypted copy")
+            );
+        });
+        assert!(!cx.did_prompt_for_new_path());
+        cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.set_error(core::FileError::WrongAudience.into(), cx);
+                assert!(!v.error.as_deref().unwrap().contains("Recovery words"));
+            })
+        });
+        cx.simulate_resize(size(px(1100.), px(1300.)));
+        cx.run_until_parked();
+        click(cx, "Recovery words");
+        paste_words(&view, cx, 0, &format!("{}vote", "zoo ".repeat(23)));
+        click(cx, "run-file");
+        cx.update(|_, cx| {
+            let v = view.read(cx);
+            let error = v.error.as_deref().unwrap();
+            assert!(error.contains("These recovery words") && !error.contains("If you replaced"));
+            assert!(v.staged.is_none());
+        });
+    }
+}
+
+#[gpui::test]
 fn signed_fixture_requires_review_and_exports_the_checked_bytes(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let paper = Recovery::from_paper(&format!("{}art", "abandon ".repeat(23))).unwrap();
