@@ -48,6 +48,39 @@ class InstallerTests(unittest.TestCase):
                                     for path, mode in paths.items()))
                 self.assertIn("xdg-desktop-portal", config["depends"])
 
+    def test_a_no_op_upgrade_cannot_pass_the_installed_file_comparison(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            desktop = folder / "extracted" / "mooseoft-desktop.exe"
+            desktop.parent.mkdir()
+            desktop.write_bytes(b"audited desktop")
+            (desktop.parent / "LICENSE").write_bytes(b"notice")
+            output = folder / "packages"
+            output.mkdir()
+            (output / "desktop-Setup.exe").touch()
+            with patch.object(installers, "package") as package, patch.object(installers.subprocess, "run"):
+                installers.check_installers(folder / "cli.exe", desktop, output, "aarch64-pc-windows-msvc")
+            previous, version, _, _, path = package.call_args.args
+            self.assertEqual(version, "0.0.0")
+            self.assertNotEqual(path.parent, output)
+            self.assertEqual(previous.name, desktop.name)
+            self.assertNotEqual(previous.read_bytes(), desktop.read_bytes())
+            self.assertEqual(desktop.read_bytes(), b"audited desktop")
+            self.assertEqual((previous.parent / "LICENSE").read_bytes(), b"notice")
+
+    def test_setup_inventory_tracks_the_pinned_runtime_and_correct_native_arch(self):
+        for cpu, arch in (("x86_64", "x64os"), ("aarch64", "arm64")):
+            with patch.object(installers.subprocess, "run") as compile_setup:
+                [path] = installers.build_installers(
+                    Path("payload/app.exe"), "1.0.0", cpu + "-pc-windows-msvc", Path("out"), "desktop")
+                self.assertIn("/DNativeArch=" + arch, compile_setup.call_args.args[0])
+            self.assertEqual(path.name, "desktop-Setup.exe")
+            extra = rc.installer_components(path)
+            self.assertEqual(len(extra), 1)
+            self.assertEqual(extra[0]["name"], "Inno Setup")
+            script = (installers.ROOT / "tests/install-release-tools.sh").read_text()
+            self.assertIn(f"innosetup-{extra[0]['version']}-x86.exe", script)
+
     def test_installer_check_failure_prevents_candidate_publication(self):
         with tempfile.TemporaryDirectory() as work, patch.object(rc, "ROOT", Path(work)), \
              patch.object(rc.os, "chdir"), patch.dict(rc.os.environ, MOOSEOFT_BUILD_NUMBER="8.1",
@@ -77,7 +110,7 @@ class InstallerTests(unittest.TestCase):
                     for ext in (".deb", ".rpm", ".pkg.tar.zst"):
                         path = output / (stem + ext)
                         path.write_bytes(b"final" + ext.encode())
-                        yield path, []
+                        yield path
                 build.side_effect = package
                 rc.candidate(rc.DESKTOP, target, "abc", stage, folder)
             for ext in (".deb", ".rpm", ".pkg.tar.zst"):
@@ -85,6 +118,7 @@ class InstallerTests(unittest.TestCase):
                 doc = json.loads(path.with_name(path.name + ".cdx.json").read_bytes())
                 self.assertEqual(doc["metadata"]["component"]["hashes"], rc.file_component(path)["hashes"])
                 self.assertIn(rc.file_component(binary), doc["components"])
+                self.assertIn(rc.file_component(installers.ENTRY), doc["components"])
 
 
 if __name__ == "__main__":

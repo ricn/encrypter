@@ -14,6 +14,7 @@ from native_recovery import temporary_keychain
 from packaged_recovery import OWNER, device, enroll, prepare_windows_folder, run
 from release_candidate import BUNDLE, BUNDLE_EXECUTABLE, digest
 from release_exchange import desktop_to_cli
+from release_installers import UPGRADE_MARKER
 
 
 def check(condition, message):
@@ -27,6 +28,8 @@ def command(*args):
 
 def exercise(folder, cli, installed, files, upgrade, remove, *, vault=False):
     """Use one profile throughout, including after the uninstaller has run."""
+    if sys.platform in ("win32", "linux"):
+        check(installed.read_bytes() == UPGRADE_MARKER, "Missing initial installation")
     home = folder / "profile"
     owner = [cli, "--home", home]
     password = secrets.token_hex(24).encode() if vault else None

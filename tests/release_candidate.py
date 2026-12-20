@@ -14,7 +14,7 @@ from urllib.parse import quote
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from release_exchange import exchange
-from release_installers import build_installers, check_installers
+from release_installers import ENTRY, LINUX, build_installers, check_installers
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "apps/desktop/assets"
@@ -316,6 +316,15 @@ def check_executable(client, binary, embedded, version, number, target, revision
         check_build_details(binary, version, number, target, revision)
 
 
+def installer_components(installer):
+    if installer.name.endswith(tuple(LINUX)):
+        return [file_component(ENTRY)]
+    if installer.name.endswith("-Setup.exe"):
+        return [{"type": "application", "name": "Inno Setup", "version": "7.1.1",
+                 "description": "Windows installer and uninstaller runtime"}]
+    return []
+
+
 def candidate(client, target, revision, stage, output):
     binary, embedded, version, components = build(client, target)
     stage.mkdir()
@@ -341,14 +350,14 @@ def candidate(client, target, revision, stage, output):
     components.extend(file_component(extraction / path) for path in sorted(files) if path != name)
 
     def inventory(package, filename, extra=()):
-        items = components + [file_component(path) for path in extra]
+        items = [*components, *extra]
         document = sbom(package, extracted, version, target, revision, items)
         (output / filename).write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
 
     inventory(archive, f"{stem}.cdx.json")
     if client == DESKTOP:
-        for installer, extra in build_installers(extracted, version, target, output, stem):
-            inventory(installer, installer.name + ".cdx.json", extra)
+        for installer in build_installers(extracted, version, target, output, stem):
+            inventory(installer, installer.name + ".cdx.json", installer_components(installer))
     return extracted
 
 

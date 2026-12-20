@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+UPGRADE_MARKER = b"Mooseoft installer upgrade fixture"
 PACKAGING = ROOT / "apps/desktop/packaging"
 ENTRY = PACKAGING / "com.mooseoft.encrypter.desktop"
 ICON = ROOT / "apps/desktop/assets/Mooseoft.png"
@@ -101,7 +102,7 @@ def build_installers(binary, version, target, output, stem):
     for ext in extensions(target):
         path = output / (stem + ext)
         package(binary, version, target, ext, path)
-        yield path, [ENTRY] if ext in LINUX else []
+        yield path
 
 
 # Pin the clean test systems. The official Arch image is x86-64 only.
@@ -114,6 +115,14 @@ IMAGES = {
 
 
 def check_installers(cli, desktop, output, target):
+    if not target.endswith("-apple-darwin"):
+        # Never ship this fixture. A successful no-op upgrade must fail the
+        # installed file comparison, even if the package manager returns zero.
+        fixture = output.parent / "previous-payload"
+        shutil.copytree(desktop.parent, fixture, ignore=shutil.ignore_patterns(desktop.name))
+        marker = fixture / desktop.name
+        marker.write_bytes(UPGRADE_MARKER)
+
     for ext in extensions(target):
         [installer] = output.glob("*" + ext)
         print("Checking install, upgrade and removal of", installer.name, flush=True)
@@ -122,10 +131,8 @@ def check_installers(cli, desktop, output, target):
                             cli, desktop, installer], check=True, timeout=240)
             continue
 
-        # A lower package version around the same binary exercises upgrade logic
-        # without downloading or trusting a different release.
         previous = output.parent / ("previous" + ext)
-        package(desktop, "0.0.0", target, ext, previous)
+        package(marker, "0.0.0", target, ext, previous)
         if ext == "-Setup.exe":
             subprocess.run([sys.executable, "-B", ROOT / "tests/installer_check.py",
                             cli, desktop, installer, previous], check=True, timeout=300)
