@@ -503,6 +503,50 @@ def check_policy_preview(binary, directory, issuer, policy, authority):
     assert subprocess.check_output(issuer + ["policy", "preview", policy]) == result.stdout
 
 
+def check_archive_retry(binary, directory, fixture):
+    folder = Path(directory) / "archive-retry"
+    cli = [binary, "--home", folder]
+    archive = fixture / "packages/signed-v1.moose"
+    missing = folder / "missing.moose"
+    copy = folder / "replacement.moose"
+    words = json.loads((fixture / "identity/recovery-v1.json").read_text())["mnemonic"].encode()
+    paper = (b"24 English recovery words: ", words)
+    password = b"fixture pass"
+    recover = ["identity", "recover", "--name", "Replacement", "--vault", "--review"]
+    enroll = cli + recover + ["--file", missing, "--out", copy]
+    folder.mkdir()
+    confirm = b"Type yes to enroll a replacement: "
+    declined = run_prompted(enroll, [paper, (confirm, b"no")], expected_status=1)
+    assert b"identity restored" not in declined.lower() and not list(folder.glob("*.profile"))
+    credentials = [
+        paper, (confirm, b"yes"), (b"Choose a vault passphrase: ", password),
+        (b"Repeat the vault passphrase: ", password),
+    ]
+    failure = run_prompted(enroll, credentials, expected_status=1)
+    assert not copy.exists() and b"open " + os.fsencode(missing) in failure
+    assert words not in failure and password not in failure
+    assert b"identity restored" in failure.lower() and b"decrypt" in failure
+    assert b"--recovery --archive --review" in failure and b"--home" in failure
+    device = cli_device_code(cli)
+    unlock = (b"Vault passphrase: ", password)
+    approve = (b"Type yes to proceed: ", b"yes")
+    run_prompted(cli + ["decrypt", archive, "--recovery", "--archive", "--review", "--out", copy],
+                 [paper, unlock, approve])
+    assert cli_device_code(cli) == device
+    plain = folder / "plain.txt"
+    run_prompted(cli + ["decrypt", copy, "--review", "--out", plain], [unlock, approve])
+    assert plain.read_bytes() == (fixture / "packages/message.txt").read_bytes()
+
+    # A readable input reaches review in the same command that enrolls the device.
+    for answer, status in [(b"no", 1), (b"yes", 0)]:
+        home = Path(directory) / f"combined-{status}"
+        saved = Path(directory) / f"combined-{status}.moose"
+        result = run_prompted([binary, "--home", home] + recover + ["--file", archive, "--out", saved],
+                              credentials + [(approve[0], answer)], expected_status=status)
+        assert saved.exists() == (status == 0)
+        assert (b"--recovery --archive --review" in result) == (status != 0)
+
+
 def check_recovery_confirmation(binary, directory, fixture):
     vector = json.loads((fixture / "identity/recovery-v1.json").read_text())
     fingerprint = vector["fingerprint"]
@@ -658,6 +702,7 @@ if __name__ == "__main__":
         check_private_prompt_cancellation(binary, home, fixture)
         check_existing_destinations(binary, Path(home))
         check_piped_reprotection(binary, home, fixture)
+        check_archive_retry(binary, home, fixture)
         check_recovery_confirmation(binary, home, fixture)
         check_company_retirement_exit_status(binary, home, fixture)
         check_collection(binary, home, fixture)
