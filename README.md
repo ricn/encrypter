@@ -11,9 +11,9 @@ Mooseoft Encrypter signs and encrypts files and folders offline. Save a private 
 
 The desktop app and CLI run on macOS, Windows, and Linux. They share the same local identities, verified contacts, and archive format. You can create an archive in one client and open it in the other.
 
-**Project status.** This is a pre-release build. Use disposable data for evaluation. [Security policy](SECURITY.md)
+**Project status.** This is a pre-release build. Keep a separate backup and [test recovery](docs/guides/recovery.md) before relying on an archive as your only copy. [Security policy](SECURITY.md)
 
-**Linux downloads.** The next x86-64 CLI and Desktop ZIPs target Ubuntu 24.04 LTS (glibc 2.39) or newer. Desktop also needs X11 or Wayland and Vulkan. The [v0.1.2 Desktop ZIP requires glibc 2.43](https://github.com/ricn/encrypter/issues/119). [Verify a download](docs/release-candidates.md#verify-a-download-before-opening-it)
+**Downloads.** [Choose the CLI or Desktop ZIP for your operating system and CPU](docs/release-candidates.md#choose-a-download), then [verify the download](docs/release-candidates.md#verify-a-download-before-opening-it) before you run it.
 
 **[Run your own security audit](docs/audits/README.md#reviewer-instructions)** and **[contribute a report](docs/audits/README.md#contribute-a-review)**, even if you find no issues. Include the commit you reviewed, the checks you ran, and what you left untested so others can repeat and build on your work. [Report suspected vulnerabilities privately](SECURITY.md#reporting-a-vulnerability).
 
@@ -48,7 +48,7 @@ Maya runs `mooseoft decrypt fieldwork.moose --review` to check Alex’s signatur
 
 **[19 December 2026 model-assisted report](docs/audits/2026-12-19-model-96f34ef.md)** · [v0.1.2 at `96f34ef`](https://github.com/ricn/encrypter/tree/96f34ef6ecf9b950911a89e152c2a8c9e809e2ce)
 
-The NemoChonk review exercised the CLI, shared crates, parsers and v1 archive exchange on Linux. Desktop coverage was limited to source review. The report records [one low-severity availability finding](docs/audits/2026-12-19-model-96f34ef.md#findings) and [the checks still needed](docs/audits/2026-12-19-model-96f34ef.md#open-questions-and-follow-up). The [audit index](docs/audits/README.md#published-reviews) also lists both earlier macOS reviews.
+The NemoChonk review exercised the CLI, shared crates, parsers and v1 archive exchange on Linux. Desktop coverage was limited to source review. The report records [one low-severity availability finding](docs/audits/2026-12-19-model-96f34ef.md#findings) and [the limits of that review](docs/audits/2026-12-19-model-96f34ef.md#open-questions-and-follow-up). The [audit index](docs/audits/README.md#published-reviews) also lists both earlier macOS reviews.
 
 ## Inside the project
 

@@ -78,10 +78,11 @@ class TagTests(unittest.TestCase):
                     self.assertEqual(api.call_args.kwargs["method"], "POST")
 
     def test_complete_set_is_left_in_draft_and_partial_sets_are_rejected(self):
-        targets = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
+        targets = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu",
+                   "aarch64-pc-windows-msvc", "aarch64-unknown-linux-gnu"]
         assets = [{"name": name, "state": "uploaded", "digest": "sha256:" + SHA256}
                   for t in targets for name in tag.names(TAG, "7.1", t)]
-        self.assertEqual(len({a["name"] for a in assets}), 15)
+        self.assertEqual(len({a["name"] for a in assets}), 25)
         updated = {"draft": True, "tag_name": TAG}
         expected = {a["name"]: SHA256 for a in assets}
         with patch.object(tag, "require_draft", return_value={"assets": assets}), \
@@ -95,8 +96,9 @@ class TagTests(unittest.TestCase):
             self.assertIs(api.call_args.kwargs["body"]["draft"], True)
             self.assertEqual(api.call_args.kwargs["body"].get("tag_name"), TAG)
             notes = api.call_args.kwargs["body"]["body"]
-            for requirement in ("Ubuntu 24.04", "glibc 2.39", "Vulkan"):
+            for requirement in ("Ubuntu 24.04", "glibc 2.39", "Vulkan", "ARM64", "x86-64"):
                 self.assertIn(requirement, notes)
+            self.assertNotIn("disposable data", notes)
             self.assertEqual(api.call_args.kwargs["method"], "PATCH")
             for change in ({"tag_name": "untagged-abc123"}, {"draft": False}):
                 api.return_value = {**updated, **change}

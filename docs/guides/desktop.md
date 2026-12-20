@@ -4,6 +4,8 @@ Use the File desk to make a signed, encrypted copy or check an archive someone s
 
 ## Build and launch
 
+For a packaged build, [choose and verify the Desktop ZIP for your system](../release-candidates.md#choose-a-download).
+
 From a checkout of the repository, install Rust through rustup and a native C/C++ toolchain for AWS-LC. Run this from the repository root. Cargo uses the project's pinned Rust version.
 
 ```sh
@@ -26,7 +28,7 @@ open "target/release/Mooseoft Encrypter.app"
 ## Try a round trip
 
 1. On first launch, choose **Create identity** and enter the name you want recipients to see. Write down the 24 numbered words and the public fingerprint, then confirm the two requested words. If an identity already exists, use the account control at the foot of the sidebar to select it.
-2. In **File desk**, drop a disposable document onto **Encrypt**, or click **Encrypt** to use the file picker. The small sample file in the repository works for this. [Sample document](../../testdata/packages/message.txt)
+2. In **File desk**, drop a sample document onto **Encrypt**, or click **Encrypt** to use the file picker. The small sample file in the repository works for this. [Sample document](../../testdata/packages/message.txt)
 3. Check **Who can decrypt this copy?**, then choose **Save encrypted copy…** and give it a new filename such as `parcel.moose`. The source document stays in place.
 4. Drop `parcel.moose` onto **Decrypt** and choose **Check file and sender**. Read the sender report, then choose **Save unencrypted copy…** and save under a new name. Open the saved file and compare it with the original.
 

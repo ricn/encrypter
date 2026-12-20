@@ -10,6 +10,8 @@ on:
       - 'apps/desktop/bundle-macos.sh'
       - 'tests/install-release-tools.sh'
       - 'tests/launch-linux.sh'
+      - 'tests/release_exchange.py'
+      - 'crates/mooseoft-app/tests/packaged_clients.rs'
       - 'tests/*release_candidate.py'
       - 'tests/*release_provenance.py'
       - 'tests/*release_tag.py'
@@ -22,13 +24,24 @@ env:
 
 jobs:
   audit:
+    name: Audit ${{ matrix.target }}
     if: github.event_name == 'pull_request'
     strategy: &platforms
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,19 +61,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libfontconfig1-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libvulkan1
           sudo apt-get install -y binutils mesa-vulkan-drivers xvfb xauth xdotool
+          sudo apt-get install -y --no-install-recommends dbus-daemon gnome-keyring
+      - &arm-host
+        name: Select native Windows ARM64 Rust
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        run: rustup set default-host aarch64-pc-windows-msvc
       - &tools
         name: Install locked audit tools
         shell: bash
         run: bash tests/install-release-tools.sh
-      - name: Audit both clients and exercise the Linux ZIPs
+      - &candidate
+        name: Package, audit and exercise both clients
         shell: bash
+        env:
+          MOOSEOFT_RELEASE_TARGET: ${{ matrix.target }}
         run: |
           export PATH="$PWD/target/release-tools/bin:$PATH"
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            python3 -B tests/release_candidate.py
-          else
-            python3 -B tests/release_candidate.py --audit-only
-          fi
+          python3 -B tests/release_candidate.py
 
   validate:
     if: >-
@@ -93,27 +110,27 @@ jobs:
         run: python3 -B tests/release_tag.py create >> "$GITHUB_OUTPUT"
 
   package:
+    name: Package ${{ matrix.target }}
     needs: draft
     strategy: *platforms
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: write
     # Each native runner reports only its own verified digests.
     outputs:
-      linux: ${{ steps.upload.outputs.linux }}
-      darwin: ${{ steps.upload.outputs.darwin }}
-      win32: ${{ steps.upload.outputs.win32 }}
+      x86_64-unknown-linux-gnu: ${{ steps.upload.outputs['x86_64-unknown-linux-gnu'] }}
+      aarch64-unknown-linux-gnu: ${{ steps.upload.outputs['aarch64-unknown-linux-gnu'] }}
+      aarch64-apple-darwin: ${{ steps.upload.outputs['aarch64-apple-darwin'] }}
+      x86_64-pc-windows-msvc: ${{ steps.upload.outputs['x86_64-pc-windows-msvc'] }}
+      aarch64-pc-windows-msvc: ${{ steps.upload.outputs['aarch64-pc-windows-msvc'] }}
     steps:
       - *checkout
       - *tests
       - *linux
+      - *arm-host
       - *tools
-      - name: Package and audit the tagged CLI and Desktop
-        shell: bash
-        run: |
-          export PATH="$PWD/target/release-tools/bin:$PATH"
-          python3 -B tests/release_candidate.py
+      - *candidate
       # Public Actions artifacts would expose the downloads before review.
       - name: Upload verified files directly to this run's draft
         id: upload
@@ -121,6 +138,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DRAFT_ID: ${{ needs.draft.outputs.id }}
+          MOOSEOFT_RELEASE_TARGET: ${{ matrix.target }}
         run: python3 -B tests/release_tag.py upload
 
   attest:
@@ -137,7 +155,7 @@ jobs:
         env:
           BUILDS: ${{ toJSON(needs.package.outputs) }}
         run: python3 -B tests/release_tag.py subjects
-      - name: Record build provenance for all three platforms
+      - name: Record build provenance for all five targets
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: subjects.sha256

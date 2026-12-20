@@ -8,10 +8,12 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import release_provenance as proof
 import release_tag
-from release_candidate import digest, sbom
+from release_candidate import DESKTOP, digest, executable_name, sbom
+from test_release_candidate import executable_header
 
 
 TAG, SHA, NUMBER = "v0.1.2", "a" * 40, "9.1"
@@ -24,25 +26,37 @@ class ProvenanceTests(unittest.TestCase):
         self.folder = Path(temp.name)
         self.outputs = {}
         self.hashes = {}
-        for platform, target in proof.TARGETS.items():
+        for target in proof.TARGETS:
             names = proof.names(TAG, NUMBER, target)
             for i in (0, 2):
                 archive = self.folder / names[i + 1]
-                archive.write_bytes(archive.name.encode())
+                client = DESKTOP if i else "mooseoft"
+                with ZipFile(archive, "x") as package:
+                    package.writestr(executable_name(client, target), executable_header(target))
                 document = sbom(archive, archive, TAG[1:], target, SHA, [])
                 (self.folder / names[i]).write_text(json.dumps(document))
             sums = "".join(f"{digest(self.folder / n)}  {n}\n" for n in sorted(names[:-1]))
             (self.folder / names[-1]).write_text(sums)
             hashes = {n: digest(self.folder / n) for n in names}
-            self.outputs[platform] = json.dumps(hashes)
+            self.outputs[target] = json.dumps(hashes)
             self.hashes.update(hashes)
 
     def manifest(self):
         return proof.build_manifest(self.folder, TAG, SHA, NUMBER, self.outputs)
 
+    def test_native_targets_are_distinct_and_all_required(self):
+        for target in ("aarch64-unknown-linux-gnu", "aarch64-pc-windows-msvc"):
+            with self.subTest(target=target), patch.dict(self.outputs):
+                self.assertIn(target, self.outputs)
+                assets = json.loads(self.outputs[target])
+                del assets[proof.names(TAG, NUMBER, target)[3]]
+                self.outputs[target] = json.dumps(assets)
+                with self.assertRaises(ValueError):
+                    self.manifest()
+
     def test_exact_final_assets_and_deterministic_manifest_are_attested(self):
         hashes = self.manifest()
-        self.assertEqual(len(hashes), 16)
+        self.assertEqual(len(hashes), 26)
         manifest = self.folder / "release-manifest.json"
         self.assertEqual(hashes, {**self.hashes, manifest.name: digest(manifest)})
         self.assertEqual(json.loads(manifest.read_bytes())["assets"], self.hashes)
@@ -52,12 +66,12 @@ class ProvenanceTests(unittest.TestCase):
 
     def test_missing_platform_renamed_assets_and_checksum_injection_fail(self):
         with patch.dict(self.outputs):
-            self.outputs.pop("linux")
+            self.outputs.pop("aarch64-unknown-linux-gnu")
             with self.assertRaises(ValueError):
                 self.manifest()
-        original = json.loads(self.outputs["linux"])
+        original = json.loads(self.outputs["aarch64-unknown-linux-gnu"])
         for invalid in ({"other": SHA}, {next(iter(original)): "0" * 64 + "  extra.zip\n"}):
-            self.outputs["linux"] = json.dumps({**original, **invalid})
+            self.outputs["aarch64-unknown-linux-gnu"] = json.dumps({**original, **invalid})
             with self.assertRaises(ValueError):
                 self.manifest()
 
@@ -68,9 +82,9 @@ class ProvenanceTests(unittest.TestCase):
                    DRAFT_ID="42", GITHUB_OUTPUT=str(output_file))
         with patch.dict(os.environ, env), patch.object(release_tag, "files", return_value={}), \
              patch.object(release_tag, "upload") as upload:
-            for platform, target in proof.TARGETS.items():
-                upload.return_value = json.loads(self.outputs[platform])
-                with patch.object(release_tag.sys, "platform", platform), \
+            for target in proof.TARGETS:
+                upload.return_value = json.loads(self.outputs[target])
+                with patch.object(release_tag.sys, "platform", proof.TARGETS[target][0]), \
                      patch.object(subprocess, "check_output", return_value=target):
                     release_tag.main("upload")
             for line in output_file.read_text().splitlines():
@@ -83,6 +97,28 @@ class ProvenanceTests(unittest.TestCase):
         lines = (self.folder / "subjects.sha256").read_text().splitlines()
         self.assertEqual(lines, [f"{digest(self.folder / name)}  {name}"
                                  for name in sorted([*self.hashes, proof.MANIFEST])])
+
+    def test_matching_inventory_cannot_substitute_for_the_expected_executable(self):
+        target = "aarch64-unknown-linux-gnu"
+        names = proof.names(TAG, NUMBER, target)
+        archive = self.folder / names[1]
+        with ZipFile(archive, "w") as package:
+            package.writestr("other", executable_header(target))
+        document = sbom(archive, archive, TAG[1:], target, SHA, [])
+        (self.folder / names[0]).write_text(json.dumps(document))
+        with self.assertRaisesRegex(ValueError, "Missing or duplicate"):
+            proof.check_downloads(self.folder, TAG, SHA, NUMBER)
+
+    def test_wrong_cpu_rejected_even_when_zip_and_sbom_agree(self):
+        target = "aarch64-pc-windows-msvc"
+        names = proof.names(TAG, NUMBER, target)
+        archive = self.folder / names[3]
+        with ZipFile(archive, "w") as package:
+            package.writestr("mooseoft-desktop.exe", executable_header("x86_64-pc-windows-msvc"))
+        document = sbom(archive, archive, TAG[1:], target, SHA, [])
+        (self.folder / names[2]).write_text(json.dumps(document))
+        with self.assertRaisesRegex(ValueError, "architecture"):
+            proof.check_downloads(self.folder, TAG, SHA, NUMBER)
 
     def test_wrong_sbom_fails_even_if_uploaded(self):
         path = next(self.folder.glob("*.cdx.json"))
@@ -134,12 +170,12 @@ class ProvenanceTests(unittest.TestCase):
              patch.object(release_tag, "check_remote"):
             with patch.object(release_tag, "api", side_effect=upload):
                 release_tag.review(42, TAG, SHA, NUMBER, self.outputs)
-            self.assertEqual(len(stored), 17)
-            self.assertEqual(verify_zip.call_count, 6)
+            self.assertEqual(len(stored), 27)
+            self.assertEqual(verify_zip.call_count, 10)
             release = {"draft": False, "tag_name": TAG, "assets": metadata()}
             with patch.object(release_tag, "api", return_value=release) as get:
                 release_tag.verify_published(42, TAG, SHA)
-                self.assertEqual(verify_zip.call_count, 12)
+                self.assertEqual(verify_zip.call_count, 20)
                 get.assert_called_once_with("releases/42")
                 stored[proof.BUNDLE] = b'{"replaced":true}'
                 release["assets"] = metadata()
