@@ -74,9 +74,12 @@ def contents(path):
             for entry in path.rglob("*")}
 
 
-CATEGORIES = (b"vault passphrases differ", b"passphrase is required",
-                       b"profile directory", b"Access is denied", b"device conflict",
-                       b"operation canceled", b"stack overflow")
+CATEGORIES = (
+    b"vault passphrases differ", b"passphrase is required", b"profile directory",
+    b"Access is denied", b"device conflict", b"operation canceled", b"stack overflow",
+    b"profile ACL", b"profile owner", b"invalid component", b"open state file",
+    b"private Windows permissions", b"invalid input", b"credential", b"terminal",
+)
 
 
 def check_result(status, output, expected, errors=b""):
@@ -86,6 +89,9 @@ def check_result(status, output, expected, errors=b""):
             if marker in errors:
                 print(f"drill-category {marker.decode()}", flush=True)
                 break
+        system = re.search(rb"\(os error ([0-9]{1,8})\)", errors)
+        if system:
+            print("drill-os " + system[1].decode(), flush=True)
         print(f"drill-status {status}", flush=True)
         raise RuntimeError("Unexpected exit status or output on failure")
 
@@ -274,6 +280,8 @@ def rehearse(cli, desktop, backend):
                     # Only forward allowlisted failure details from the worker.
                     for status in re.findall(rb"^drill-status (-?[0-9]{1,10})\r?$", result.stdout, re.M):
                         print("Unexpected CLI exit status " + status.decode(), flush=True)
+                    for code in re.findall(rb"^drill-os ([0-9]{1,8})\r?$", result.stdout, re.M):
+                        print("CLI operating system error " + code.decode(), flush=True)
                     for category in CATEGORIES:
                         if b"drill-category " + category in result.stdout.splitlines():
                             print("CLI failure category " + category.decode(), flush=True)
@@ -285,6 +293,10 @@ def rehearse(cli, desktop, backend):
 def main():
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise RuntimeError("Requires a disposable hosted account")
+    if sys.platform == "win32":
+        # Use the disposable account's local application data volume. A runner
+        # can place its shared temporary directory under a writable ancestor.
+        tempfile.tempdir = str(Path(os.environ["LOCALAPPDATA"]).resolve(strict=True))
     if len(sys.argv) > 1:
         phase(*sys.argv[1:3], *map(Path, sys.argv[3:]))
         return
