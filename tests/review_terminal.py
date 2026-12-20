@@ -415,6 +415,38 @@ def cli_device_code(cli):
     return re.search(rb"(?m)^Device code  ([0-9a-f]{64})$", details)[1]
 
 
+def check_device_guidance(binary, directory, fixture):
+    archive = fixture / "packages/signed-v1.moose"
+    words = json.loads((fixture / "identity/recovery-v1.json").read_text())["mnemonic"].encode()
+    other = b"zoo " * 23 + b"vote"
+    unlock = (b"Vault passphrase: ", b"fixture pass")
+    prompt = b"24 English recovery words: "
+    for name, phrase in [("Replacement", words), ("Unrelated", other)]:
+        cli = [binary, "--home", Path(directory) / name]
+        run_prompted(cli + ["identity", "recover", "--name", name, "--vault"], [
+            (prompt, phrase), (b"Type yes to enroll a replacement: ", b"yes"),
+            (b"Choose a vault passphrase: ", unlock[1]), (b"Repeat the vault passphrase: ", unlock[1]),
+        ])
+        with tempfile.TemporaryFile() as output:
+            failure = run_prompted(cli + ["decrypt", archive, "--out", "-"], [unlock],
+                                   expected_status=3, stdout=output)
+            assert output.tell() == 0
+            assert b"this device" in failure.lower() and b"if you replaced" in failure.lower()
+            assert b"--recovery --review" in failure and b"--archive" in failure
+            assert b"this identity cannot" not in failure
+
+    # A paper mismatch and a damaged archive must not suggest replacing credentials.
+    with tempfile.TemporaryFile() as output:
+        wrong = run_prompted(cli + ["decrypt", archive, "--recovery", "--out", "-"],
+                             [(prompt, other)], expected_status=3, stdout=output)
+        local = Path(directory) / "damaged-daily.moose"
+        run_prompted(cli + ["encrypt", fixture / "packages/message.txt", "--out", local], [unlock])
+        local.write_bytes(local.read_bytes()[:-1])
+        damaged = run_prompted(cli + ["decrypt", local, "--out", "-"], [unlock],
+                               expected_status=1, stdout=output)
+        assert b"--recovery" not in wrong + damaged and output.tell() == 0
+
+
 def check_restored_signing(binary, directory, fixture):
     vector = json.loads((fixture / "identity/recovery-v1.json").read_text())
     home = [binary, "--home", Path(directory) / "restored-signing"]
@@ -501,6 +533,50 @@ def check_policy_preview(binary, directory, issuer, policy, authority):
     assert b"Company recovery  Custodian" in subprocess.check_output(show)
     policy.write_bytes(signed)
     assert subprocess.check_output(issuer + ["policy", "preview", policy]) == result.stdout
+
+
+def check_archive_retry(binary, directory, fixture):
+    folder = Path(directory) / "archive-retry"
+    cli = [binary, "--home", folder]
+    archive = fixture / "packages/signed-v1.moose"
+    missing = folder / "missing.moose"
+    copy = folder / "replacement.moose"
+    words = json.loads((fixture / "identity/recovery-v1.json").read_text())["mnemonic"].encode()
+    paper = (b"24 English recovery words: ", words)
+    password = b"fixture pass"
+    recover = ["identity", "recover", "--name", "Replacement", "--vault", "--review"]
+    enroll = cli + recover + ["--file", missing, "--out", copy]
+    folder.mkdir()
+    confirm = b"Type yes to enroll a replacement: "
+    declined = run_prompted(enroll, [paper, (confirm, b"no")], expected_status=1)
+    assert b"identity restored" not in declined.lower() and not list(folder.glob("*.profile"))
+    credentials = [
+        paper, (confirm, b"yes"), (b"Choose a vault passphrase: ", password),
+        (b"Repeat the vault passphrase: ", password),
+    ]
+    failure = run_prompted(enroll, credentials, expected_status=1)
+    assert not copy.exists() and b"open " + os.fsencode(missing) in failure
+    assert words not in failure and password not in failure
+    assert b"identity restored" in failure.lower() and b"decrypt" in failure
+    assert b"--recovery --archive --review" in failure and b"--home" in failure
+    device = cli_device_code(cli)
+    unlock = (b"Vault passphrase: ", password)
+    approve = (b"Type yes to proceed: ", b"yes")
+    run_prompted(cli + ["decrypt", archive, "--recovery", "--archive", "--review", "--out", copy],
+                 [paper, unlock, approve])
+    assert cli_device_code(cli) == device
+    plain = folder / "plain.txt"
+    run_prompted(cli + ["decrypt", copy, "--review", "--out", plain], [unlock, approve])
+    assert plain.read_bytes() == (fixture / "packages/message.txt").read_bytes()
+
+    # A readable input reaches review in the same command that enrolls the device.
+    for answer, status in [(b"no", 1), (b"yes", 0)]:
+        home = Path(directory) / f"combined-{status}"
+        saved = Path(directory) / f"combined-{status}.moose"
+        result = run_prompted([binary, "--home", home] + recover + ["--file", archive, "--out", saved],
+                              credentials + [(approve[0], answer)], expected_status=status)
+        assert saved.exists() == (status == 0)
+        assert (b"--recovery --archive --review" in result) == (status != 0)
 
 
 def check_recovery_confirmation(binary, directory, fixture):
@@ -658,8 +734,10 @@ if __name__ == "__main__":
         check_private_prompt_cancellation(binary, home, fixture)
         check_existing_destinations(binary, Path(home))
         check_piped_reprotection(binary, home, fixture)
+        check_archive_retry(binary, home, fixture)
         check_recovery_confirmation(binary, home, fixture)
         check_company_retirement_exit_status(binary, home, fixture)
         check_collection(binary, home, fixture)
         check_exposed_words(binary, home, fixture)
+        check_device_guidance(binary, home, fixture)
         check_restored_signing(binary, home, fixture)

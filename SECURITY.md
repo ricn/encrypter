@@ -1,6 +1,6 @@
 # Security
 
-Mooseoft Encrypter is a pre-release application for offline file encryption. Use disposable data when evaluating it. The [model-assisted reviews](docs/audits/README.md#published-reviews) cover commits `a7d9a11` and `80bf463`. Independent protocol review and recovery drills on packaged builds remain open.
+Mooseoft Encrypter is a pre-release application for offline file encryption. Use disposable data when evaluating it. The [model-assisted reviews](docs/audits/README.md#published-reviews) cover commits `96f34ef`, `a7d9a11` and `80bf463`. Independent protocol and application reviews and recovery drills on packaged builds remain open.
 
 ## Reporting a vulnerability
 
@@ -35,4 +35,4 @@ A signed archive binds the contents, original name, sender’s device, and inten
 
 Anyone with an identity’s 24 recovery words can authorize a replacement device and open any surviving archive addressed to its paper key. On an enrolled work profile, the company’s recovery identity can also open new archives. Keep recovery paper private and a separate backup of the ciphertext. An offline policy change or retirement cannot recall a copy someone already holds. [Paper recovery](docs/guides/recovery.md) · [Company recovery](docs/guides/company-recovery.md)
 
-For the cryptographic constructions and compatibility vectors, see the [identity](docs/formats/identity-v1.md) and [package](docs/formats/package-v1.md) specifications. The 6.3 Astra Ultra report records the [interoperability checks that ran](docs/audits/2026-12-11-6.3-astra-ultra-80bf463.md#verification) and the [checks still needed](docs/audits/2026-12-11-6.3-astra-ultra-80bf463.md#open-questions-and-follow-up).
+For the cryptographic constructions and compatibility vectors, see the [identity](docs/formats/identity-v1.md) and [package](docs/formats/package-v1.md) specifications. The NemoChonk report records the [Linux interoperability checks](docs/audits/2026-12-19-model-96f34ef.md#verification) and [remaining platform checks](docs/audits/2026-12-19-model-96f34ef.md#open-questions-and-follow-up) for v0.1.2.

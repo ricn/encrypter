@@ -78,7 +78,15 @@ fn check_input(
         reader.check_archive(input()?, &device)
     } else {
         terminal::stage("Checking the encrypted file and its signature…");
-        reader.check_file(input()?)
+        reader.check_file(input()?).inspect_err(|error| {
+            if !source.recovery
+                && matches!(error.downcast_ref(), Some(app::FileError::WrongKey))
+            {
+                eprintln!(
+                    "This device could not open the archive. If you replaced your device, try `mooseoft decrypt INPUT --recovery --review` for one-time access. Add `--archive` to save an encrypted copy for daily use."
+                );
+            }
+        })
     }
 }
 
@@ -287,13 +295,18 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
                 "Send contacts your replacement card. Have them retire the lost device and confirm this new device code independently."
             );
             if let (Some(path), Some(out)) = (file, out) {
-                let device = profile.unlock(pass)?;
-                report_company_access(&profile);
-                let reader = ReaderIdentity::recovery(owner, Some(&profile))?
-                    .with_staging_limit(staging.max_staging_bytes);
-                reader.check_archive(file_input(&path, Some(&out), app::FileOperation::Decrypt)?, &device)
-                    .and_then(|checked| save_checked(checked, &out, false, review))
-                    .context("identity restored; retry archive recovery with decrypt --recovery --archive")?;
+                let recover_archive = || {
+                    let device = profile.unlock(pass)?;
+                    report_company_access(&profile);
+                    let reader = ReaderIdentity::recovery(owner, Some(&profile))?
+                        .with_staging_limit(staging.max_staging_bytes);
+                    let input = file_input(&path, Some(&out), app::FileOperation::Decrypt)?;
+                    let checked = reader.check_archive(input, &device)?;
+                    save_checked(checked, &out, false, review)
+                };
+                recover_archive().context(
+                    "Identity restored. Keep the same profile and --home setting. Retry only the archive with `mooseoft decrypt INPUT --recovery --archive --review --out NEW_FILE`",
+                )?;
                 terminal::saved("Encrypted archive", &out);
             }
         }
@@ -632,6 +645,10 @@ fn main() -> ExitCode {
     } else {
         run(Cli::parse())
     };
+    finish(result)
+}
+
+fn finish(result: Result<()>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

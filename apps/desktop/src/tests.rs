@@ -80,6 +80,47 @@ fn recipient_checkboxes_use_the_desktop_accent(cx: &mut TestAppContext) {
     });
 }
 
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn linux_title_bar_follows_window_decorations(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (_, cx) = desk(
+        cx,
+        Launch {
+            home: Some(home.path().into()),
+            identity: None,
+            file: None,
+            stdout: false,
+        },
+    );
+    let window = cx.update(|w, _| w.window_handle());
+    cx.simulate_window_decorations_change(
+        window,
+        gpui::Decorations::Client {
+            tiling: Default::default(),
+        },
+    );
+    // The test platform reports the mode change without a compositor resize.
+    cx.simulate_resize(size(px(570.), px(440.)));
+    cx.run_until_parked();
+    let bar = element_bounds(cx, "title-bar").expect("client must draw the title bar");
+    for button in ["minimize", "maximize", "close"] {
+        assert!(bar.contains(&element_bounds(cx, button).unwrap().center()));
+    }
+
+    cx.update(|w, _| w.toggle_fullscreen());
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "title-bar").is_none());
+    cx.update(|w, _| w.toggle_fullscreen());
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "title-bar").is_some());
+
+    cx.simulate_window_decorations_change(window, gpui::Decorations::Server);
+    cx.simulate_resize(size(px(1010.), px(730.)));
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "title-bar").is_none());
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[gpui::test]
 fn desktop_startup_reconciles_legacy_enrollment(cx: &mut TestAppContext) {
@@ -409,6 +450,61 @@ fn archive_validation_keeps_standard_input_available_for_retry(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn daily_access_failure_offers_conditional_recovery(tcx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("original.moose");
+    fs::write(
+        &input,
+        include_bytes!("../../../testdata/packages/signed-v1.moose"),
+    )
+    .unwrap();
+    let replacement = Recovery::from_paper(&format!("{}art", "abandon ".repeat(23))).unwrap();
+    let other = Recovery::derive(&core::new_phrase().unwrap()).unwrap();
+    for (name, owner) in [("Replacement", replacement), ("Unrelated", other)] {
+        let home = dir.path().join(name);
+        Profile::create(&home, name, &owner, Some("fixture vault".into())).unwrap();
+        let (view, cx) = desk(
+            tcx,
+            Launch {
+                home: Some(home),
+                file: Some(input.clone()),
+                identity: None,
+                stdout: false,
+            },
+        );
+        set_field(&view, cx, "pass", "fixture vault");
+        click(cx, "run-file");
+        cx.update(|_, cx| {
+            let v = view.read(cx);
+            assert!(v.staged.is_none() && v.screen == Screen::File(Mode::Open));
+            let message = v.error.as_deref().unwrap();
+            assert!(message.contains("This device") && message.contains("If you replaced"));
+            assert!(
+                message.contains("Recovery words") && message.contains("Recover encrypted copy")
+            );
+        });
+        assert!(!cx.did_prompt_for_new_path());
+        cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.set_error(core::FileError::WrongAudience.into(), cx);
+                assert!(!v.error.as_deref().unwrap().contains("Recovery words"));
+            })
+        });
+        cx.simulate_resize(size(px(1100.), px(1300.)));
+        cx.run_until_parked();
+        click(cx, "Recovery words");
+        paste_words(&view, cx, 0, &format!("{}vote", "zoo ".repeat(23)));
+        click(cx, "run-file");
+        cx.update(|_, cx| {
+            let v = view.read(cx);
+            let error = v.error.as_deref().unwrap();
+            assert!(error.contains("These recovery words") && !error.contains("If you replaced"));
+            assert!(v.staged.is_none());
+        });
+    }
+}
+
+#[gpui::test]
 fn signed_fixture_requires_review_and_exports_the_checked_bytes(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let paper = Recovery::from_paper(&format!("{}art", "abandon ".repeat(23))).unwrap();
@@ -494,6 +590,53 @@ fn signed_fixture_requires_review_and_exports_the_checked_bytes(cx: &mut TestApp
     cx.update(|_, cx| assert!(view.read(cx).screen == Screen::Done));
 }
 
+fn check_replacement_banners(view: &Entity<Desktop>, cx: &mut VisualTestContext, input: &Path) {
+    let normal = cx.update(|_, cx| gpui_component::Theme::global(cx).font_size);
+    for selected in [false, true] {
+        if selected {
+            cx.update(|_, cx| view.update(cx, |v, cx| v.selected_file(input.to_path_buf(), cx)));
+        }
+        for font_size in [normal, normal * 1.25] {
+            cx.update(|_, cx| {
+                gpui_component::Theme::update(cx, |theme| theme.font_size = font_size)
+            });
+            for (width, height) in [(1010., 730.), (570., 440.)] {
+                cx.simulate_resize(size(px(width), px(height)));
+                cx.run_until_parked();
+                let text = element_bounds(cx, "info-text").unwrap();
+                let footer = element_bounds(cx, "run-file").unwrap();
+                assert!(
+                    text.right() < px(width),
+                    "banner overflow at {width}: {text:?}"
+                );
+                assert!(
+                    text.size.height > font_size * 1.5,
+                    "expected wrapped instructions: {text:?}"
+                );
+                assert!(text.bottom() < footer.top() && footer.bottom() <= px(height));
+            }
+        }
+    }
+    cx.update(|_, cx| {
+        gpui_component::Theme::update(cx, |theme| theme.font_size = normal);
+        view.update(cx, |v, cx| {
+            v.info = None;
+            v.set_error(
+                anyhow::anyhow!(
+                    "Check the selected archive and the destination folder before trying again. "
+                        .repeat(3)
+                ),
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    let error = element_bounds(cx, ("error-text", 0usize)).unwrap();
+    assert!(error.right() < px(570.) && error.size.height > normal * 1.5);
+    cx.simulate_resize(size(px(1010.), px(730.)));
+    cx.run_until_parked();
+}
+
 #[gpui::test]
 fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     cx: &mut TestAppContext,
@@ -526,13 +669,17 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     click(cx, "setup-next");
     click(cx, "enroll");
     cx.update(|_, cx| {
-        view.update(cx, |v, cx| {
-            assert!(v.screen == Screen::File(Mode::Archive), "{:?}", v.error);
-            assert!(v.restored.is_some());
-            v.selected_file(input, cx);
-        })
+        let v = view.read(cx);
+        assert!(v.screen == Screen::File(Mode::Archive), "{:?}", v.error);
+        assert!(v.restored.is_some());
+        assert!(
+            v.info
+                .as_deref()
+                .unwrap()
+                .ends_with("recover an archive here.")
+        );
     });
-    cx.run_until_parked();
+    check_replacement_banners(&view, cx, &input);
     let restored = dir.path().join("restored.moose");
     set_staging_limit(&view, cx, "1 MB");
     click(cx, "run-file");
@@ -1165,6 +1312,64 @@ fn desktop_opens_a_cli_collection_using_only_paper(cx: &mut TestAppContext) {
         fs::read(out.join("message.txt")).unwrap(),
         include_bytes!("../../../testdata/packages/message.txt")
     );
+}
+
+#[gpui::test]
+fn encryption_setup_error_keeps_the_file_available_for_retry(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("profile");
+    Profile::create(
+        &home,
+        "Sender",
+        &Recovery::derive(&core::new_phrase().unwrap()).unwrap(),
+        Some("test vault".into()),
+    )
+    .unwrap();
+    let input = dir.path().join("letter.txt");
+    fs::write(&input, b"hello").unwrap();
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(home),
+            file: None,
+            identity: None,
+            stdout: false,
+        },
+    );
+    cx.update(|w, cx| view.update(cx, |v, cx| v.drop_paths(&[input], w, cx)));
+    cx.run_until_parked();
+    set_field(&view, cx, "pass", "test vault");
+    let archive = dir.path().join("letter.moose");
+    for slot in 0..2 {
+        for stream in [false, true] {
+            let pipe = stream.then(std::sync::Arc::<crate::output::StdoutExport>::default);
+            cx.update(|_, cx| view.update(cx, |v, _| v.stdout = pipe.clone()));
+            core::test_support::fail_wrap_at(slot);
+            click(cx, "run-file");
+            if let Some(pipe) = pipe {
+                assert!(!pipe.complete());
+                // Even one published byte would make another attempt fail.
+                pipe.write_to(&mut Vec::new(), |_| Ok(())).unwrap();
+            } else {
+                save_to(cx, &archive);
+            }
+            assert!(!archive.try_exists().unwrap());
+            cx.update(|_, cx| {
+                let v = view.read(cx);
+                assert!(v.busy.is_none() && v.progress.is_none());
+                assert!(v.screen == Screen::File(Mode::Protect));
+                assert!(v.error.as_deref().is_some_and(|e| {
+                    e.starts_with("could not obtain secure randomness for encryption")
+                }));
+            });
+            core::test_support::assert_stage_released();
+        }
+    }
+    cx.update(|_, cx| view.update(cx, |v, _| v.stdout = None));
+    click(cx, "run-file");
+    save_to(cx, &archive);
+    assert!(archive.is_file());
+    cx.update(|_, cx| assert!(view.read(cx).screen == Screen::Done));
 }
 
 #[gpui::test]

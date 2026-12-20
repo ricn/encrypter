@@ -16,6 +16,8 @@ For a collection, use `--out-dir "Recovered folder"`. This one-time plaintext ex
 
 ## Restore daily access on a new computer
 
+A replacement has the same identity fingerprint and a new device key. If **This device** cannot open an older archive, keep the original. If the sender included your identity, try [Recovery words](#open-an-archive-with-just-the-paper) for a one-time read or recover an encrypted copy for daily use. If you already restored your identity, start at step 2.
+
 1. From the desktop identity view, choose **Recover from paper**. Enter the 24 words, compare the derived fingerprint with your paper, and enroll the new device. You can choose system storage or a passphrase vault.
 2. Recover an archive during setup or use **Advanced → Recover encrypted copy…** later. Review the sender and save to a new file. Mooseoft wraps the original signed package for the replacement device so you can open this copy with everyday credentials.
 3. Re-import and verify contacts to restore their trusted names. If this is a work profile, install the company policy before making new work archives. [Company recovery](company-recovery.md)

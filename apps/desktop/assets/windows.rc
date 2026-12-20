@@ -1,0 +1,2 @@
+// GPUI loads icon 1 for the window class. Explorer uses the first icon group.
+1 ICON "Mooseoft.ico"

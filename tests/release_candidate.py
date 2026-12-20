@@ -171,7 +171,11 @@ def native_components(versions, static):
 
 def desktop_assets(versions):
     files = [ASSETS / "dm-sans.ttf", ASSETS / "moose-mark.svg", *sorted(ASSETS.glob("icons/*.svg"))]
+    if sys.platform == "linux":
+        files.append(ASSETS / "Mooseoft.png")
     components = [file_component(path) for path in files]
+    if sys.platform == "win32":
+        components.append(file_component(ASSETS / "Mooseoft.ico"))
     for crate, name in [("gpui-kit-assets", "Lucide icons"),
                         ("gpui_platform_apple", "Metal shaders"),
                         ("gpui_renderer_wgpu", "WGSL shaders"),
@@ -244,6 +248,14 @@ def check_build_details(binary, version, number, target, revision):
 
 
 def check_executable(client, binary, embedded, version, number, target, revision):
+    if sys.platform == "linux":
+        versions = subprocess.check_output(["readelf", "--version-info", "--wide", binary], text=True)
+        required = re.findall(r"\bGLIBC_([0-9]+(?:\.[0-9]+)+)\b", versions)
+        if not required:
+            raise ValueError(f"No GLIBC requirements found for {client}")
+        for version_name in set(required):
+            if tuple(map(int, version_name.split("."))) > (2, 39):
+                raise ValueError(f"{client} requires GLIBC_{version_name} beyond Ubuntu 24.04")
     audit(binary, embedded)
     if client == DESKTOP:
         subprocess.run([binary, "--version"], check=True)
@@ -269,6 +281,10 @@ def candidate(client, target, revision, stage, output):
         signed = extraction / BUNDLE if client == DESKTOP else extracted
         subprocess.run(["codesign", "--verify", "--strict", signed], check=True)
     check_executable(client, extracted, embedded, version, number, target, revision)
+    if sys.platform == "linux" and client == DESKTOP:
+        with tempfile.TemporaryDirectory() as home:
+            subprocess.run(["xvfb-run", "-a", "bash", "tests/launch-linux.sh", extracted],
+                           env={**os.environ, "HOME": home}, check=True, timeout=60)
     components.extend(file_component(extraction / path) for path in sorted(files) if path != name)
     document = sbom(archive, extracted, version, target, revision, components)
     (output / f"{stem}.cdx.json").write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")

@@ -7,6 +7,29 @@ use gpui_component::{ActiveTheme, scroll::ScrollableElement};
 use gpui_component::{IconName, h_flex, spinner::Spinner, v_flex};
 use std::path::PathBuf;
 
+fn notification(
+    id: impl Into<ElementId>,
+    message: &str,
+    icon: IconName,
+    color: u32,
+    background: u32,
+) -> Div {
+    h_flex()
+        .gap_2()
+        .p_3()
+        .rounded_lg()
+        .bg(rgb(background))
+        .child(symbol(icon, color))
+        .child(
+            note(message.to_owned())
+                .min_w_0()
+                .flex_1()
+                .text_color(rgb(color))
+                .id(id)
+                .test_support(),
+        )
+}
+
 impl Desktop {
     pub fn nav_button(
         &self,
@@ -257,27 +280,23 @@ impl Render for Desktop {
             .py_6()
             .when(compact, |p| p.p_4())
             .gap_3();
-        for error in self.profile_error.iter().chain(&self.error) {
-            page = page.child(
-                h_flex()
-                    .gap_2()
-                    .p_3()
-                    .rounded_lg()
-                    .bg(rgb(0xffeee8))
-                    .child(symbol(IconName::TriangleAlert, RED))
-                    .child(note(error.clone()).text_color(rgb(RED))),
-            );
+        for (i, error) in self.profile_error.iter().chain(&self.error).enumerate() {
+            page = page.child(notification(
+                ("error-text", i),
+                error,
+                IconName::TriangleAlert,
+                RED,
+                0xffeee8,
+            ));
         }
         if let Some(message) = &self.info {
-            page = page.child(
-                h_flex()
-                    .gap_2()
-                    .p_3()
-                    .rounded_lg()
-                    .bg(rgb(0xedf5ed))
-                    .child(symbol(IconName::Info, GREEN))
-                    .child(note(message.clone()).text_color(rgb(GREEN))),
-            );
+            page = page.child(notification(
+                "info-text",
+                message,
+                IconName::Info,
+                GREEN,
+                0xedf5ed,
+            ));
         }
         let shell = h_flex()
             .track_focus(&self.focus)
@@ -348,6 +367,18 @@ impl Render for Desktop {
             },
         ));
         let frame = v_flex().size_full();
+        #[cfg(target_os = "linux")]
+        let frame = frame.when(
+            !w.is_fullscreen() && matches!(w.window_decorations(), Decorations::Client { .. }),
+            |f| {
+                f.child(
+                    gpui_component::TitleBar::new()
+                        .bg(rgb(CANVAS))
+                        .border_color(rgb(LINE))
+                        .child(ink(crate::WINDOW_TITLE).text_sm()),
+                )
+            },
+        );
         #[cfg(target_os = "macos")]
         let frame = frame.when(!w.is_fullscreen(), |f| {
             f.child(

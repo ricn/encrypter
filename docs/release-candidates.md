@@ -2,6 +2,10 @@
 
 The [release-candidate workflow](../.github/workflows/release-candidate.yml) packages the CLI and Desktop on Linux, macOS and Windows. **Keep the packages for testing with disposable data.** The macOS signatures are ad hoc. Windows and Linux packages are unsigned. [Publisher signing](https://github.com/ricn/encrypter/issues/56) and [recovery drills](https://github.com/ricn/encrypter/issues/58) remain open.
 
+## Linux requirements
+
+For the x86-64 CLI and Desktop ZIPs after v0.1.2, use Ubuntu 24.04 LTS or a compatible system with glibc 2.39 or newer. Check with `ldd --version`. Desktop also needs X11 or Wayland and Vulkan. The older v0.1.2 Desktop ZIP needs glibc 2.43.
+
 ## Verify a download before opening it
 
 Starting with v0.1.2, a [GitHub artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations) ties each final ZIP, its CycloneDX SBOM and its platform checksum file to the release workflow and source commit. It establishes build origin. It cannot guarantee the software is secure or establish an operating system publisher identity.
@@ -24,7 +28,7 @@ For offline verification, save `provenance.jsonl` from the release. On a trusted
 
 ## Create a draft from a version tag
 
-Pull requests changing the workflow, its scripts or the macOS bundler run offline checks, audit native builds and exercise the CLI and Desktop version commands without creating release packages. Ordinary branch pushes do not trigger packaging.
+Pull requests changing the workflow, its scripts or the macOS bundler run offline checks, audit native builds and exercise both clients. Linux builds on a fresh Ubuntu 24.04 runner, checks the glibc versions in both extracted executables, verifies the CLI build report and checks for a visible Desktop window on a private X display. Pull requests keep these ZIPs on the runner. The same checks run before a tag build uploads anything from Linux. Ordinary branch pushes do not trigger packaging.
 
 1. Set the workspace version in `Cargo.toml`, refresh `Cargo.lock` if needed and merge through the normal checks. Both clients must have the same version. Wait for the checks on the intended `main` commit to pass.
 2. As the repository owner, push one new version tag pointing at that commit. Use `v` followed by the exact Cargo version, for example `v0.1.0` or `v0.2.0-rc.1`. Creating a local tag alone does not start GitHub Actions.
@@ -50,7 +54,7 @@ A fresh runner downloads the 15 assets without executing them, checks their hash
 
 ## Keep a local set for inspection
 
-Use a clean checkout of the reviewed revision on each target OS. Install the [workspace build prerequisites](../.github/workflows/rust.yml), Git and Python 3.9 or newer. From the repository root in Bash or Git Bash, use an unused build number.
+Use a clean checkout of the reviewed revision on each target OS. Install the [workspace build prerequisites](../.github/workflows/rust.yml), Git and Python 3.9 or newer. On Ubuntu also install `binutils mesa-vulkan-drivers xvfb xauth xdotool` for the executable and window checks. From the repository root in Bash or Git Bash, use an unused build number.
 
 ```sh
 bash tests/install-release-tools.sh
