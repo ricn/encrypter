@@ -4806,7 +4806,7 @@ dependencies = [
 
 [[package]]
 name = "mooseoft"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "clap",
@@ -4819,7 +4819,7 @@ dependencies = [
 
 [[package]]
 name = "mooseoft-app"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "cargo-lock",
@@ -4841,7 +4841,7 @@ dependencies = [
 
 [[package]]
 name = "mooseoft-desktop"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4865,7 +4865,7 @@ dependencies = [
 
 [[package]]
 name = "mooseoft-file"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -4889,7 +4889,7 @@ dependencies = [
 
 [[package]]
 name = "mooseoft-identity"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -4911,7 +4911,7 @@ dependencies = [
 
 [[package]]
 name = "mooseoft-platform"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
