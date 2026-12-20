@@ -94,6 +94,13 @@ class InventoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rc.check_inventory("mooseoft-desktop", self.metadata, self.actual, self.embedded)
 
+    def test_only_linux_embeds_the_desktop_png(self):
+        for platform in ("linux", "darwin", "win32"):
+            with self.subTest(platform=platform), patch.object(rc.sys, "platform", platform):
+                assets = rc.desktop_assets({})
+                self.assertEqual("Mooseoft.png" in {item["name"] for item in assets},
+                                 platform == "linux")
+
 
 class PackageTests(unittest.TestCase):
     def setUp(self):

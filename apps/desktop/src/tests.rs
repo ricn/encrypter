@@ -80,6 +80,47 @@ fn recipient_checkboxes_use_the_desktop_accent(cx: &mut TestAppContext) {
     });
 }
 
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn linux_title_bar_follows_window_decorations(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (_, cx) = desk(
+        cx,
+        Launch {
+            home: Some(home.path().into()),
+            identity: None,
+            file: None,
+            stdout: false,
+        },
+    );
+    let window = cx.update(|w, _| w.window_handle());
+    cx.simulate_window_decorations_change(
+        window,
+        gpui::Decorations::Client {
+            tiling: Default::default(),
+        },
+    );
+    // The test platform reports the mode change without a compositor resize.
+    cx.simulate_resize(size(px(570.), px(440.)));
+    cx.run_until_parked();
+    let bar = element_bounds(cx, "title-bar").expect("client must draw the title bar");
+    for button in ["minimize", "maximize", "close"] {
+        assert!(bar.contains(&element_bounds(cx, button).unwrap().center()));
+    }
+
+    cx.update(|w, _| w.toggle_fullscreen());
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "title-bar").is_none());
+    cx.update(|w, _| w.toggle_fullscreen());
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "title-bar").is_some());
+
+    cx.simulate_window_decorations_change(window, gpui::Decorations::Server);
+    cx.simulate_resize(size(px(1010.), px(730.)));
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "title-bar").is_none());
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[gpui::test]
 fn desktop_startup_reconciles_legacy_enrollment(cx: &mut TestAppContext) {
