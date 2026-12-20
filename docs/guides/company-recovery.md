@@ -13,7 +13,9 @@ mooseoft policy issue --revision 1 --out company.policy
 mooseoft identity show
 ```
 
-By default, the same identity signs the policy and receives recovery access. To separate these duties, select a dedicated policy authority profile, import and independently verify the recovery contact on it, then add `--recipient "Company Recovery"` when issuing the policy. Only the designated recovery identity receives access by virtue of the policy. Issuance prompts for the signing authority’s words. In the desktop app, use **Advanced → Manage policy… → Issue a policy…**.
+By default, the same identity signs the policy and receives recovery access. To separate these duties, select a dedicated policy authority profile, import and independently verify the recovery contact on it, then add `--recipient "Company Recovery"` when issuing the policy. Only the designated recovery identity receives access by virtue of the policy. Issuance prompts for the signing authority’s words.
+
+In Desktop, open **Advanced → Manage policy… → Issue a policy…**. Check the signing authority’s name and fingerprint against its paper backup. Choose a recovery contact or leave the field blank to use the signing identity. Enter a positive revision and the signing authority’s 24 words in order. **Sign and save policy…** highlights a missing or misspelled word before asking where to save. Canceling the save dialog clears the words.
 
 ## Enroll a work profile
 
@@ -47,9 +49,13 @@ Use `--out` for one regular file. The employee’s profile and words can stay on
 
 ## Renew or change the recovery recipient
 
-The policy screen and `mooseoft policy show` display the recovery contact’s renewal deadline. Import a fresh card and independently reconfirm the device within 30 days. A stale, retired, missing, or conflicting external recovery contact blocks new company archives.
+Open **Advanced → Manage policy…** or run `mooseoft policy show` on each workstation. Compare the **Locally verified recovery device code** with the code the custodian gives you independently. The code identifies the device this profile will include in new archives. An offline workstation only knows the last device it verified.
 
-A replacement device under the same root and paper key uses the ordinary contact replacement procedure. To designate a different recovery identity, issue a higher revision with the same authority, distribute it, and verify the new recovery contact before installation. Enrolled profiles reject a different issuer, an older revision, and conflicting instructions at the same revision. Keep old recovery kits for archives created under earlier policies.
+Check the renewal deadline in the same view. Import a fresh card and independently reconfirm the device within 30 days. A stale, retired, missing, or conflicting external recovery contact blocks new company archives.
+
+**When the custodian replaces a device under the same identity**, keep the existing policy. Import the [replacement card](recovery.md#if-a-device-was-lost) on each workstation. Sending pauses until you independently confirm the new device code in **Contacts** or with `mooseoft contact verify "Company Recovery"`. Check policy status again. The recovery fingerprint stays the same and the device code changes. Issuing a higher policy revision alone leaves the old device selected.
+
+**To designate a different recovery identity**, issue a higher revision with the same authority, distribute it, and verify the new recovery contact before installation. Enrolled profiles reject a different issuer, an older revision, and conflicting instructions at the same revision. Keep old recovery kits for archives created under earlier policies.
 
 Enrollment lives in each local work profile. Removing the distributed policy file leaves enrollment intact. Enroll each workstation, including clean installations restored from paper. A disconnected machine learns about a change when it receives the new policy. The policy assumes trusted local storage and a trustworthy clock. Someone who controls the workstation can use another profile or software, or roll back its state. [Threat model](../threat-model.md#company-recovery)
 

@@ -452,18 +452,27 @@ fn policy_authority(explicit: Option<&str>, profile: &Profile) -> Result<String>
 fn show_policy(profile: &Profile) -> Result<()> {
     if let Some(p) = profile.company_policy() {
         println!("{}", policy_details(p));
-        if p.recipient != profile.card.fingerprint() {
-            if let Some(contact) = profile.contacts()?.by_root(&p.recipient) {
-                if let Err(e) = contact.for_encryption() {
-                    println!("Recovery contact needs attention · {e}");
-                } else {
-                    println!(
-                        "Renew card and device confirmation before {}",
-                        contact.renew_before()?
-                    );
-                }
-            } else {
-                println!("Import and verify the company recovery contact before protecting files.");
+        match profile.company_recovery_device()? {
+            app::CompanyRecoveryDevice::ThisProfile => {
+                println!(
+                    "Recovery device code (this profile)  {}",
+                    profile.card.head()
+                );
+            }
+            app::CompanyRecoveryDevice::VerifiedContact { code, renew_before } => {
+                println!("Locally verified recovery device code  {code}");
+                println!("Renew card and device confirmation before {renew_before}");
+            }
+            app::CompanyRecoveryDevice::NeedsConfirmation => {
+                println!("Recovery contact needs attention. Sending paused.");
+                println!(
+                    "Ask the custodian for the current device code over an independent channel."
+                );
+                println!("Run this command with the same --home and --identity options.");
+                println!("  mooseoft contact verify -- {}", p.recipient);
+            }
+            app::CompanyRecoveryDevice::Unavailable(error) => {
+                println!("Recovery contact needs attention · {}", error.root_cause());
             }
         }
     } else {

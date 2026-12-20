@@ -4,9 +4,18 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use gpui_component::{IconName, h_flex, v_flex};
-use mooseoft_app::{self as core, CompanyPolicy, Recovery};
+use mooseoft_app::{self as core, CompanyPolicy, CompanyRecoveryDevice, Recovery};
 use std::{fs::File, io::Write, path::PathBuf};
-use zeroize::Zeroizing;
+
+fn recovery_warning(message: &str) -> Div {
+    crate::views::notification(
+        "recovery-device-warning",
+        message,
+        IconName::TriangleAlert,
+        RED,
+        0xffeee8,
+    )
+}
 
 impl Desktop {
     pub fn policy_view(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -21,7 +30,12 @@ impl Desktop {
         );
         let mut body = v_flex().gap_4();
         if self.screen == Screen::IssuePolicy {
-            let authority = profile.card.fingerprint().to_owned();
+            let authority =
+                self.fingerprint_value("Signing authority", profile.card.fingerprint(), cx);
+            let name = &profile.card.state().name;
+            let instructions = format!(
+                "Enter the 24 words for the signing authority, {name}. The recovery contact can be someone else."
+            );
             let recipient = self.input(
                 "policy-recipient",
                 "Leave blank to use this identity",
@@ -30,18 +44,11 @@ impl Desktop {
                 cx,
             );
             let revision = self.input("revision", "1 for the first policy", false, w, cx);
-            let words = self.input(
-                "authority-words",
-                "24 words of the policy authority",
-                true,
-                w,
-                cx,
-            );
             return body.child(
                 sheet()
                     .child(illustrated_header(
                         "Issue a signed policy",
-                        "Choose the recipient for company recovery.",
+                        instructions,
                         art::RECOVERY_ART,
                         0xeee0bf,
                     ))
@@ -49,10 +56,10 @@ impl Desktop {
                         v_flex()
                             .p_4()
                             .gap_3()
-                            .child(self.fingerprint_value("Signing authority", &authority, cx))
+                            .child(authority)
                             .child(field("Recovery contact name or fingerprint", &recipient))
                             .child(field("Revision", &revision))
-                            .child(secret_field("Authority recovery words", &words)),
+                            .child(self.recovery_words(w, cx)),
                     )
                     .child(
                         sheet_footer().child(
@@ -60,34 +67,49 @@ impl Desktop {
                                 button("issue-policy", "Sign and save policy…")
                                     .icon(art::EXPORT)
                                     .primary()
-                                    .on_click(cx.listener(|v, _, w, cx| {
-                                        v.save_as("company.policy", w, cx, |v, path, w, cx| {
-                                            v.issue_policy(path, w, cx);
-                                        })
-                                    })),
+                                    .on_click(cx.listener(|v, _, w, cx| v.issue_policy(w, cx))),
                             ),
                         ),
                     ),
             );
         }
         let status = match profile.company_policy() {
-            Some(p) => v_flex().p_4().gap_2()
-                .child(ink(format!("Required recipient · {}", p.name)))
-                .child(self.fingerprint_value("Recovery identity", &p.recipient, cx))
-                .child(self.fingerprint_value("Signing authority", &p.issuer, cx))
-                .child(note(format!("Installed revision {}", p.revision)))
-                .when(p.recipient != profile.card.fingerprint(), |s| {
-                    let status = match self.people.iter().find(|person| person.id == p.recipient) {
-                        Some(person) if person.usable => person.recovery_renewal.as_ref().map(|date|
-                            format!("Renew the contact card and device confirmation before {date}.")).unwrap_or_default(),
-                        Some(person) => format!("Recovery contact · {}", person.status),
-                        None => "Import and verify the company recovery contact before encrypting files.".into(),
-                    };
-                    s.child(note(status))
-                }),
-            None => v_flex().p_4().gap_1().child(ink("Personal profile")).child(note(
-                "Install a policy to include company recovery on new signed archives.",
-            )),
+            Some(p) => {
+                let status = v_flex()
+                    .p_4()
+                    .gap_2()
+                    .child(ink(format!("Required recipient · {}", p.name)))
+                    .child(self.fingerprint_value("Recovery identity", &p.recipient, cx));
+                let status = match &self.recovery_device {
+                    Some(CompanyRecoveryDevice::ThisProfile) => status.child(self.public_value(
+                        "Recovery device code (this profile)",
+                        profile.card.head(),
+                        cx,
+                    )),
+                    Some(CompanyRecoveryDevice::VerifiedContact { code, renew_before }) => status
+                        .child(self.public_value("Locally verified recovery device code", code, cx))
+                        .child(note(format!(
+                            "Renew the contact card and device confirmation before {renew_before}."
+                        ))),
+                    Some(CompanyRecoveryDevice::NeedsConfirmation) => status.child(recovery_warning(
+                        "Sending paused. Ask the custodian for the current device code over an independent channel, then verify it in Contacts.",
+                    )),
+                    Some(CompanyRecoveryDevice::Unavailable(error)) => status.child(recovery_warning(
+                        &format!("Recovery contact needs attention · {}", error.root_cause()),
+                    )),
+                    None => status,
+                };
+                status
+                    .child(self.fingerprint_value("Signing authority", &p.issuer, cx))
+                    .child(note(format!("Installed revision {}", p.revision)))
+            }
+            None => v_flex()
+                .p_4()
+                .gap_1()
+                .child(ink("Personal profile"))
+                .child(note(
+                    "Install a policy to include company recovery on new signed archives.",
+                )),
         };
         body = body.child(sheet().child(header).child(status));
         if let Some((_, p)) = &self.pending_policy {
@@ -164,35 +186,48 @@ impl Desktop {
             ),
         )
     }
-    fn issue_policy(&mut self, path: PathBuf, w: &mut Window, cx: &mut Context<Self>) {
-        let words = Zeroizing::new(self.value("authority-words", cx));
-        self.fields.remove("authority-words");
+    fn issue_policy(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Ok(revision) = self
+            .value("revision", cx)
+            .trim()
+            .parse::<std::num::NonZeroU64>()
+        else {
+            self.set_error(anyhow::anyhow!("Enter a positive revision number."), cx);
+            return;
+        };
+        self.error = None;
+        cx.notify();
+        let Some(words) = self
+            .recovery_words(w, cx)
+            .update(cx, |entry, cx| entry.phrase(w, cx))
+        else {
+            return;
+        };
         let recipient = self.value("policy-recipient", cx);
-        let revision = self.value("revision", cx);
-        let profile = self.active_profile();
-        self.job(
-            "Signing the company policy…",
-            w,
-            cx,
-            move || {
-                let revision = revision
-                    .trim()
-                    .parse()
-                    .map_err(|_| anyhow::anyhow!("Enter a positive revision number."))?;
-                let recipient = recipient.trim();
-                let bytes = profile?.issue_company_policy(
-                    &Recovery::from_paper(&words)?,
-                    (!recipient.is_empty()).then_some(recipient),
-                    revision,
-                )?;
-                core::publish(&path, |f| Ok(f.write_all(&bytes)?))?;
-                Ok(path)
-            },
-            |v, path, w, cx| {
-                v.navigate(Screen::CompanyPolicy, w, cx);
-                v.info = Some(format!("Signed policy saved to {}", path.display()));
-            },
-        );
+        // Keep only the validated mnemonic in the callback. Cancel drops it too.
+        self.paper = None;
+        self.save_as("company.policy", w, cx, move |v, path, w, cx| {
+            let profile = v.active_profile();
+            v.job(
+                "Signing the company policy…",
+                w,
+                cx,
+                move || {
+                    let recipient = recipient.trim();
+                    let bytes = profile?.issue_company_policy(
+                        &Recovery::derive(&words)?,
+                        (!recipient.is_empty()).then_some(recipient),
+                        revision.get(),
+                    )?;
+                    core::publish(&path, |f| Ok(f.write_all(&bytes)?))?;
+                    Ok(path)
+                },
+                |v, path, w, cx| {
+                    v.navigate(Screen::CompanyPolicy, w, cx);
+                    v.info = Some(format!("Signed policy saved to {}", path.display()));
+                },
+            );
+        });
     }
 
     pub(crate) fn preview_policy(

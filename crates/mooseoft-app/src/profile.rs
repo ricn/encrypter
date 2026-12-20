@@ -67,6 +67,14 @@ impl<C> Stored<C> {
     }
 }
 
+/// Local policy status for display. Publication always resolves the recipient again.
+pub enum CompanyRecoveryDevice {
+    ThisProfile,
+    VerifiedContact { code: String, renew_before: String },
+    NeedsConfirmation,
+    Unavailable(anyhow::Error),
+}
+
 pub struct Profile {
     pub card: Card,
     company_policy: Option<CompanyPolicy>,
@@ -142,6 +150,30 @@ fn lock_profile_home(home: &Path) -> Result<File> {
 impl Profile {
     pub fn company_policy(&self) -> Option<&CompanyPolicy> {
         self.company_policy.as_ref()
+    }
+
+    pub fn company_recovery_device(&self) -> Result<CompanyRecoveryDevice> {
+        let policy = self
+            .company_policy()
+            .context("no company recovery policy installed")?;
+        let book = self.contacts()?;
+        let card = match self.resolve_company_recipient(policy, &book) {
+            Ok(card) => card,
+            Err(error) if error.is::<DeviceConfirmationRequired>() => {
+                return Ok(CompanyRecoveryDevice::NeedsConfirmation);
+            }
+            Err(error) => return Ok(CompanyRecoveryDevice::Unavailable(error)),
+        };
+        if policy.recipient == self.card.fingerprint() {
+            return Ok(CompanyRecoveryDevice::ThisProfile);
+        }
+        let contact = book
+            .by_root(&policy.recipient)
+            .context("missing recovery contact")?;
+        Ok(CompanyRecoveryDevice::VerifiedContact {
+            code: card.head().to_owned(),
+            renew_before: contact.renew_before()?,
+        })
     }
 
     pub(crate) fn self_retirement(&self) -> Result<Option<Retirement>> {

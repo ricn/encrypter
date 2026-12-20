@@ -36,6 +36,54 @@ fn recover(owner: &Recovery, bytes: &[u8]) -> Result<Vec<u8>> {
 }
 
 #[test]
+fn policy_status_resolves_the_same_device_as_new_archives() -> Result<()> {
+    let home = tempdir()?;
+    let company = owner()?;
+    let mut vault = Profile::create(home.path(), "Recovery", &company, pass())?;
+    let mut work = Profile::create(home.path(), "Work", &owner()?, pass())?;
+    let policy = company.sign_company_policy(&vault.card, 1)?;
+    vault.install_company_policy(&policy, &company.fingerprint())?;
+    assert!(matches!(
+        vault.company_recovery_device()?,
+        CompanyRecoveryDevice::ThisProfile
+    ));
+    trust(&work, &vault)?;
+    work.install_company_policy(&policy, &company.fingerprint())?;
+    let device = work.unlock(pass())?;
+    let replacement_home = tempdir()?;
+    let replacement = Profile::create_replacement(
+        replacement_home.path(),
+        "Recovery",
+        &company,
+        pass(),
+        Some(vault.card.head()),
+    )?;
+    let check = |custodian: &Profile| -> Result<()> {
+        let CompanyRecoveryDevice::VerifiedContact { code, .. } = work.company_recovery_device()?
+        else {
+            anyhow::bail!("expected a verified recovery contact")
+        };
+        assert_eq!(code, custodian.card.head());
+        let archive = protect(&work, &device, &[])?;
+        ReaderIdentity::daily(custodian, &custodian.unlock(pass())?)?.check_file(&archive[..])?;
+        Ok(())
+    };
+    check(&vault)?;
+    work.import(
+        &replacement.introduction(&replacement.unlock(pass())?)?,
+        None,
+    )?;
+    assert!(matches!(
+        work.company_recovery_device()?,
+        CompanyRecoveryDevice::NeedsConfirmation
+    ));
+    assert!(protect(&work, &device, &[]).is_err());
+    work.confirm_device("Recovery", replacement.card.head())?;
+    check(&replacement)?;
+    Ok(())
+}
+
+#[test]
 fn signed_policy_pins_authority_and_recipient_and_survives_restart() -> Result<()> {
     let home = tempdir()?;
     let admin = owner()?;
@@ -88,6 +136,10 @@ fn signed_policy_pins_authority_and_recipient_and_survives_restart() -> Result<(
         0.into();
     fs::write(&contacts_path, serde_json::to_vec(&contacts)?)?;
     let error = protect(&alice, &device, &[]).unwrap_err();
+    assert!(matches!(
+        alice.company_recovery_device()?,
+        CompanyRecoveryDevice::NeedsConfirmation
+    ));
     let confirmation = error.downcast_ref::<DeviceConfirmationRequired>().unwrap();
     assert_eq!(confirmation.alias, "Vault");
     assert_eq!(confirmation.verification_target, vault.card.fingerprint());

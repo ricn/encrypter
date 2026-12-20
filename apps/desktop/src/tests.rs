@@ -1655,6 +1655,210 @@ fn restore_never_overwrites_an_existing_vault(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn policy_status_only_shows_the_locally_verified_recovery_device(tcx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let pass = || Some("disposable vault".into());
+    let owner = Recovery::derive(&core::new_phrase().unwrap()).unwrap();
+    let old = Profile::create(&dir.path().join("old"), "Recovery", &owner, pass()).unwrap();
+    let new = Profile::create_replacement(
+        &dir.path().join("new"),
+        "Recovery",
+        &owner,
+        pass(),
+        Some(old.card.head()),
+    )
+    .unwrap();
+    let home = dir.path().join("work");
+    let mut work = Profile::create(
+        &home,
+        "Work",
+        &Recovery::derive(&core::new_phrase().unwrap()).unwrap(),
+        pass(),
+    )
+    .unwrap();
+    let card = |profile: &Profile| {
+        profile
+            .introduction(&profile.unlock(pass()).unwrap())
+            .unwrap()
+    };
+    work.import(&card(&old), None).unwrap();
+    work.confirm_device("Recovery", old.card.head()).unwrap();
+    let policy = owner.sign_company_policy(&old.card, 1).unwrap();
+    work.install_company_policy(&policy, &owner.fingerprint())
+        .unwrap();
+    let (view, cx) = desk(
+        tcx,
+        Launch {
+            home: Some(home),
+            identity: None,
+            file: None,
+            stdout: false,
+        },
+    );
+    cx.simulate_resize(size(px(900.), px(900.)));
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::CompanyPolicy, w, cx)));
+    let tick = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    };
+    let label = "Locally verified recovery device code";
+    let check = |cx: &mut VisualTestContext, expected: &str| {
+        assert!(element_bounds(cx, "recovery-device-warning").is_none());
+        click(cx, label);
+        cx.update(|_, cx| {
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some(expected)
+            );
+        });
+    };
+    tick(cx);
+    check(cx, old.card.head());
+    work.import(&card(&new), None).unwrap();
+    tick(cx);
+    assert!(element_bounds(cx, label).is_none());
+    assert!(element_bounds(cx, "recovery-device-warning").is_some());
+    work.confirm_device("Recovery", new.card.head()).unwrap();
+    tick(cx);
+    check(cx, new.card.head());
+
+    fs::remove_file(work.path().with_extension("contacts")).unwrap();
+    tick(cx);
+    assert!(element_bounds(cx, label).is_none());
+    assert!(element_bounds(cx, "recovery-device-warning").is_some());
+}
+
+#[gpui::test]
+fn policy_signing_validates_authority_words_before_saving(tcx: &mut TestAppContext) {
+    use gpui::Focusable;
+    let dir = tempfile::tempdir().unwrap();
+    let pass = || Some("disposable vault".into());
+    let words = core::new_phrase().unwrap();
+    let owner = Recovery::derive(&words).unwrap();
+    let signer = Profile::create(dir.path(), "IT", &owner, pass()).unwrap();
+    let other_words = core::new_phrase().unwrap();
+    let recipient = Profile::create(
+        dir.path(),
+        "Custodian",
+        &Recovery::derive(&other_words).unwrap(),
+        pass(),
+    )
+    .unwrap();
+    signer
+        .import(
+            &recipient
+                .introduction(&recipient.unlock(pass()).unwrap())
+                .unwrap(),
+            None,
+        )
+        .unwrap();
+    signer
+        .confirm_device("Custodian", recipient.card.head())
+        .unwrap();
+    let (view, cx) = desk(
+        tcx,
+        Launch {
+            home: Some(dir.path().into()),
+            identity: Some(owner.fingerprint()),
+            file: None,
+            stdout: false,
+        },
+    );
+    cx.simulate_resize(size(px(1000.), px(1000.)));
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::IssuePolicy, w, cx)));
+    cx.run_until_parked();
+    set_field(&view, cx, "policy-recipient", "Custodian");
+    set_field(&view, cx, "revision", "2");
+    let incomplete = words.words().take(23).collect::<Vec<_>>().join(" ");
+    let policy = dir.path().join("split.policy");
+    let empty_grid = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let v = view.read(cx);
+            let grid = v.paper.as_ref().unwrap().read(cx);
+            assert!(grid.inputs.iter().all(|input| {
+                let input = input.read(cx);
+                input.presentation().is_masked() && input.text().len() == 0
+            }));
+        });
+    };
+    empty_grid(cx);
+    paste_words(&view, cx, 0, &incomplete);
+    click(cx, "issue-policy");
+    assert!(
+        !cx.did_prompt_for_new_path(),
+        "word 24 must be supplied before choosing a destination"
+    );
+    assert!(element_bounds(cx, "recovery-word-error").is_some());
+    cx.update(|w, cx| {
+        let grid = view.read(cx).paper.as_ref().unwrap().read(cx);
+        assert!(grid.inputs[23].read(cx).focus_handle(cx).is_focused(w));
+    });
+    paste_words(&view, cx, 23, words.words().last().unwrap());
+    assert!(element_bounds(cx, "recovery-word-error").is_none());
+    set_field(&view, cx, "revision", "0");
+    click(cx, "issue-policy");
+    assert!(!cx.did_prompt_for_new_path());
+    set_field(&view, cx, "revision", "2");
+    click(cx, "issue-policy");
+    assert!(cx.did_prompt_for_new_path());
+    cx.simulate_new_path_selection(|_| None);
+    cx.run_until_parked();
+    empty_grid(cx);
+    assert!(!policy.exists());
+
+    paste_words(&view, cx, 0, &other_words.to_string());
+    click(cx, "issue-policy");
+    save_to(cx, &policy);
+    assert!(!policy.exists());
+    empty_grid(cx);
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(
+            v.error
+                .as_deref()
+                .is_some_and(|e| e.contains("must match the selected identity"))
+        );
+        assert_eq!(v.value("policy-recipient", cx), "Custodian");
+        assert_eq!(v.value("revision", cx), "2");
+    });
+
+    paste_words(&view, cx, 0, &format!("v1: {words}"));
+    click(cx, "issue-policy");
+    save_to(cx, &policy);
+    let signed =
+        core::CompanyPolicy::verify_authority(&fs::read(&policy).unwrap(), &owner.fingerprint())
+            .unwrap();
+    assert_eq!(signed.revision, 2);
+    assert_eq!(signed.recipient, recipient.card.fingerprint());
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::CompanyPolicy && v.paper.is_none());
+    });
+
+    click(cx, "issue-policy-page");
+    paste_words(&view, cx, 0, &incomplete);
+    click(cx, "nav-advanced");
+    cx.update(|_, cx| assert!(view.read(cx).paper.is_none()));
+
+    // An external profile removal must not carry the old words into another identity.
+    click(cx, "company-policy");
+    click(cx, "issue-policy-page");
+    paste_words(&view, cx, 0, &incomplete);
+    fs::remove_file(signer.path()).unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.profile().is_none());
+        assert!(v.paper.is_none());
+    });
+}
+
+#[gpui::test]
 fn offline_company_policy_cross_client_recovery(tcx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("profiles");
@@ -1691,7 +1895,7 @@ fn offline_company_policy_cross_client_recovery(tcx: &mut TestAppContext) {
     cx.simulate_resize(size(px(1000.), px(1000.)));
     cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::IssuePolicy, w, cx)));
     cx.run_until_parked();
-    set_field(&view, cx, "authority-words", &words);
+    paste_words(&view, cx, 0, &words);
     set_field(&view, cx, "revision", "1");
     click(cx, "issue-policy");
     let policy = dir.path().join("company.policy");

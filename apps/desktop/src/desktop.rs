@@ -101,6 +101,7 @@ pub struct Desktop {
     pub profile_error: Option<String>,
     pub active: Option<String>,
     pub people: Vec<Person>,
+    pub recovery_device: Option<core::CompanyRecoveryDevice>,
     pub selected_person: Option<String>,
     pub draft: Draft,
     pub fields: BTreeMap<&'static str, Entity<InputState>>,
@@ -150,6 +151,7 @@ impl Desktop {
             active,
             profiles: Default::default(),
             people: vec![],
+            recovery_device: None,
             selected_person: None,
             draft: Draft::default(),
             fields: BTreeMap::new(),
@@ -233,6 +235,7 @@ impl Desktop {
         let Some(home) = &self.home else { return };
         self.profile_error = None;
         self.people.clear();
+        self.recovery_device = None;
         self.profiles = Profile::discover(home).unwrap_or_else(|e| {
             self.profile_error = Some(format!("Couldn’t read {}. {e:#}", home.display()));
             Default::default()
@@ -249,7 +252,9 @@ impl Desktop {
             self.draft.recipients.clear();
             self.restored = None;
             self.info = None;
-            if !matches!(
+            if self.screen == Screen::IssuePolicy {
+                self.clear_fields();
+            } else if !matches!(
                 self.screen,
                 Screen::Create | Screen::Restore | Screen::Backup | Screen::Confirm
             ) {
@@ -276,6 +281,13 @@ impl Desktop {
             self.active = Some(only.card.fingerprint().into());
         }
         if let Some(p) = self.profile() {
+            if self.screen == Screen::CompanyPolicy && p.company_policy().is_some() {
+                match p.company_recovery_device() {
+                    Ok(device) => self.recovery_device = Some(device),
+                    Err(e) => self.profile_error = Some(format!("{e:#}")),
+                }
+                return;
+            }
             match Person::load(p) {
                 Ok(people) => self.people = people,
                 Err(e) => self.profile_error = Some(format!("{e:#}")),
@@ -283,11 +295,16 @@ impl Desktop {
         }
     }
 
+    fn showing_policy_status(&self) -> bool {
+        self.screen == Screen::CompanyPolicy && self.pending_policy.is_none()
+    }
+
     fn watch_profiles(w: &mut Window, cx: &mut Context<Self>) {
         cx.observe_window_activation(w, |v, w, cx| {
             if w.is_window_active()
                 && v.busy.is_none()
-                && matches!(v.screen, Screen::Identity | Screen::Home)
+                && (matches!(v.screen, Screen::Identity | Screen::Home)
+                    || v.showing_policy_status())
             {
                 v.refresh();
                 cx.notify();
@@ -323,6 +340,7 @@ impl Desktop {
                     // Keep the profile shown for an open review until its action revalidates
                     // the policy on disk. A removed active profile still invalidates the draft.
                     if !library
+                        && !v.showing_policy_status()
                         && v.profile().is_some_and(|p| {
                             snapshot
                                 .1
