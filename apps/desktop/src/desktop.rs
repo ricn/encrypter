@@ -252,7 +252,9 @@ impl Desktop {
             self.draft.recipients.clear();
             self.restored = None;
             self.info = None;
-            if !matches!(
+            if self.screen == Screen::IssuePolicy {
+                self.clear_fields();
+            } else if !matches!(
                 self.screen,
                 Screen::Create | Screen::Restore | Screen::Backup | Screen::Confirm
             ) {

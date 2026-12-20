@@ -13,7 +13,9 @@ mooseoft policy issue --revision 1 --out company.policy
 mooseoft identity show
 ```
 
-By default, the same identity signs the policy and receives recovery access. To separate these duties, select a dedicated policy authority profile, import and independently verify the recovery contact on it, then add `--recipient "Company Recovery"` when issuing the policy. Only the designated recovery identity receives access by virtue of the policy. Issuance prompts for the signing authority’s words. In the desktop app, use **Advanced → Manage policy… → Issue a policy…**.
+By default, the same identity signs the policy and receives recovery access. To separate these duties, select a dedicated policy authority profile, import and independently verify the recovery contact on it, then add `--recipient "Company Recovery"` when issuing the policy. Only the designated recovery identity receives access by virtue of the policy. Issuance prompts for the signing authority’s words.
+
+In Desktop, open **Advanced → Manage policy… → Issue a policy…**. Check the signing authority’s name and fingerprint against its paper backup. Choose a recovery contact or leave the field blank to use the signing identity. Enter a positive revision and the signing authority’s 24 words in order. **Sign and save policy…** highlights a missing or misspelled word before asking where to save. Canceling the save dialog clears the words.
 
 ## Enroll a work profile
 
