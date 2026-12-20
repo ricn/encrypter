@@ -131,6 +131,8 @@ def finish(release_id, tag, sha, number, hashes):
         "body": f"Build {number} from `{sha}` passed all three package audits. "
                 "Verified the downloaded ZIPs against provenance.jsonl and rejected altered "
                 "copies and an incorrect workflow identity. See release-manifest.json.\n\n"
+                "Linux x86-64 CLI and Desktop require glibc 2.39 or newer (Ubuntu 24.04 LTS). "
+                "Desktop also needs X11 or Wayland and Vulkan.\n\n"
                 "For evaluation with disposable data only. Publisher signing is pending.",
     })
     if not updated["draft"] or updated["tag_name"] != tag:

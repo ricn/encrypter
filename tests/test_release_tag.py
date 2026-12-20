@@ -94,6 +94,9 @@ class TagTests(unittest.TestCase):
             tag.finish(42, TAG, SHA, "7.1", expected)
             self.assertIs(api.call_args.kwargs["body"]["draft"], True)
             self.assertEqual(api.call_args.kwargs["body"].get("tag_name"), TAG)
+            notes = api.call_args.kwargs["body"]["body"]
+            for requirement in ("Ubuntu 24.04", "glibc 2.39", "Vulkan"):
+                self.assertIn(requirement, notes)
             self.assertEqual(api.call_args.kwargs["method"], "PATCH")
             for change in ({"tag_name": "untagged-abc123"}, {"draft": False}):
                 api.return_value = {**updated, **change}
