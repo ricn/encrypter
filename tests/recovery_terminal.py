@@ -48,6 +48,8 @@ def windows_prompt(command, output):
 
             @contextmanager
             def handle(name):
+                kernel.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, c.c_void_p,
+                                               w.DWORD, w.DWORD, w.HANDLE]
                 kernel.CreateFileW.restype = w.HANDLE
                 # GENERIC_READ | GENERIC_WRITE, shared read/write, OPEN_EXISTING.
                 h = w.HANDLE(kernel.CreateFileW(name, 0xC0000000, 3, None, 3, 0, None))

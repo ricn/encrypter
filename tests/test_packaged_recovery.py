@@ -87,8 +87,18 @@ class RecoveryTests(unittest.TestCase):
                 drill.check_result(status, data, 3)
         drill.check_result(3, b"", 3)
 
+    def test_worker_failure_is_redacted_on_windows_and_unix(self):
+        for end in (b"\r\n", b"\n"):
+            result = subprocess.CompletedProcess([], 1, b"private" + end + b"drill-failure 140,9,2" + end)
+            with self.subTest(end=end), patch.object(subprocess, "run", return_value=result), \
+                 patch("sys.stdout", new_callable=io.StringIO) as log, self.assertRaises(RuntimeError):
+                drill.rehearse("cli", "desktop", "vault")
+            self.assertIn("140,9,2", log.getvalue())
+            self.assertNotIn("private", log.getvalue())
+
     def test_failure_does_not_forward_subprocess_diagnostics(self):
         with patch.object(drill, "main", side_effect=ValueError("private")), \
+             patch("sys.argv", ["packaged_recovery.py"]), \
              patch("sys.stderr", new_callable=io.StringIO) as errors, self.assertRaises(SystemExit) as exc:
             drill.safe_main()
         self.assertNotIn("private", str(exc.exception) + errors.getvalue())

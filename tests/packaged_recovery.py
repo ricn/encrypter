@@ -261,8 +261,8 @@ def rehearse(cli, desktop, backend):
                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=240)
                 if result.returncode:
                     # Only allow source line numbers from the worker, never terminal output.
-                    for marker in re.findall(rb"drill-failure ([0-9,]{1,60})$", result.stdout, re.M):
-                        print("Worker failure at source lines " + marker.decode(), flush=True)
+                    for marker in re.findall(rb"drill-failure ([0-9,]{1,60})\r?$", result.stdout, re.M):
+                        print("Worker error code and source lines " + marker.decode(), flush=True)
                     raise RuntimeError("Recovery phase failed")
 
 
@@ -315,7 +315,9 @@ def safe_main():
             lines = [str(frame.lineno) for frame in traceback.extract_tb(error.__traceback__)
                      if Path(frame.filename).name in ("packaged_recovery.py", "recovery_terminal.py",
                                                       "recovery_desktop.py", "native_recovery.py")]
-            print("drill-failure " + ",".join(lines), flush=True)
+            # The first number is an OS error code when available.
+            code = getattr(error, "winerror", None) or getattr(error, "errno", None) or 0
+            print("drill-failure " + ",".join([str(code), *lines]), flush=True)
         sys.exit("Packaged recovery or cleanup failed. Diagnostics withheld.")
 
 
