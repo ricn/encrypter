@@ -2,7 +2,7 @@
 
 ## Published reviews
 
-Each model-assisted review applies to the listed commit. Independent [protocol](https://github.com/ricn/encrypter/issues/54) and [application](https://github.com/ricn/encrypter/issues/59) reviews remain open.
+Each model-assisted review applies to the listed commit. The reports describe the checks and gaps at the time of each review. For current guidance, see the [security policy](../../SECURITY.md).
 
 | Date | Scope | Reviewed commit |
 | --- | --- | --- |
@@ -11,6 +11,8 @@ Each model-assisted review applies to the listed commit. Independent [protocol](
 | [11 December 2026](2026-12-11-6.3-astra-ultra-80bf463.md) | **6.3 Astra Ultra** · Full checkout, including both clients, shared crates, format interoperability and release checks | [`80bf463`](https://github.com/ricn/encrypter/tree/80bf463a11acb02089e5d882f3f8f166171ceaac) |
 
 For the current implementation, start with the threat model and format specifications. Report suspected vulnerabilities privately. [Threat model](../threat-model.md) · [Identity format](../formats/identity-v1.md) · [Package format](../formats/package-v1.md) · [Security policy](../../SECURITY.md#reporting-a-vulnerability)
+
+The [original reports](https://github.com/ricn/encrypter/tree/5e9d13bbbae5b1de2bae15056a0542a41cfb16cb/docs/audits) retain the release guidance and recommendations as first published. The copies here describe audit limits without the superseded release guidance or plans for external reviews.
 
 ## Run a model-assisted audit
 
