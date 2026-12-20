@@ -174,6 +174,8 @@ def desktop_assets(versions):
     if sys.platform == "linux":
         files.append(ASSETS / "Mooseoft.png")
     components = [file_component(path) for path in files]
+    if sys.platform == "win32":
+        components.append(file_component(ASSETS / "Mooseoft.ico"))
     for crate, name in [("gpui-kit-assets", "Lucide icons"),
                         ("gpui_platform_apple", "Metal shaders"),
                         ("gpui_renderer_wgpu", "WGSL shaders"),

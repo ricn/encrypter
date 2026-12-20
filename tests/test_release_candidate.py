@@ -88,6 +88,12 @@ class InventoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.inventory()
 
+    def test_only_windows_inventories_the_embedded_icon(self):
+        for platform in ("win32", "linux", "darwin"):
+            with self.subTest(platform=platform), patch.object(rc.sys, "platform", platform):
+                names = {item["name"] for item in rc.desktop_assets({})}
+                self.assertEqual("Mooseoft.ico" in names, platform == "win32")
+
     def test_desktop_requires_its_own_patch(self):
         self.metadata["packages"][0]["name"] = "mooseoft-desktop"
         self.embedded["packages"][0]["name"] = "mooseoft-desktop"
