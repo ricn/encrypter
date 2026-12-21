@@ -2621,8 +2621,10 @@ fn revoke_and_refresh(view: &Entity<Desktop>, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-#[gpui::test]
-fn managed_pause_cancels_fresh_copy_but_preserves_plaintext_review(tcx: &mut TestAppContext) {
+fn check_personal_copy_pause(
+    tcx: &mut TestAppContext,
+    pause: impl FnOnce(&Entity<Desktop>, &mut VisualTestContext),
+) {
     let dir = tempfile::tempdir().unwrap();
     let _scope = install_managed_recovery(dir.path());
     let home = dir.path().join("home");
@@ -2654,7 +2656,8 @@ fn managed_pause_cancels_fresh_copy_but_preserves_plaintext_review(tcx: &mut Tes
     click(cx, "protect-copy");
     click(cx, format!("target-{}", other.card.fingerprint()));
     set_field(&view, cx, "copy-pass", "synthetic");
-    revoke_and_refresh(&view, cx);
+    pause(&view, cx);
+    assert!(!cx.did_prompt_for_new_path());
     cx.update(|_, cx| {
         let v = view.read(cx);
         assert!(v.screen == Screen::Review && v.staged.is_some());
@@ -2667,6 +2670,19 @@ fn managed_pause_cancels_fresh_copy_but_preserves_plaintext_review(tcx: &mut Tes
     let plain = dir.path().join("plain");
     save_to(cx, &plain);
     assert!(fs::read(&plain).unwrap() == b"demo");
+}
+
+#[gpui::test]
+fn managed_pause_cancels_fresh_copy_but_preserves_plaintext_review(cx: &mut TestAppContext) {
+    check_personal_copy_pause(cx, revoke_and_refresh);
+}
+
+#[gpui::test]
+fn managed_pause_just_before_personal_save_skips_the_picker(cx: &mut TestAppContext) {
+    check_personal_copy_pause(cx, |_, cx| {
+        core::provision::revoke().unwrap();
+        click(cx, "save-personal");
+    });
 }
 
 #[gpui::test]

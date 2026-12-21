@@ -146,20 +146,25 @@ fn wrapping_failure_returns_status_one_without_output() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn managed_preview_and_stream_use_the_same_required_recipient() -> Result<()> {
-    use app::{Recovery, test_support};
-    let root = tempfile::tempdir()?;
-    let _scope = test_support::managed_machine(root.path());
-    let (kit, pins, device) = test_support::managed_vector();
+#[cfg(test)]
+fn managed_sender(root: &Path) -> Result<(impl Drop, Profile)> {
+    let scope = app::test_support::managed_machine(root);
+    let (kit, pins, device) = app::test_support::managed_vector();
     app::provision::install(&kit, pins, &device, 1, 1)?;
-    let owner = Recovery::derive(&app::new_phrase()?)?;
+    let owner = app::Recovery::derive(&app::new_phrase()?)?;
     let profile = Profile::create(
-        &root.path().join("employee"),
-        "Employee",
+        &root.join("sender"),
+        "Sender",
         &owner,
         Some("synthetic".into()),
     )?;
+    Ok((scope, profile))
+}
+
+#[test]
+fn managed_preview_and_stream_use_the_same_required_recipient() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let (_scope, profile) = managed_sender(root.path())?;
     let input = root.path().join("note");
     std::fs::write(&input, b"note")?;
     let cmd = |extra: &[&str]| {
@@ -208,33 +213,24 @@ fn managed_preview_and_stream_use_the_same_required_recipient() -> Result<()> {
 
 #[test]
 fn managed_recipient_name_requires_explicit_fingerprint() -> Result<()> {
-    use app::{Recovery, test_support};
     let root = tempfile::tempdir()?;
-    let _scope = test_support::managed_machine(root.path());
-    let (kit, pins, device) = test_support::managed_vector();
-    app::provision::install(&kit, pins, &device, 1, 1)?;
+    let (_scope, profile) = managed_sender(root.path())?;
     let pass = || Some("synthetic".into());
-    let employee = Profile::create(
-        &root.path().join("employee"),
-        "Employee",
-        &Recovery::derive(&app::new_phrase()?)?,
-        pass(),
-    )?;
     let colleague = Profile::create(
         &root.path().join("colleague"),
         "Colleague",
-        &Recovery::derive(&app::new_phrase()?)?,
+        &app::Recovery::derive(&app::new_phrase()?)?,
         pass(),
     )?;
-    let policy = employee.company_policy().unwrap();
+    let policy = profile.company_policy().unwrap();
     let who = &policy.name;
     let other = colleague.card.fingerprint();
-    employee.import(
+    profile.import(
         &colleague.introduction(&colleague.unlock(pass())?)?,
         Some(who),
     )?;
-    employee.confirm_device(other, colleague.card.head())?;
-    assert!(employee.check_contact_edit(who).is_err());
+    profile.confirm_device(other, colleague.card.head())?;
+    assert!(profile.check_contact_edit(who).is_err());
     let input = root.path().join("test.bin");
     std::fs::write(&input, b"synthetic")?;
     let run = |selector: &str, preview: bool, stdout: &mut Vec<u8>| {
@@ -246,7 +242,7 @@ fn managed_recipient_name_requires_explicit_fingerprint() -> Result<()> {
             no_sender_copy: true,
             name: None,
         };
-        run_with(args, &employee, |p| p.unlock(pass()), stdout)
+        run_with(args, &profile, |p| p.unlock(pass()), stdout)
     };
     for preview in [true, false] {
         let mut bytes = Vec::new();
