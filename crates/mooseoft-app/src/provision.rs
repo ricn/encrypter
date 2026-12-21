@@ -9,9 +9,9 @@ use mooseoft_identity::{
     check_hex,
     renewal::{Renewal, RenewalRequest},
 };
-use mooseoft_platform::machine::MachineStore;
+use mooseoft_platform::machine::{MachineStore, open_kit_file};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, fs::File, path::Path};
+use std::{collections::BTreeSet, path::Path};
 
 const REMOVED: &[u8] = b"mooseoft.unmanaged.v1";
 const RETIREMENT_LIMIT: usize = 2048;
@@ -43,11 +43,7 @@ struct Installation {
 }
 
 fn read(directory: &Path, name: &str) -> Result<Vec<u8>> {
-    let file = File::open(directory.join(name)).with_context(|| format!("open {name}"))?;
-    ensure!(
-        file.metadata()?.is_file(),
-        "expected a regular file for {name}"
-    );
+    let file = open_kit_file(&directory.join(name)).with_context(|| format!("open {name}"))?;
     read_signed_record(file)
 }
 
@@ -107,7 +103,7 @@ impl Kit {
         let policy_bytes = hex::decode(&self.policy)?;
         let contact = hex::decode(&self.contact)?;
         let policy = CompanyPolicy::verify_authority(&policy_bytes, &pins.authority)?;
-        let (card, card_expires, _) = contacts::inspect(&contact)?;
+        let (card, card_expires, replaced) = contacts::inspect(&contact)?;
         policy.check_recipient(&card)?;
         let renewal = Renewal::verify(
             &hex::decode(&self.renewal)?,
@@ -130,6 +126,7 @@ impl Kit {
             policy,
             card,
             card_expires,
+            replaced,
             signer: pins.signer.clone(),
             renewal,
             revoked: false,
@@ -142,6 +139,7 @@ pub(crate) struct Approval {
     pub policy: CompanyPolicy,
     pub card: Card,
     pub card_expires: u64,
+    replaced: Option<String>,
     signer: String,
     pub renewal: Renewal,
     revoked: bool,
@@ -213,20 +211,21 @@ impl Installation {
             !self.retired.contains(next.card.head()),
             "retired recovery device"
         );
-        if next.card.head() != old.card.head() {
-            ensure!(
-                approve_device.is_some(),
-                "IT must independently approve the replacement device"
-            );
-            ensure!(
-                self.retired.len() < RETIREMENT_LIMIT,
-                "retirement history full"
-            );
-            self.retired.insert(old.card.head().to_owned());
+        let changed = next.card.head() != old.card.head();
+        ensure!(
+            approve_device.is_some() || (!changed && next.policy == old.policy),
+            "IT must independently approve a change of policy or recovery device"
+        );
+        let mut retired = self.retired.clone();
+        retired.extend(next.replaced);
+        if changed {
+            retired.insert(old.card.head().to_owned());
         } else {
             ensure!(!self.revoked, "replace the revoked recovery device");
             ensure!(next.card_expires >= old.card_expires, "older contact card");
         }
+        ensure!(retired.len() <= RETIREMENT_LIMIT, "retirement history full");
+        self.retired = retired;
         self.revoked = false;
         self.kit = kit;
         Ok(())
@@ -236,7 +235,7 @@ impl Installation {
 pub fn install(dir: &Path, mut pins: Pins, code: &str, revision: u64, sequence: u64) -> Result<()> {
     pins.authority = parse_fingerprint(&pins.authority)?;
     pins.signer = parse_fingerprint(&pins.signer)?;
-    let installation = Installation {
+    let mut installation = Installation {
         version: 1,
         pins,
         kit: Kit::load(dir)?,
@@ -245,6 +244,8 @@ pub fn install(dir: &Path, mut pins: Pins, code: &str, revision: u64, sequence: 
         last_update_failed: false,
     };
     let approval = installation.approval()?;
+    // The custodian's root can retire a predecessor this computer never saw.
+    installation.retired.extend(approval.replaced.clone());
     ensure!(
         approval.card.head() == parse_fingerprint(code)?
             && approval.policy.revision == revision
@@ -324,6 +325,9 @@ impl Machine {
             Self::Unmanaged => Ok(()),
             Self::Managed(active) => {
                 if let Some(local) = local {
+                    local
+                        .check_recipient(&active.card)
+                        .context("profile and managed recovery credentials conflict. Contact IT")?;
                     ensure!(
                         local == &active.policy
                             || (local.issuer == active.policy.issuer
@@ -362,6 +366,10 @@ impl Publication {
     }
 }
 impl Profile {
+    /// Check before requesting credentials. Publication repeats this under the lock.
+    pub fn check_managed_encryption(&self) -> Result<()> {
+        self.authorize_machine().map(drop)
+    }
     pub fn is_managed(&self) -> bool {
         self.machine.managed()
     }

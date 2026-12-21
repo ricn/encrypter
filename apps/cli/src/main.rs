@@ -73,7 +73,7 @@ fn check_input(
     let input = || file_input(&source.input, out, app::FileOperation::Decrypt);
     if archive {
         let profile = profile.as_ref().context("run identity recover first")?;
-        report_company_access(profile);
+        report_company_access(profile)?;
         let device = terminal::unlock(profile)?;
         terminal::stage("Checking the encrypted archive and its signature…");
         reader.check_archive(input()?, &device)
@@ -297,8 +297,8 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
             );
             if let (Some(path), Some(out)) = (file, out) {
                 let recover_archive = || {
+                    report_company_access(&profile)?;
                     let device = profile.unlock(pass)?;
-                    report_company_access(&profile);
                     let reader = ReaderIdentity::recovery(owner, Some(&profile))?
                         .with_staging_limit(staging.max_staging_bytes);
                     let input = file_input(&path, Some(&out), app::FileOperation::Decrypt)?;
@@ -496,13 +496,15 @@ fn show_policy(profile: &Profile) -> Result<()> {
     Ok(())
 }
 
-fn report_company_access(profile: &Profile) {
+fn report_company_access(profile: &Profile) -> Result<()> {
+    profile.check_managed_encryption()?;
     if let Some(p) = profile.company_policy() {
         eprintln!(
             "Required company recovery recipient  {} · {}",
             p.name, p.recipient
         );
     }
+    Ok(())
 }
 
 fn run(cli: Cli) -> Result<()> {
@@ -660,7 +662,7 @@ fn run(cli: Cli) -> Result<()> {
                     fresh.card.state().name,
                     fresh.card.fingerprint()
                 );
-                report_company_access(&fresh);
+                report_company_access(&fresh)?;
                 let device = terminal::unlock(&fresh)?;
                 retry_review(|| {
                     checked.protect_for(

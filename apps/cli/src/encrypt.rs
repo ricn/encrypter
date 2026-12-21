@@ -57,7 +57,7 @@ fn run_with(
     }
 
     let out = args.out.as_deref().context("choose --out or --preview")?;
-    report_company_access(profile);
+    report_company_access(profile)?;
     let dest = destination(out, stdout);
     let audience = if let Some(tree) = &collection {
         eprintln!("{} files · {} bytes", tree.file_count(), tree.byte_length());
@@ -197,7 +197,7 @@ fn managed_preview_and_stream_use_the_same_required_recipient() -> Result<()> {
         run_with(
             cmd(&["--out", "-"]),
             &profile,
-            |p| p.unlock(Some("synthetic".into())),
+            |_| panic!("revocation should block before any vault prompt"),
             &mut bytes
         )
         .is_err()

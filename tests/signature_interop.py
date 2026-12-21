@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, mlkem
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA87PrivateKey, MLDSA87PublicKey
-from review_terminal import run_prompted
+from review_terminal import cli_device_code, run_prompted
 
 
 def fingerprint(public):
@@ -177,6 +177,26 @@ def check_company_recovery(binary, directory, card, vector, recovery_keys, sourc
     company_head = sha256(evidence).hexdigest()
     daily_key, paper_key = record(evidence)[0][2:]
     assert len({fingerprint(issuer), employee_id, vector["fingerprint"]}) == 3
+    # Exercise issuance with the third fixture as a dedicated IT signer before enrollment.
+    kit = directory / "managed"
+    kit.mkdir()
+    (kit / "company.policy").write_bytes(policy.read_bytes())
+    (kit / "company.contact").write_bytes(card.read_bytes())
+    signer = cli_device_code(employee).decode()
+    approve = employee + ["provision", "approve", kit, "--organization", "Interop",
+                          "--authority", fingerprint(issuer), "--signer", signer, "--sequence", "1"]
+    unlock = [(b"Vault passphrase: ", b"test vault")]
+    run_prompted(approve + ["--device", signer], unlock, expected_status=1)
+    assert not (kit / "company.renewal").exists()
+    run_prompted(approve + ["--device", company_head], unlock)
+    approval, message, signature = record((kit / "company.renewal").read_bytes())
+    assert sha256(approval[1]).hexdigest() == signer
+    signer_root, signing_key = membership(approval[1])
+    assert fingerprint(signer_root) == employee_id
+    MLDSA87PublicKey.from_public_bytes(signing_key).verify(signature, message)
+    assert approval[2:9] == ["Interop", fingerprint(issuer), sha256(policy.read_bytes()).hexdigest(),
+                             vector["fingerprint"], company_head, sha256(card.read_bytes()).hexdigest(), 1]
+    assert approval[10] - approval[9] == 2592000
     subprocess.run(employee + ["contact", "import", card], check=True, capture_output=True)
     subprocess.run(employee + ["contact", "verify", "Interop", "--device-code", company_head],
                    check=True, capture_output=True)

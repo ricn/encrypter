@@ -547,3 +547,69 @@ fn managed_folder_and_preexisting_profile_require_the_company() -> Result<()> {
     assert_eq!(fs::read(dir.join("data"))?, b"example");
     Ok(())
 }
+
+#[test]
+fn first_install_keeps_the_retirement_from_a_replacement_card() -> Result<()> {
+    let company = Company::new()?;
+    let work = tempdir()?;
+    let _fixture = mooseoft_platform::machine::test_location(work.path());
+    let old = company.vault.card.head();
+    let replacement = Profile::create_replacement(
+        &company.path().join("replacement"),
+        "Vault",
+        &company.recovery,
+        pass(),
+        Some(old),
+    )?;
+    company.prepare(&replacement, 2)?;
+    install(
+        company.path(),
+        company.pins(),
+        replacement.card.head(),
+        1,
+        2,
+    )?;
+    company.prepare(&company.vault, 3)?;
+    assert!(
+        update(company.path(), Some(old)).is_err(),
+        "an imported replacement proof retires its previous device even on a new computer"
+    );
+    assert_eq!(
+        status(None).device.as_deref(),
+        Some(replacement.card.head())
+    );
+    Ok(())
+}
+
+#[test]
+fn routine_update_cannot_adopt_another_policy_revision() -> Result<()> {
+    let company = Company::new()?;
+    let work = tempdir()?;
+    let _fixture = mooseoft_platform::machine::test_location(work.path());
+    company.install()?;
+    company.policy(&company.vault, 2)?;
+    company.prepare(&company.vault, 2)?;
+    assert!(
+        update(company.path(), None).is_err(),
+        "routine renewal must preserve the approved policy"
+    );
+    assert_eq!(status(None).revision, Some(1));
+    update(company.path(), Some(company.vault.card.head()))?;
+    assert_eq!(status(None).revision, Some(2));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn public_kit_must_contain_regular_files() -> Result<()> {
+    let company = Company::new()?;
+    let work = tempdir()?;
+    let _fixture = mooseoft_platform::machine::test_location(work.path());
+    let card = company.path().join("company.contact");
+    let other = company.path().join("elsewhere");
+    fs::rename(&card, &other)?;
+    std::os::unix::fs::symlink(&other, &card)?;
+    assert!(company.install().is_err());
+    assert!(!status(None).managed);
+    Ok(())
+}

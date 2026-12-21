@@ -100,6 +100,23 @@ fn open(path: &Path, dir: bool, write: bool, create: bool) -> io::Result<File> {
     opts.open(path)
 }
 
+/// Only regular, non-link kit files may reach the privileged deployment parser.
+pub fn open_kit_file(path: &Path) -> Result<File> {
+    let file = open(path, false, false, false)?;
+    let meta = file.metadata()?;
+    ensure!(meta.is_file(), "expected a regular public kit file");
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        ensure!(
+            meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+            "reparse point in public kit"
+        );
+    }
+    Ok(file)
+}
+
 pub struct MachineStore {
     dir: PathBuf,
     fixture: bool,

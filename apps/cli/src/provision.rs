@@ -54,7 +54,7 @@ pub enum Provision {
     /// Apply a new signed public kit without accessing employee profiles.
     Update {
         directory: PathBuf,
-        /// Independently approve a replacement recovery device and retire the old device.
+        /// Independently approve this device for a policy change or device replacement.
         #[arg(long)]
         approve_device: Option<String>,
     },

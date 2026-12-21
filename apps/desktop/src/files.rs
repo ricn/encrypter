@@ -148,6 +148,11 @@ impl Desktop {
             }
         );
         let mode = self.mode;
+        if mode != Mode::Open
+            && let Some(profile) = self.profile()
+        {
+            profile.check_managed_encryption()?;
+        }
         if mode == Mode::Share {
             ensure!(
                 !self.draft.recipients.is_empty()
@@ -339,6 +344,7 @@ impl Desktop {
         self.job("Encrypting your personal copy…", w, cx, move || {
             let result = (|| {
                 let profile = profile?;
+                profile.check_managed_encryption()?;
                 file.protect_for(&profile, &profile.unlock(pass)?, &path, authority.as_deref(), |_| Ok(()))
             })();
             Ok((file,path,result))

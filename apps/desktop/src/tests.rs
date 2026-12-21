@@ -2539,4 +2539,31 @@ fn managed_banner_precedes_identity_and_policy_is_read_only(cx: &mut TestAppCont
     cx.run_until_parked();
     assert!(element_bounds(cx, "choose-policy").is_none());
     assert!(element_bounds(cx, "managed-contact").is_some());
+
+    for screen in [
+        Screen::People,
+        Screen::File(Mode::Share),
+        Screen::File(Mode::Protect),
+    ] {
+        cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(screen, w, cx)));
+        cx.run_until_parked();
+        assert!(element_bounds(cx, "managed-installation").is_some());
+        if screen == Screen::People {
+            assert!(element_bounds(cx, "managed-contact").is_some());
+        }
+    }
+    core::provision::revoke().unwrap();
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(Screen::File(Mode::Share), w, cx);
+            assert!(
+                v.management
+                    .blocked
+                    .as_deref()
+                    .unwrap()
+                    .contains("Contact IT")
+            );
+        })
+    });
+    cx.run_until_parked();
 }
