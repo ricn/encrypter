@@ -533,6 +533,23 @@ impl Profile {
         Ok(())
     }
 
+    /// A managed contact is visible even when it has no personal address book entry.
+    /// Editing a namesake remains possible by its full fingerprint.
+    pub fn check_contact_edit(&self, who: &str) -> Result<()> {
+        if let Some(active) = self.machine.approval() {
+            match parse_fingerprint(who) {
+                Ok(id) => self.require_personal_contact(&id)?,
+                Err(_) if who == active.policy.name => {
+                    anyhow::bail!(
+                        "The managed recovery contact is read only. Contact IT. For a different contact with this name, use the full fingerprint"
+                    )
+                }
+                Err(_) => {}
+            }
+        }
+        Ok(())
+    }
+
     fn require_personal_contact(&self, id: &str) -> Result<()> {
         ensure!(
             !self

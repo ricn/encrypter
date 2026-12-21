@@ -153,8 +153,12 @@ impl Approval {
     fn ready(&self, at: u64) -> Result<()> {
         ensure!(!self.revoked, "company recovery device revoked. Contact IT");
         ensure!(
-            (self.renewal.confirmed..self.deadline()).contains(&at),
-            "company recovery approval expired or not yet valid. Contact IT"
+            at >= self.renewal.confirmed,
+            "Company recovery approval is not yet valid. Check the clock or contact IT"
+        );
+        ensure!(
+            at < self.deadline(),
+            "Company recovery approval expired. Contact IT to renew it. You can still decrypt existing files"
         );
         Ok(())
     }
@@ -419,6 +423,13 @@ pub struct Status {
     pub profile: Option<String>,
 }
 impl Status {
+    /// Use the earlier of the two signed deadlines for both clients.
+    pub fn renewal_deadline(&self) -> Result<Option<String>> {
+        self.effective_expiry
+            .map(contacts::format_deadline)
+            .transpose()
+    }
+
     pub fn json(&self) -> Result<String> {
         Ok(serde_json::to_string(self)?)
     }
@@ -474,7 +485,8 @@ impl Machine {
             status.confirmation_expires = Some(a.renewal.expires);
             status.effective_expiry = Some(a.deadline());
             status.last_update_failed = a.last_update_failed;
-            status.renew_soon = now().is_ok_and(|at| a.deadline().saturating_sub(at) <= 7 * 86400);
+            status.renew_soon =
+                status.ready && now().is_ok_and(|at| a.deadline().saturating_sub(at) <= 7 * 86400);
         }
         status
     }

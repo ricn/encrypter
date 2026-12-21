@@ -246,14 +246,20 @@ impl Profile {
         authority.sign_company_policy(&card, revision)
     }
 
-    pub fn install_company_policy(&mut self, bytes: &[u8], trusted_issuer: &str) -> Result<()> {
-        let policy = CompanyPolicy::verify_authority(bytes, trusted_issuer)?;
-        let _lock = lock_profile_home(&self.home)?;
-        let _machine = self.authorize_machine()?;
+    /// Reject a per-profile installation before asking the user to review it.
+    pub fn check_policy_install(&self) -> Result<()> {
         ensure!(
             !self.is_managed(),
             "Managed by your organization. Only IT can change company recovery"
         );
+        Ok(())
+    }
+
+    pub fn install_company_policy(&mut self, bytes: &[u8], trusted_issuer: &str) -> Result<()> {
+        let policy = CompanyPolicy::verify_authority(bytes, trusted_issuer)?;
+        let _lock = lock_profile_home(&self.home)?;
+        let _machine = self.authorize_machine()?;
+        self.check_policy_install()?;
         let path = self.path();
         let mut stored = read_stored(&path)?;
         ensure!(

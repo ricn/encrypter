@@ -132,8 +132,8 @@ fn card_details(card: &app::Card) -> String {
     )
 }
 
-fn show(card: &app::Card) {
-    println!("{}", card_details(card));
+fn show(card: &app::Card) -> io::Result<()> {
+    writeln!(io::stdout(), "{}", card_details(card))
 }
 
 fn save_checked(
@@ -175,6 +175,7 @@ fn retry_review(mut save: impl FnMut() -> Result<()>) -> Result<()> {
 }
 
 fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()> {
+    let mut stdout = io::stdout();
     match action {
         Identity::List => {
             let inventory = Profile::discover(home)?;
@@ -186,7 +187,7 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
             let only_unavailable =
                 inventory.available.is_empty() && !inventory.unavailable.is_empty();
             for p in inventory.available {
-                println!("{}  {}", p.card.fingerprint(), p.card.state().name);
+                writeln!(stdout, "{}  {}", p.card.fingerprint(), p.card.state().name)?;
             }
             for issue in inventory.unavailable {
                 eprintln!("{}: {:#}", issue.path.display(), issue.error);
@@ -195,33 +196,38 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
         }
         Identity::Show => {
             let profile = Profile::select(home, active_id)?;
-            show(&profile.card);
-            println!(
+            show(&profile.card)?;
+            writeln!(
+                stdout,
                 "Device storage  {}",
                 if profile.is_vault() {
                     "Passphrase vault"
                 } else {
                     "System secure store"
                 }
-            );
+            )?;
             if profile
                 .contacts()?
                 .by_root(profile.card.fingerprint())
                 .is_some_and(|c| c.retired())
             {
-                println!("Archive-only identity · recovery words were reported exposed");
+                writeln!(
+                    stdout,
+                    "Archive-only identity · recovery words were reported exposed"
+                )?;
             }
-            println!(
+            writeln!(
+                stdout,
                 "Profile file  {}",
                 std::path::absolute(profile.path())?.display()
-            );
+            )?;
         }
         Identity::Create(args) => {
             ensure!(active_id.is_none(), "select an identity after creating it");
             let owner = terminal::create_owner()?;
             show(
                 &Profile::create(home, &args.name, &owner, terminal::new_vault(args.vault)?)?.card,
-            );
+            )?;
         }
         Identity::Exposed { name, vault } => {
             let old = Profile::select(home, active_id)?;
@@ -247,7 +253,7 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
             }
             let owner = terminal::create_owner()?;
             let fresh = old.create_after_exposure(name, &owner, terminal::new_vault(vault)?)?;
-            show(&fresh.card);
+            show(&fresh.card)?;
             if fresh.company_policy().is_some() && !fresh.is_managed() {
                 eprintln!(
                     "Company policy carried forward. Import and verify the recovery contact for this new identity."
@@ -291,7 +297,7 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
                 pass.clone(),
                 replaces.as_deref(),
             )?;
-            show(&profile.card);
+            show(&profile.card)?;
             eprintln!(
                 "Send contacts your replacement card. Have them retire the lost device and confirm this new device code independently."
             );
@@ -316,6 +322,7 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
 }
 
 fn contacts(action: Contact, profile: &Profile) -> Result<()> {
+    let mut stdout = io::stdout();
     match action {
         Contact::Export { out } => {
             let bytes = profile.introduction(&terminal::unlock(profile)?)?;
@@ -324,7 +331,7 @@ fn contacts(action: Contact, profile: &Profile) -> Result<()> {
         Contact::Import { file, alias } => {
             let card =
                 profile.import(&app::read_signed_record(input(&file)?)?, alias.as_deref())?;
-            show(&card);
+            show(&card)?;
             let book = profile.contacts()?;
             let imported = book
                 .by_root(card.fingerprint())
@@ -358,10 +365,11 @@ fn contacts(action: Contact, profile: &Profile) -> Result<()> {
                 && (!ready || managed.ready)
                 && (id.starts_with(&prefix) || name.to_lowercase().contains(&query))
             {
-                println!(
+                writeln!(
+                    stdout,
                     "{name}  {id}  locked company recovery · {}",
                     managed.summary()
-                );
+                )?;
             }
             for (id, c) in book.entries().filter(|(id, c)| {
                 managed.recipient.as_ref() != Some(*id)
@@ -379,13 +387,14 @@ fn contacts(action: Contact, profile: &Profile) -> Result<()> {
                     Some(app::ContactIssue::ConfirmationExpired) => "confirm the device again",
                     Some(app::ContactIssue::UpdateCard(_)) => "update contact card",
                 };
-                println!("{}  {}  {}", c.alias, id, status);
+                writeln!(stdout, "{}  {}  {}", c.alias, id, status)?;
                 if let Some(at) = c.last_confirmation() {
                     let days = now.saturating_sub(at) / 86_400;
-                    println!("  independently confirmed {days} days ago");
+                    writeln!(stdout, "  independently confirmed {days} days ago")?;
                 }
                 for card in c.branches()? {
-                    println!(
+                    writeln!(
+                        stdout,
                         "  generation {}  device code {}{}",
                         card.state().generation,
                         card.head(),
@@ -394,7 +403,7 @@ fn contacts(action: Contact, profile: &Profile) -> Result<()> {
                         } else {
                             ""
                         }
-                    );
+                    )?;
                 }
             }
         }
@@ -404,6 +413,7 @@ fn contacts(action: Contact, profile: &Profile) -> Result<()> {
             fingerprint,
             generation,
         } => {
+            profile.check_contact_edit(&contact)?;
             let code = match device_code {
                 Some(code) => code,
                 None => terminal::device_code()?,
@@ -414,12 +424,13 @@ fn contacts(action: Contact, profile: &Profile) -> Result<()> {
                 fingerprint.as_deref(),
                 generation.as_deref(),
             )?;
-            println!("Current device confirmed for 30 days.");
+            writeln!(stdout, "Current device confirmed for 30 days.")?;
         }
         Contact::Retire {
             contact,
             exposed_words,
         } => {
+            profile.check_contact_edit(&contact)?;
             let book = profile.contacts()?;
             let (id, person) = book.resolve(&contact)?;
             let head = person.selected_head().context("missing device")?;
@@ -439,7 +450,10 @@ fn contacts(action: Contact, profile: &Profile) -> Result<()> {
                 app::Retirement::LostDevice
             };
             profile.retire_checked(id, head, scope)?;
-            println!("Sending to the reported credentials is blocked on this installation.");
+            writeln!(
+                stdout,
+                "Sending to the reported credentials is blocked on this installation."
+            )?;
         }
     }
     Ok(())
@@ -462,36 +476,52 @@ fn policy_authority(explicit: Option<&str>, profile: &Profile) -> Result<String>
 }
 
 fn show_policy(profile: &Profile) -> Result<()> {
+    let mut stdout = io::stdout();
     if profile.is_managed() {
         return provision::show(Some(profile), false);
     }
     if let Some(p) = profile.company_policy() {
-        println!("{}", policy_details(p));
+        writeln!(stdout, "{}", policy_details(p))?;
         match profile.company_recovery_device()? {
             app::CompanyRecoveryDevice::ThisProfile => {
-                println!(
+                writeln!(
+                    stdout,
                     "Recovery device code (this profile)  {}",
                     profile.card.head()
-                );
+                )?;
             }
             app::CompanyRecoveryDevice::VerifiedContact { code, renew_before } => {
-                println!("Locally verified recovery device code  {code}");
-                println!("Renew card and device confirmation before {renew_before}");
+                writeln!(stdout, "Locally verified recovery device code  {code}")?;
+                writeln!(
+                    stdout,
+                    "Renew card and device confirmation before {renew_before}"
+                )?;
             }
             app::CompanyRecoveryDevice::NeedsConfirmation => {
-                println!("Recovery contact needs attention. Sending paused.");
-                println!(
+                writeln!(stdout, "Recovery contact needs attention. Sending paused.")?;
+                writeln!(
+                    stdout,
                     "Ask the custodian for the current device code over an independent channel."
-                );
-                println!("Run this command with the same --home and --identity options.");
-                println!("  mooseoft contact verify -- {}", p.recipient);
+                )?;
+                writeln!(
+                    stdout,
+                    "Run this command with the same --home and --identity options."
+                )?;
+                writeln!(stdout, "  mooseoft contact verify -- {}", p.recipient)?;
             }
             app::CompanyRecoveryDevice::Unavailable(error) => {
-                println!("Recovery contact needs attention · {}", error.root_cause());
+                writeln!(
+                    stdout,
+                    "Recovery contact needs attention · {}",
+                    error.root_cause()
+                )?;
             }
         }
     } else {
-        println!("Personal profile. No company recovery policy installed.");
+        writeln!(
+            stdout,
+            "Personal profile. No company recovery policy installed."
+        )?;
     }
     Ok(())
 }
@@ -570,6 +600,7 @@ fn run(cli: Cli) -> Result<()> {
             }
             Policy::Install { source, review } => {
                 let mut profile = active()?;
+                profile.check_policy_install()?;
                 let authority = policy_authority(source.authority.as_deref(), &profile)?;
                 let bytes = app::read_signed_record(input(&source.file)?)?;
                 if review {
@@ -725,6 +756,42 @@ fn finish(result: Result<()>) -> ExitCode {
             })
         }
     }
+}
+
+#[test]
+fn locked_recovery_actions_explain_the_restriction_before_prompting() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let _scope = app::test_support::managed_machine(dir.path());
+    let (kit, pins, device) = app::test_support::managed_vector();
+    app::provision::install(&kit, pins, &device, 1, 1)?;
+    let home = dir.path().join("employee");
+    Profile::create(
+        &home,
+        "Employee",
+        &app::Recovery::derive(&app::new_phrase()?)?,
+        Some("synthetic".into()),
+    )?;
+    let run_locked = |args: &[&str]| -> Result<String> {
+        let cli = Cli::try_parse_from(
+            ["mooseoft", "--home", home.to_str().unwrap()]
+                .into_iter()
+                .chain(args.iter().copied()),
+        )?;
+        Ok(run(cli).unwrap_err().to_string())
+    };
+    let status = app::provision::status(None);
+    for who in [status.recipient.unwrap(), status.custodian.unwrap()] {
+        for action in ["retire", "verify"] {
+            let message = run_locked(&["contact", action, &who])?;
+            assert!(
+                message.contains("read only") && message.contains("IT"),
+                "{message}"
+            );
+        }
+    }
+    let message = run_locked(&["policy", "install", "unused.policy", "--review"])?;
+    assert!(message.contains("Only IT"), "{message}");
+    Ok(())
 }
 
 #[test]

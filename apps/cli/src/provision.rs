@@ -80,24 +80,66 @@ impl std::error::Error for Attention {}
 
 pub fn show(profile: Option<&Profile>, json: bool) -> Result<()> {
     let status = provision::status(profile);
+    write_status(&status, json, std::io::stdout().lock())
+}
+
+fn write_status(status: &provision::Status, json: bool, mut out: impl Write) -> Result<()> {
     if json {
-        println!("{}", status.json()?);
+        writeln!(out, "{}", status.json()?)?;
     } else {
-        println!("{}", status.summary());
-        if let Some(device) = &status.device {
-            println!("IT-confirmed device  {device}");
+        writeln!(out, "{}", status.summary())?;
+        if let Some(id) = &status.recipient {
+            writeln!(out, "Recovery identity    {id}")?;
         }
-        if let Some(until) = status.effective_expiry {
-            println!("IT renewal deadline (Unix seconds)  {until}");
+        if let Some(id) = &status.authority {
+            writeln!(out, "Policy authority     {id}")?;
+        }
+        if let Some(device) = &status.device {
+            writeln!(out, "IT-confirmed device  {device}")?;
+        }
+        if let (Some(revision), Some(sequence)) = (status.revision, status.sequence) {
+            writeln!(
+                out,
+                "Policy revision      {revision} · IT approval sequence {sequence}"
+            )?;
+        }
+        if let Some(until) = status.renewal_deadline()? {
+            writeln!(out, "IT renewal deadline  {until}")?;
         }
         if status.last_update_failed {
-            println!("Last update failed. IT should retry the deployment.");
+            writeln!(out, "Last update failed. IT should retry the deployment.")?;
         }
         if status.renew_soon {
-            println!("Renewal due within seven days.");
+            writeln!(out, "IT renewal due within seven days.")?;
         }
     }
     ensure!(status.exit_code() == 0, Attention(status.exit_code()));
+    Ok(())
+}
+
+#[test]
+fn readable_deadlines_keep_the_machine_report_and_attention_code() -> Result<()> {
+    let status = provision::Status {
+        managed: true,
+        ready: true,
+        effective_expiry: Some(1802592000),
+        last_update_failed: true,
+        renew_soon: true,
+        ..Default::default()
+    };
+    for json in [true, false] {
+        let mut bytes = vec![];
+        let err = write_status(&status, json, &mut bytes).unwrap_err();
+        assert_eq!(err.downcast::<Attention>()?.0, 7);
+        let text = String::from_utf8(bytes)?;
+        if json {
+            assert_eq!(text.trim(), status.json()?);
+        } else {
+            assert!(text.contains("2027-02-14 08:00 UTC"));
+            assert!(text.contains("within seven days"));
+            assert!(text.contains("Last update failed"));
+        }
+    }
     Ok(())
 }
 

@@ -33,6 +33,19 @@ impl Desktop {
         if let Some(head) = &self.management.device {
             panel = panel.child(self.public_value("IT-confirmed device", head, cx));
         }
+        match self.management.renewal_deadline() {
+            Ok(Some(until)) => {
+                panel = panel.child(
+                    ink(format!("IT renewal deadline · {until}"))
+                        .id("managed-deadline")
+                        .test_support(),
+                );
+            }
+            Err(_) => {
+                return panel.child(recovery_warning("Invalid renewal deadline. Contact IT."));
+            }
+            Ok(None) => {}
+        }
         panel.child(note(
             "IT manages this contact and renews it for everyone on this computer.",
         ))

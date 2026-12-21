@@ -239,6 +239,10 @@ fn provision_before_sign_in_and_renew_without_employee_interaction() -> Result<(
     assert!(info.json()?.contains("Test Org"));
     at(80);
     assert_eq!(status(None).exit_code(), 6);
+    assert!(
+        !status(None).renew_soon,
+        "an expired approval is already overdue"
+    );
     assert!(protect(&employee, &[]).is_err());
     company.prepare(&company.vault, 4)?;
     update(company.path(), None)?;
@@ -416,6 +420,21 @@ fn refresh_cannot_extend_an_old_card_or_replace_a_pinned_device() -> Result<()> 
     let _fixture = mooseoft_platform::machine::test_location(work.path());
     company.install()?;
     let employee = Profile::create(work.path(), "Worker", &owner()?, pass())?;
+    // A personal contact may share a display name with the locked recipient.
+    let alias = &company.vault.card.state().name;
+    employee.import(
+        &company
+            .signer
+            .introduction(&company.signer.unlock(pass())?)?,
+        Some(alias),
+    )?;
+    assert!(employee.check_contact_edit(alias).is_err());
+    employee.check_contact_edit(company.signer.card.fingerprint())?;
+    employee.confirm_device(
+        company.signer.card.fingerprint(),
+        company.signer.card.head(),
+    )?;
+    employee.check_contact_edit("Another contact")?;
     assert!(
         employee
             .import(&fs::read(company.path().join("company.contact"))?, None)
@@ -429,6 +448,10 @@ fn refresh_cannot_extend_an_old_card_or_replace_a_pinned_device() -> Result<()> 
     assert_eq!(report.card_expires, Some(START + 30 * DAY));
     assert_eq!(report.confirmation_expires, Some(START + 35 * DAY));
     assert_eq!(report.effective_expiry, report.card_expires);
+    at(4);
+    let early = status(None);
+    assert!(early.blocked.unwrap().contains("not yet valid"));
+    assert!(!early.renew_soon);
     at(6);
     company.prepare(&company.vault, 3)?;
     let fresh = fs::read(company.path().join("company.renewal"))?;
@@ -438,7 +461,9 @@ fn refresh_cannot_extend_an_old_card_or_replace_a_pinned_device() -> Result<()> 
     at(5);
     assert!(update(company.path(), None).is_err());
     at(30);
-    assert!(!status(None).ready);
+    let late = status(None);
+    assert!(!late.ready && !late.renew_soon);
+    assert!(late.blocked.unwrap().contains("expired"));
     assert!(employee.preview_encryption("a", &[], true).is_err());
     update(company.path(), None)?;
     assert!(status(None).ready);

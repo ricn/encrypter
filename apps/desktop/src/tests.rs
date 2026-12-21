@@ -2539,6 +2539,7 @@ fn managed_banner_precedes_identity_and_policy_is_read_only(cx: &mut TestAppCont
     cx.run_until_parked();
     assert!(element_bounds(cx, "choose-policy").is_none());
     assert!(element_bounds(cx, "managed-contact").is_some());
+    assert!(element_bounds(cx, "managed-deadline").is_some());
 
     for screen in [
         Screen::People,
