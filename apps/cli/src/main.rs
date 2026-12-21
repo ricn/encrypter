@@ -771,25 +771,30 @@ fn locked_recovery_actions_explain_the_restriction_before_prompting() -> Result<
         &app::Recovery::derive(&app::new_phrase()?)?,
         Some("synthetic".into()),
     )?;
-    let run_locked = |args: &[&str]| -> Result<String> {
+    let employee = |args: &[&str]| -> Result<()> {
         let cli = Cli::try_parse_from(
             ["mooseoft", "--home", home.to_str().unwrap()]
                 .into_iter()
                 .chain(args.iter().copied()),
         )?;
-        Ok(run(cli).unwrap_err().to_string())
+        run(cli)
     };
     let status = app::provision::status(None);
     for who in [status.recipient.unwrap(), status.custodian.unwrap()] {
+        employee(&["contact", "list", "--ready", &who])?;
         for action in ["retire", "verify"] {
-            let message = run_locked(&["contact", action, &who])?;
+            let message = employee(&["contact", action, &who])
+                .unwrap_err()
+                .to_string();
             assert!(
                 message.contains("read only") && message.contains("IT"),
                 "{message}"
             );
         }
     }
-    let message = run_locked(&["policy", "install", "unused.policy", "--review"])?;
+    let message = employee(&["policy", "install", "unused.policy", "--review"])
+        .unwrap_err()
+        .to_string();
     assert!(message.contains("Only IT"), "{message}");
     Ok(())
 }

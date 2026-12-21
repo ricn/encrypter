@@ -2552,6 +2552,9 @@ fn managed_banner_precedes_identity_and_policy_is_read_only(cx: &mut TestAppCont
         if screen == Screen::People {
             assert!(element_bounds(cx, "managed-contact").is_some());
         }
+        if screen == Screen::File(Mode::Protect) {
+            assert!(element_bounds(cx, "company-audience").is_some());
+        }
     }
     core::provision::revoke().unwrap();
     cx.update(|w, cx| {
