@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, mlkem
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA87PrivateKey, MLDSA87PublicKey
-from review_terminal import run_prompted
+from review_terminal import cli_device_code, run_prompted
 
 
 def fingerprint(public):
@@ -177,6 +177,26 @@ def check_company_recovery(binary, directory, card, vector, recovery_keys, sourc
     company_head = sha256(evidence).hexdigest()
     daily_key, paper_key = record(evidence)[0][2:]
     assert len({fingerprint(issuer), employee_id, vector["fingerprint"]}) == 3
+    # Exercise issuance with the third fixture as a dedicated IT signer before enrollment.
+    kit = directory / "managed"
+    kit.mkdir()
+    (kit / "company.policy").write_bytes(policy.read_bytes())
+    (kit / "company.contact").write_bytes(card.read_bytes())
+    signer = cli_device_code(employee).decode()
+    approve = employee + ["provision", "approve", kit, "--organization", "Interop",
+                          "--authority", fingerprint(issuer), "--signer", signer, "--sequence", "1"]
+    unlock = [(b"Vault passphrase: ", b"test vault")]
+    run_prompted(approve + ["--device", signer], unlock, expected_status=1)
+    assert not (kit / "company.renewal").exists()
+    run_prompted(approve + ["--device", company_head], unlock)
+    approval, message, signature = record((kit / "company.renewal").read_bytes())
+    assert sha256(approval[1]).hexdigest() == signer
+    signer_root, signing_key = membership(approval[1])
+    assert fingerprint(signer_root) == employee_id
+    MLDSA87PublicKey.from_public_bytes(signing_key).verify(signature, message)
+    assert approval[2:9] == ["Interop", fingerprint(issuer), sha256(policy.read_bytes()).hexdigest(),
+                             vector["fingerprint"], company_head, sha256(card.read_bytes()).hexdigest(), 1]
+    assert approval[10] - approval[9] == 2592000
     subprocess.run(employee + ["contact", "import", card], check=True, capture_output=True)
     subprocess.run(employee + ["contact", "verify", "Interop", "--device-code", company_head],
                    check=True, capture_output=True)
@@ -215,12 +235,45 @@ def check_company_recovery(binary, directory, card, vector, recovery_keys, sourc
                              [company_role, signed_role(sender_evidence, True)], sender_evidence)
 
 
+def check_managed_renewal(kit):
+    """Read the fixed public Rust vector independently of the provisioning client."""
+    pins = json.loads((kit / "pins.json").read_text())
+    policy = (kit / "company.policy").read_bytes()
+    contact = (kit / "company.contact").read_bytes()
+    value, message, signature = record(policy)
+    kind, issuer, revision, recipient, paper_hash, _ = value
+    MLDSA87PublicKey.from_public_bytes(issuer).verify(signature, message)
+    assert kind == "mooseoft.company-recovery.v1"
+    assert fingerprint(issuer) == pins["authority"] and revision == pins["revision"]
+    card, message, signature = record(contact)
+    kind, issued, expiry, member = card
+    custodian, signer = membership(member)
+    MLDSA87PublicKey.from_public_bytes(signer).verify(signature, message)
+    assert kind == "mooseoft.contact.v1" and expiry - issued == 2592000
+    assert recipient == fingerprint(custodian) == pins["recipient"]
+    assert sha256(member).hexdigest() == pins["device"]
+    assert sha256(record(member)[0][3]).hexdigest() == paper_hash
+    renewal, message, signature = record((kit / "company.renewal").read_bytes())
+    it_member = renewal[1]
+    it_root, it_signer = membership(it_member)
+    assert sha256(it_member).hexdigest() == pins["signer"]
+    assert it_root not in (issuer, custodian)
+    MLDSA87PublicKey.from_public_bytes(it_signer).verify(signature, message)
+    assert issued <= pins["confirmed"] < expiry
+    assert renewal == [
+        "mooseoft.company-renewal.v1", it_member, pins["organization"], pins["authority"],
+        sha256(policy).hexdigest(), recipient, pins["device"], sha256(contact).hexdigest(),
+        pins["sequence"], pins["confirmed"], pins["confirmed"] + 2592000,
+    ]
+
+
 def main():
     streaming_aead.register()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mooseoft")
     binary = Path(parser.parse_args().mooseoft).resolve()
     fixtures = Path(__file__).resolve().parents[1] / "testdata"
+    check_managed_renewal(fixtures / "identity/managed-v1")
     vector = json.loads((fixtures / "identity/recovery-v1.json").read_text())
     words = vector["mnemonic"].encode()
     master = pbkdf2_hmac("sha512", words, b"mnemonic", 2048)

@@ -7,7 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-test-support = ["mooseoft-identity/test-support"]
+test-support = ["mooseoft-identity/test-support", "mooseoft-platform/test-support"]
 
 [dependencies]
 secrecy.workspace = true
@@ -28,5 +28,6 @@ serde_tuple.workspace = true
 cargo-lock = "11"
 
 [dev-dependencies]
+mooseoft-platform = { workspace = true, features = ["test-support"] }
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 tempfile.workspace = true

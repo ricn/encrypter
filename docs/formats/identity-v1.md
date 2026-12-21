@@ -72,3 +72,19 @@ The optional replacement card is device-signed with the same suite as an ordinar
 Check the root signature against the root in the verified membership and require the replacement digest to equal the exact attached membership head. The heads must differ. Import retires the named old head for that root and records the new evidence in one locked update. An already retired identity stays retired. Replaying a recognized old card cannot reactivate it. A notice cannot independently confirm a replacement for sending. Historical archive verification keeps applicable sender warnings.
 
 This profile has no network addresses. The signed formats are development formats. The [model-assisted review](../audits/2026-12-11-6.3-astra-ultra-80bf463.md#construction-and-format-evidence) covers key derivation, membership and archive signatures.
+
+## Managed recovery approval v1
+
+The public kit contains an existing company policy, a current contact or replacement card and one additional attached COSE_Sign1 record. Use the same signed record encoding and 64 KiB limit for each file. The dedicated IT device signs the following array using its daily signing key.
+
+```text
+["mooseoft.company-renewal.v1", it_membership_bstr, organization,
+ authority_fingerprint, policy_sha256, recovery_fingerprint,
+ recovery_device_code, contact_sha256, sequence, confirmed, expires]
+```
+
+The membership field contains the full signed membership bytes. Verify the membership, its SHA-256 against the independently pinned IT device code, and the approval signature. The signer identity must differ from the policy issuer and recovery identity. The organization follows the contact name rules and must equal the configured organization. Digests are lowercase hexadecimal SHA-256 of the entire corresponding signed file. The recovery device code hashes its membership evidence. Match both fingerprints against the verified policy and check the card's membership, device signature and permanent recovery key.
+
+Sequence is a positive unsigned 64-bit integer. Times are unsigned Unix seconds. Confirmation must fall within the card interval. Require `confirmed <= now < min(card_expires, expires)` and `0 < expires - confirmed <= 2592000`. Reject lower or conflicting sequences, time rollback across approvals and retired devices. Identical replay preserves the original deadlines. Device changes require independent administrative approval and policy changes require a higher signed revision. No change to archive bytes, policy encoding, existing contact rules or paper derivation is required.
+
+The [public example](../../testdata/identity/managed-v1/) has fixed timestamps and disposable identities. The accompanying pins supply independent test inputs only. [Python verification](../../tests/signature_interop.py) checks all signatures and bindings without invoking the Rust parser.

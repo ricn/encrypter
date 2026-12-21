@@ -10,7 +10,7 @@ use std::{
     path::PathBuf,
 };
 
-const VALIDITY: u64 = 30 * 86400;
+const VALIDITY: u64 = mooseoft_identity::renewal::CONFIRMATION_LIFETIME;
 const CONTACT_KIND: &str = "mooseoft.contact.v1";
 const REPLACEMENT_CARD: &str = "mooseoft.contact.replacement.v1";
 const BOOK_LIMIT: usize = 4 * 1024 * 1024;
@@ -52,7 +52,7 @@ struct ReplacementCard {
     proof: Vec<u8>,
 }
 
-fn inspect(bytes: &[u8]) -> Result<(Card, u64, Option<String>)> {
+pub(crate) fn inspect(bytes: &[u8]) -> Result<(Card, u64, Option<String>)> {
     let record = signed::Signed::parse(bytes)?;
     let (intro, proof) = if record.record_type()? == REPLACEMENT_CARD {
         let r: ReplacementCard = record.payload_for(&[REPLACEMENT_CARD])?;
@@ -210,14 +210,7 @@ impl Contact {
             .confirmed_at
             .context("confirm the recovery device first")?;
         let deadline = expires.min(confirmed.saturating_add(VALIDITY));
-        let utc = time::UtcDateTime::from_unix_timestamp(deadline.try_into()?)
-            .context("invalid contact expiry")?;
-        Ok(format!(
-            "{} {:02}:{:02} UTC",
-            utc.date(),
-            utc.hour(),
-            utc.minute()
-        ))
+        format_deadline(deadline)
     }
     pub fn snapshot(&self) -> Result<(Card, u64)> {
         let head = self
@@ -540,6 +533,34 @@ impl Profile {
         Ok(())
     }
 
+    /// A managed contact is visible even when it has no personal address book entry.
+    /// Editing a namesake remains possible by its full fingerprint.
+    pub fn check_contact_edit(&self, who: &str) -> Result<()> {
+        if let Some(active) = self.machine.approval() {
+            match parse_fingerprint(who) {
+                Ok(id) => self.require_personal_contact(&id)?,
+                Err(_) if who == active.policy.name => {
+                    anyhow::bail!(
+                        "The managed recovery contact is read only. Contact IT. For a different contact with this name, use the full fingerprint"
+                    )
+                }
+                Err(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn require_personal_contact(&self, id: &str) -> Result<()> {
+        ensure!(
+            !self
+                .machine
+                .approval()
+                .is_some_and(|active| active.card.fingerprint() == id),
+            "the managed recovery contact is read only. Contact IT"
+        );
+        Ok(())
+    }
+
     /// Returns false when the conflict was saved but the new evidence did not fit.
     fn record_branch(
         &self,
@@ -548,6 +569,7 @@ impl Profile {
         evidence_limit: usize,
     ) -> Result<bool> {
         let guard = lock_home(&self.home)?;
+        self.require_personal_contact(card.fingerprint())?;
         self.record_branch_locked(card, import, evidence_limit, &guard)
     }
 
@@ -690,6 +712,7 @@ impl Profile {
         let head = parse_fingerprint(code)?;
         let (id, _) = book.resolve(who)?;
         let id = id.clone();
+        self.require_personal_contact(&id)?;
         let contact = book.0.get_mut(&id).context("contact missing")?;
         ensure!(
             !contact.retired,
@@ -756,6 +779,7 @@ impl Profile {
         } else {
             book.resolve(who)?.0.clone()
         };
+        self.require_personal_contact(&id)?;
         let contact = book.0.get_mut(&id).context("contact missing")?;
         ensure!(
             expected_head.is_none() || expected_head == contact.selected_head(),
@@ -771,6 +795,17 @@ impl Profile {
         contact.confirmed_at = None;
         self.save_contact_state(&book)
     }
+}
+
+pub(crate) fn format_deadline(deadline: u64) -> Result<String> {
+    let utc = time::UtcDateTime::from_unix_timestamp(deadline.try_into()?)
+        .context("invalid contact expiry")?;
+    Ok(format!(
+        "{} {:02}:{:02} UTC",
+        utc.date(),
+        utc.hour(),
+        utc.minute()
+    ))
 }
 
 #[cfg(test)]

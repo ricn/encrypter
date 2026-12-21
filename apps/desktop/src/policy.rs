@@ -18,7 +18,43 @@ fn recovery_warning(message: &str) -> Div {
 }
 
 impl Desktop {
+    pub(crate) fn managed_contact(&self, cx: &mut Context<Self>) -> Div {
+        let mut panel = section().child(
+            ink("Company recovery · Read only")
+                .id("managed-contact")
+                .test_support(),
+        );
+        if let Some(name) = &self.management.custodian {
+            panel = panel.child(ink(name.clone()));
+        }
+        if let Some(id) = &self.management.recipient {
+            panel = panel.child(self.fingerprint_value("Recovery identity", id, cx));
+        }
+        if let Some(head) = &self.management.device {
+            panel = panel.child(self.public_value("IT-confirmed device", head, cx));
+        }
+        match self.management.renewal_deadline() {
+            Ok(Some(until)) => {
+                panel = panel.child(
+                    ink(format!("IT renewal deadline · {until}"))
+                        .id("managed-deadline")
+                        .test_support(),
+                );
+            }
+            Err(_) => {
+                return panel.child(recovery_warning("Invalid renewal deadline. Contact IT."));
+            }
+            Ok(None) => {}
+        }
+        panel.child(note(
+            "IT manages this contact and renews it for everyone on this computer.",
+        ))
+    }
+
     pub fn policy_view(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        if self.management.managed {
+            return self.managed_contact(cx);
+        }
         let Some(profile) = self.profile() else {
             return self.require_identity(cx);
         };

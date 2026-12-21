@@ -2,6 +2,8 @@
 
 A company can designate a custodian who can open archives created by enrolled work profiles. Both clients include the required recipient in new files and folders, including personal copies made with that profile and shares that omit the sender’s copy. An enrolled profile can still open files it received previously.
 
+For an entire computer or fleet, follow [Deploy company recovery before sign-in](managed-recovery.md). IT confirms and renews the device centrally. The employee enrollment and renewal steps below apply to individually enrolled profiles.
+
 ## Prepare a recovery kit
 
 On an offline custodian computer, create a dedicated identity. Keep its credentials and paper words under company control. Keep an independent backup of the encrypted work files. The examples assume one active identity on each computer.
@@ -57,7 +59,7 @@ Check the renewal deadline in the same view. Import a fresh card and independent
 
 **To designate a different recovery identity**, issue a higher revision with the same authority, distribute it, and verify the new recovery contact before installation. Enrolled profiles reject a different issuer, an older revision, and conflicting instructions at the same revision. Keep old recovery kits for archives created under earlier policies.
 
-Enrollment lives in each local work profile. Removing the distributed policy file leaves enrollment intact. Enroll each workstation, including clean installations restored from paper. A disconnected machine learns about a change when it receives the new policy. The policy assumes trusted local storage and a trustworthy clock. Someone who controls the workstation can use another profile or software, or roll back its state. [Threat model](../threat-model.md#company-recovery)
+For individual enrollment, the policy lives in each local work profile. Removing the distributed policy file leaves enrollment intact. Enroll each workstation, including clean installations restored from paper. A disconnected machine learns about a change when it receives the new policy. The policy assumes trusted local storage and a trustworthy clock. Someone who controls the workstation can use another profile or software, or roll back its state. [Threat model](../threat-model.md#company-recovery)
 
 ## Replace an exposed policy authority
 

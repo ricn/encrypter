@@ -16,6 +16,14 @@ Every enrolled sender grants the designated company identity access to its signe
 
 A locally retired policy-signing profile can be used to review an old archive and protect its contents for a separately enrolled profile. This operation requires independent confirmation of the new authority’s full fingerprint, uses the replacement profile’s verified recovery recipient, and leaves each profile’s authority pin in place.
 
+### Managed work computers
+
+IT authenticates the initial authority fingerprint, organization, IT renewal device, custodian device, policy revision and sequence through a separate deployment channel. A signed card alone cannot prolong a device approval. A renewal signer cannot authorize another custodian or switch devices through routine updates. Its compromise still threatens freshness for an already approved device. Keep the signer separate, confirm each renewal independently and quarantine machines during trust-anchor replacement.
+
+Approved clients consult protected machine state even after a profile is deleted or restored and when a different home is selected. An unreadable, revoked, missing or expired active record blocks new encryption without preventing verified reads. Failure to deliver an update can therefore interrupt work. Signed deadlines assume a trustworthy clock. Disconnected clients can keep using an old device until the earlier deadline. Expiry cannot undo access to prior archives.
+
+This guarantee applies to standard accounts using the managed clients. Administrators control the system directory and may deprovision, roll back protected storage or alter the clock. Operating system controls must exclude older clients, modified binaries, alternate system views and other programs that do not enforce policy. [IT deployment and incident response](guides/managed-recovery.md)
+
 ## Local protection
 
 On macOS, device credentials use a generic password item in the user's Keychain. On Linux, the user session's Secret Service stores the credentials. Both use the service name `com.mooseoft.encrypter.device.v1` and a fingerprint/generation account identifier. On Windows, user-scoped DPAPI seals the credentials with the fingerprint/generation as optional entropy. The explicit headless fallback is an AES-256-GCM vault with scrypt parameters N=131072, r=8 and p=1. The device credentials include the daily reading seed. The stored profile omits the paper words and paper-derived private keys. Issuing a company policy also requires the authority’s paper words. A vault accepts a nonempty passphrase. Anyone with a copy can try guesses offline.

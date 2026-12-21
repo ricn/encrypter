@@ -280,6 +280,20 @@ impl Render for Desktop {
             .py_6()
             .when(compact, |p| p.p_4())
             .gap_3();
+        if self.management.managed {
+            let (icon, color, background) = if self.management.ready {
+                (IconName::Info, GREEN, 0xedf5ed)
+            } else {
+                (IconName::TriangleAlert, RED, 0xffeee8)
+            };
+            page = page.child(notification(
+                "managed-installation",
+                &self.management.summary(),
+                icon,
+                color,
+                background,
+            ));
+        }
         for (i, error) in self.profile_error.iter().chain(&self.error).enumerate() {
             page = page.child(notification(
                 ("error-text", i),
@@ -310,6 +324,7 @@ impl Render for Desktop {
             )
             .when(
                 self.busy.is_none()
+                    && !self.file_write_paused()
                     && matches!(self.screen, Screen::File(Mode::Open | Mode::Archive)),
                 |shell| {
                     shell.on_action(cx.listener(|v, _: &CheckSelected, w, cx| v.file_action(w, cx)))

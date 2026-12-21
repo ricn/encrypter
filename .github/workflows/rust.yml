@@ -88,3 +88,5 @@ jobs:
           path: target/coverage/html/
           if-no-files-found: error
           retention-days: 7
+      - name: Verify administrator provisioning in the native machine store
+        run: python3 -B tests/managed_installation.py

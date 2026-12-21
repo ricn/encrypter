@@ -269,7 +269,13 @@ impl Desktop {
                 "desk-protect",
                 Mode::Protect,
                 "Encrypt",
-                "Save an encrypted copy for yourself.",
+                if self.management.managed
+                    || self.profile().and_then(|p| p.company_policy()).is_some()
+                {
+                    "Encrypt for you and company recovery."
+                } else {
+                    "Save an encrypted copy for yourself."
+                },
                 if cfg!(target_os = "macos") {
                     "⌘N"
                 } else {

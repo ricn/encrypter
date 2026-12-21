@@ -1,6 +1,7 @@
 //! Private state, device-secret protection and conditional publication.
 mod directory;
 mod home;
+pub mod machine;
 mod secrets;
 mod space;
 pub use space::{DiskSpace, directory_volume, disk_space};

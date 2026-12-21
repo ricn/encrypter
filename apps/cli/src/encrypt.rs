@@ -57,7 +57,7 @@ fn run_with(
     }
 
     let out = args.out.as_deref().context("choose --out or --preview")?;
-    report_company_access(profile);
+    report_company_access(profile)?;
     let dest = destination(out, stdout);
     let audience = if let Some(tree) = &collection {
         eprintln!("{} files · {} bytes", tree.file_count(), tree.byte_length());
@@ -142,6 +142,125 @@ fn wrapping_failure_returns_status_one_without_output() -> Result<()> {
             assert!(!archive.try_exists()? && stdout.is_empty());
             test_support::assert_stage_released();
         }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn managed_sender(root: &Path) -> Result<(impl Drop, Profile)> {
+    let scope = app::test_support::managed_machine(root);
+    let (kit, pins, device) = app::test_support::managed_vector();
+    app::provision::install(&kit, pins, &device, 1, 1)?;
+    let owner = app::Recovery::derive(&app::new_phrase()?)?;
+    let profile = Profile::create(
+        &root.join("sender"),
+        "Sender",
+        &owner,
+        Some("synthetic".into()),
+    )?;
+    Ok((scope, profile))
+}
+
+#[test]
+fn managed_preview_and_stream_use_the_same_required_recipient() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let (_scope, profile) = managed_sender(root.path())?;
+    let input = root.path().join("note");
+    std::fs::write(&input, b"note")?;
+    let cmd = |extra: &[&str]| {
+        use clap::Parser;
+        let cli = crate::Cli::try_parse_from(
+            ["mooseoft", "encrypt", input.to_str().unwrap()]
+                .into_iter()
+                .chain(extra.iter().copied()),
+        )
+        .unwrap();
+        let crate::Command::Encrypt(args) = cli.command else {
+            panic!("encrypt expected")
+        };
+        args
+    };
+    let mut preview = Vec::new();
+    run_with(
+        cmd(&["--preview"]),
+        &profile,
+        |_| panic!("preview must not unlock"),
+        &mut preview,
+    )?;
+    assert!(String::from_utf8(preview)?.contains("Vault (company recovery)"));
+    let mut bytes = Vec::new();
+    run_with(
+        cmd(&["--out", "-"]),
+        &profile,
+        |p| p.unlock(Some("synthetic".into())),
+        &mut bytes,
+    )?;
+    assert!(!bytes.is_empty());
+    bytes.clear();
+    app::provision::revoke()?;
+    assert!(
+        run_with(
+            cmd(&["--out", "-"]),
+            &profile,
+            |_| panic!("revocation should block before any vault prompt"),
+            &mut bytes
+        )
+        .is_err()
+    );
+    assert!(bytes.is_empty());
+    Ok(())
+}
+
+#[test]
+fn managed_recipient_name_requires_explicit_fingerprint() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let (_scope, profile) = managed_sender(root.path())?;
+    let pass = || Some("synthetic".into());
+    let colleague = Profile::create(
+        &root.path().join("colleague"),
+        "Colleague",
+        &app::Recovery::derive(&app::new_phrase()?)?,
+        pass(),
+    )?;
+    let policy = profile.company_policy().unwrap();
+    let who = &policy.name;
+    let other = colleague.card.fingerprint();
+    profile.import(
+        &colleague.introduction(&colleague.unlock(pass())?)?,
+        Some(who),
+    )?;
+    profile.confirm_device(other, colleague.card.head())?;
+    assert!(profile.check_contact_edit(who).is_err());
+    let input = root.path().join("test.bin");
+    std::fs::write(&input, b"synthetic")?;
+    let run = |selector: &str, preview: bool, stdout: &mut Vec<u8>| {
+        let args = Encrypt {
+            inputs: vec![input.clone()],
+            out: (!preview).then(|| "-".into()),
+            preview,
+            to: vec![selector.into()],
+            no_sender_copy: true,
+            name: None,
+        };
+        run_with(args, &profile, |p| p.unlock(pass()), stdout)
+    };
+    for preview in [true, false] {
+        let mut bytes = Vec::new();
+        let err = run(who, preview, &mut bytes).unwrap_err();
+        assert!(err.to_string().contains("full fingerprint"));
+        assert!(bytes.is_empty());
+    }
+    let daily = colleague.unlock(pass())?;
+    let reader = app::ReaderIdentity::daily(&colleague, &daily)?;
+    for (selector, shared) in [(policy.recipient.as_str(), false), (other, true)] {
+        let mut preview = Vec::new();
+        run(selector, true, &mut preview)?;
+        let audience = String::from_utf8(preview)?;
+        assert!(audience.contains(&policy.recipient));
+        assert_eq!(audience.contains(other), shared);
+        let mut archive = Vec::new();
+        run(selector, false, &mut archive)?;
+        assert_eq!(reader.check_file(&archive[..]).is_ok(), shared);
     }
     Ok(())
 }

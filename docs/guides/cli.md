@@ -34,7 +34,9 @@ mooseoft contact verify Bob
 mooseoft contact list Bob --ready
 ```
 
-Alice can use `--to Bob` if the name is unambiguous. To select his root identity explicitly, replace `BOB_FINGERPRINT` in both commands below with the full fingerprint next to Bob’s name in the contact list. Use all 64 hexadecimal digits and keep the quotes if the digits are grouped with spaces.
+Alice can use `--to Bob` if the name is unambiguous. On a managed computer, the company recovery name is reserved. If Bob shares that name, Alice must use his full fingerprint. Company recovery is included automatically.
+
+To select Bob’s root identity explicitly, replace `BOB_FINGERPRINT` in both commands below with the full fingerprint next to his name in the contact list. Use all 64 hexadecimal digits and keep the quotes if the digits are grouped with spaces.
 
 ```sh
 mooseoft encrypt report.pdf --to "BOB_FINGERPRINT" --preview

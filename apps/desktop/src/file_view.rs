@@ -36,6 +36,7 @@ impl Desktop {
         let compact = w.viewport_size().width < px(790.);
 
         let company = self.profile().and_then(|p| p.company_policy()).cloned();
+        let company_required = company.is_some() || self.management.managed;
         let (illustration, tint) = match mode {
             Mode::Protect => (art::PROTECT_ART, 0xf3ddc4),
             Mode::Share => (art::SHARE_ART, 0xdbe7d7),
@@ -45,7 +46,9 @@ impl Desktop {
         let header = illustrated_header(
             mode.title(),
             match mode {
+                Mode::Protect if company_required => "Save a signed copy for you and the company recovery contact.",
                 Mode::Protect => "Save a signed, encrypted copy for your own identity.",
+                Mode::Share if company_required => "Choose who else can decrypt this copy.",
                 Mode::Share => "Choose who can decrypt the copy you’ll deliver.",
                 Mode::Open => "Check the file and its sender before saving an unencrypted copy.",
                 Mode::Archive => {
@@ -227,7 +230,7 @@ impl Desktop {
                 (
                     Mode::Protect,
                     "personal-copy",
-                    if company.is_some() {
+                    if company_required {
                         "For me and company"
                     } else {
                         "Only me"
@@ -306,7 +309,15 @@ impl Desktop {
                             })),
                     ),
             );
-            if self.people.is_empty() {
+            if let Some(custodian) = &self.management.custodian {
+                people = people.child(
+                    Checkbox::new("managed-recipient")
+                        .label(format!("{custodian} · Required by IT"))
+                        .checked(true)
+                        .disabled(true),
+                );
+            }
+            if self.people.is_empty() && !self.management.managed {
                 people = people.child(note("Add a colleague’s public contact card and confirm their device code to share with them."));
             }
             if self.people.len() > 1 {
@@ -390,35 +401,37 @@ impl Desktop {
                         ),
                 ),
             );
-        } else if mode == Mode::Protect
-            && let Some(p) = self.profile()
-        {
-            body = body.child(
-                section()
-                    .rounded_xl()
-                    .flex_row()
-                    .items_center()
-                    .gap_3()
-                    .py_4()
-                    .child(identicon(p.card.fingerprint()).size(px(44.)))
-                    .child(
-                        v_flex()
-                            .min_w_0()
-                            .flex_1()
-                            .child(note("Who can decrypt this copy?").text_xs())
-                            .child(ink(p.card.state().name.clone()).text_lg()),
-                    )
-                    .child(note("Your identity").text_sm()),
-            );
         }
-        if matches!(mode, Mode::Protect | Mode::Share | Mode::Archive)
-            && let Some(p) = &company
+        if mode == Mode::Protect
+            || (matches!(mode, Mode::Share | Mode::Archive) && company.is_some())
         {
-            body = body.child(
-                section()
-                    .child(ink(format!("Required company recovery · {}", p.name)))
-                    .child(self.fingerprint_value("Recovery identity", &p.recipient, cx)),
-            );
+            let mut audience = section();
+            if mode == Mode::Protect
+                && let Some(p) = self.profile()
+            {
+                audience = audience
+                    .child(ink("Who can decrypt this copy?").text_lg())
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .child(identicon(p.card.fingerprint()).size(px(44.)))
+                            .child(ink(p.card.state().name.clone()).min_w_0().flex_1())
+                            .child(note("Your identity").text_sm()),
+                    );
+            }
+            if let Some(p) = &company {
+                audience = audience
+                    .child(
+                        ink(format!("Required company recovery · {}", p.name))
+                            .id("company-audience")
+                            .test_support(),
+                    )
+                    .child(self.fingerprint_value("Recovery identity", &p.recipient, cx));
+            }
+            body = body.child(audience);
+        }
+        if self.file_write_paused() {
+            return body;
         }
         if matches!(mode, Mode::Open | Mode::Archive) {
             let retry = if self.stdin && self.draft.file.is_none() {
@@ -503,6 +516,10 @@ impl Desktop {
             )
     }
 
+    pub(crate) fn file_write_paused(&self) -> bool {
+        self.mode != Mode::Open && self.management.blocked.is_some()
+    }
+
     pub(crate) fn file_needs_profile(&self) -> bool {
         matches!(self.mode, Mode::Protect | Mode::Share | Mode::Archive)
             || (self.mode == Mode::Open && self.draft.key == KeySource::Device)
@@ -539,13 +556,19 @@ impl Desktop {
                 Screen::Home,
                 cx,
             ))
-            .child(
-                div().child(
-                    button("run-file", label)
-                        .icon(icon)
-                        .primary()
-                        .on_click(cx.listener(|v, _, w, cx| v.file_action(w, cx))),
-                ),
+            .when_else(
+                self.file_write_paused(),
+                |row| row.child(note("Encryption paused · Contact IT")),
+                |row| {
+                    row.child(
+                        div().child(
+                            button("run-file", label)
+                                .icon(icon)
+                                .primary()
+                                .on_click(cx.listener(|v, _, w, cx| v.file_action(w, cx))),
+                        ),
+                    )
+                },
             )
     }
     pub fn read_report(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -580,26 +603,25 @@ impl Desktop {
         };
         let archive = self.mode == Mode::Archive;
         let folder = checked.collection().is_some() && !archive;
-        let save = if archive {
-            "Save encrypted copy once…"
-        } else if folder {
-            "Save unencrypted folder once…"
+        let mut buttons = vec![PromptButton::cancel("Go back")];
+        let destination = if self.file_write_paused() {
+            "Encrypted copies are paused. Contact IT."
         } else {
-            "Save unencrypted copy once…"
-        };
-        let destination = if self.stdout.is_some() && !archive {
-            "Output goes to standard output."
-        } else {
-            "Choose a new destination to save this copy."
+            buttons.push(PromptButton::new(if archive {
+                "Save encrypted copy once…"
+            } else if folder {
+                "Save unencrypted folder once…"
+            } else {
+                "Save unencrypted copy once…"
+            }));
+            if self.stdout.is_some() && !archive {
+                "Output goes to standard output."
+            } else {
+                "Choose a new destination to save this copy."
+            }
         };
         let detail = format!("{detail}\n\n{destination}");
-        let answer = w.prompt(
-            level,
-            "Sender report",
-            Some(&detail),
-            &[PromptButton::cancel("Go back"), PromptButton::new(save)],
-            cx,
-        );
+        let answer = w.prompt(level, "Sender report", Some(&detail), &buttons, cx);
         self.busy = Some("Review the sender report.");
         cx.notify();
         cx.spawn_in(w, async move |view, cx| {
@@ -709,9 +731,7 @@ impl Desktop {
                 .child(
                     button("back-review", "Back to sender review").on_click(cx.listener(
                         |v, _, _, cx| {
-                            v.screen = Screen::Review;
-                            v.fields.remove("copy-pass");
-                            v.fields.remove("replacement-authority");
+                            v.cancel_personal_copy();
                             cx.notify();
                         },
                     )),
@@ -722,6 +742,9 @@ impl Desktop {
                         .primary()
                         .disabled(self.copy_target.is_none())
                         .on_click(cx.listener(|v, _, w, cx| {
+                            if !v.can_save_encrypted_copy(cx) {
+                                return;
+                            }
                             v.save_as("personal.moose", w, cx, |v, path, w, cx| {
                                 v.write_personal(path, w, cx)
                             })
@@ -900,7 +923,11 @@ impl Desktop {
                 .child(self.public_value("Device record", &r.head, cx));
         }
         body = body.child(sheet().child(header).child(panel));
+        if self.file_write_paused() {
+            return body.child(self.nav_button("decline", "Go back", Screen::Home, cx));
+        }
         if self.mode == Mode::Open
+            && self.management.blocked.is_none()
             && self.stdout.is_none()
             && self
                 .profiles

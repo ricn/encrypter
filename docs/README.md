@@ -10,6 +10,7 @@
 | [Identities and contacts](guides/identities-and-contacts.md) | Choose a profile, find its files, and keep a colleague’s device verified. |
 | [Paper recovery](guides/recovery.md) | Open an archive with 24 words, replace a lost device, or move to a new identity after exposure. |
 | [Company recovery](guides/company-recovery.md) | Issue and install an offline policy, test recovery, and change custodians. |
+| [Managed recovery](guides/managed-recovery.md) | Provision work computers before sign-in, distribute renewals and monitor both deadlines. |
 
 ## Understand the implementation
 

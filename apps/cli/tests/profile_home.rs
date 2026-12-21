@@ -26,6 +26,29 @@ fn legacy_dir(home: &Path) -> std::path::PathBuf {
 }
 
 #[test]
+fn identity_show_reports_a_closed_pipe_without_panicking() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    Profile::create(
+        home,
+        "Test",
+        &Recovery::derive(&new_phrase()?)?,
+        Some("vault".into()),
+    )?;
+    let (reader, writer) = std::io::pipe()?;
+    drop(reader);
+    let result = cli(home)
+        .arg("--home")
+        .arg(home)
+        .args(["identity", "show"])
+        .stdout(writer)
+        .output()?;
+    assert_eq!(result.status.code(), Some(1));
+    assert!(!String::from_utf8(result.stderr)?.contains("panicked"));
+    Ok(())
+}
+
+#[test]
 fn default_home_reconciles_legacy_intents_even_after_migration() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let home = tmp.path();

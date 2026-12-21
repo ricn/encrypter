@@ -70,6 +70,9 @@ pub enum Command {
     /// Issue, install and inspect offline company recovery policies.
     #[command(subcommand, display_order = 6)]
     Policy(Policy),
+    /// Manage organization-wide recovery independently of employee profiles.
+    #[command(subcommand, display_order = 8)]
+    Provision(crate::provision::Provision),
     /// Sign and encrypt for yourself or verified contacts.
     #[command(display_order = 1, after_help = ENCRYPT_EXAMPLES)]
     Encrypt(Encrypt),

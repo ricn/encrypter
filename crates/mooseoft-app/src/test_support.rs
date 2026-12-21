@@ -32,3 +32,39 @@ fn detects_a_live_anonymous_stage() {
     let _stage = observe_stage(mooseoft_platform::private_stage().unwrap());
     assert_stage_released();
 }
+
+pub use mooseoft_platform::machine::test_location;
+
+/// Configure one test thread with a public vector and synthetic installation.
+pub fn managed_machine(root: &std::path::Path) -> impl Drop {
+    let store = test_location(root);
+    struct Clock(Option<u64>);
+    impl Drop for Clock {
+        fn drop(&mut self) {
+            crate::CLOCK.set(self.0);
+        }
+    }
+    let clock = Clock(crate::CLOCK.replace(Some(1800000001)));
+    struct Scope<T>(T);
+    impl<T> Drop for Scope<T> {
+        fn drop(&mut self) {}
+    }
+    Scope((store, clock))
+}
+
+pub fn managed_vector() -> (std::path::PathBuf, crate::provision::Pins, String) {
+    let kit =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/identity/managed-v1");
+    let values: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(kit.join("pins.json")).unwrap()).unwrap();
+    let value = |key: &str| values[key].as_str().unwrap().to_owned();
+    (
+        kit,
+        crate::provision::Pins {
+            organization: value("organization"),
+            authority: value("authority"),
+            signer: value("signer"),
+        },
+        value("device"),
+    )
+}
