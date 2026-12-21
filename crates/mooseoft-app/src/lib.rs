@@ -6,6 +6,7 @@ mod space;
 pub use space::FileOperation;
 mod local_format;
 mod profile;
+pub mod provision;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub use contacts::*;
@@ -29,6 +30,16 @@ pub fn read_signed_record(input: impl std::io::Read) -> Result<Vec<u8>> {
     bounded_read(input, mooseoft_identity::signed::MAX_RECORD)
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {static CLOCK:std::cell::Cell<Option<u64>>=const{std::cell::Cell::new(None)};}
+
 pub fn now() -> Result<u64> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(value) = CLOCK.get() {
+        return Ok(value);
+    }
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
 }
+
+#[cfg(test)]
+mod managed_tests;

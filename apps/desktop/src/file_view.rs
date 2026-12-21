@@ -227,7 +227,7 @@ impl Desktop {
                 (
                     Mode::Protect,
                     "personal-copy",
-                    if company.is_some() {
+                    if company.is_some() || self.management.managed {
                         "For me and company"
                     } else {
                         "Only me"
@@ -306,7 +306,15 @@ impl Desktop {
                             })),
                     ),
             );
-            if self.people.is_empty() {
+            if let Some(custodian) = &self.management.custodian {
+                people = people.child(
+                    Checkbox::new("managed-recipient")
+                        .label(format!("{custodian} · Required by IT"))
+                        .checked(true)
+                        .disabled(true),
+                );
+            }
+            if self.people.is_empty() && !self.management.managed {
                 people = people.child(note("Add a colleague’s public contact card and confirm their device code to share with them."));
             }
             if self.people.len() > 1 {

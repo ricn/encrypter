@@ -2,10 +2,14 @@ use anyhow::{Result, ensure};
 use rustix::{fs::fstat, process::geteuid};
 use std::fs::File;
 
-pub(super) fn check_access(file: &File, ancestor: bool) -> Result<()> {
+pub(crate) fn check_access(file: &File, ancestor: bool) -> Result<()> {
+    check_owner(file, ancestor, geteuid().as_raw())
+}
+
+pub(crate) fn check_owner(file: &File, ancestor: bool, trusted_uid: u32) -> Result<()> {
     let stat = fstat(file)?;
     ensure!(
-        stat.st_uid == geteuid().as_raw() || (ancestor && stat.st_uid == 0),
+        stat.st_uid == trusted_uid || (ancestor && stat.st_uid == 0),
         "untrusted owner in profile path"
     );
     ensure!(
@@ -18,13 +22,13 @@ pub(super) fn check_access(file: &File, ancestor: bool) -> Result<()> {
             rustix::fs::fstatfs(file)?.f_flags & libc::MNT_IGNORE_OWNERSHIP as u32 == 0,
             "profile filesystem ignores ownership"
         );
-        check_acl(file)?;
+        check_acl(file, trusted_uid)?;
     }
     Ok(())
 }
 
 #[cfg(target_vendor = "apple")]
-fn check_acl(file: &File) -> Result<()> {
+fn check_acl(file: &File, trusted_uid: u32) -> Result<()> {
     use std::{
         ffi::{c_int, c_void},
         io,
@@ -91,7 +95,7 @@ fn check_acl(file: &File) -> Result<()> {
                         acl_free(qualifier.cast());
                         uuid
                     };
-                    let trusted = [geteuid().as_raw(), 0].into_iter().any(|uid| {
+                    let trusted = [trusted_uid, 0].into_iter().any(|uid| {
                         let mut uuid = [0; 16];
                         // SAFETY: uuid has exactly the 16 writable bytes required by uuid_t.
                         unsafe { mbr_uid_to_uuid(uid, uuid.as_mut_ptr()) == 0 && uuid == principal }

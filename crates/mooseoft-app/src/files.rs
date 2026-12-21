@@ -115,7 +115,16 @@ impl Profile {
             audience.push(self.card.clone());
         }
         for name in to {
-            audience.push(book.recipient_card(name)?);
+            let recipient = match self.machine.approval() {
+                Some(company)
+                    if parse_fingerprint(name).as_deref().ok()
+                        == Some(company.card.fingerprint()) =>
+                {
+                    company.card.clone()
+                }
+                _ => book.recipient_card(name)?,
+            };
+            audience.push(recipient);
         }
         if let Some(policy) = self.company_policy() {
             let recovery = self.resolve_company_recipient(policy, &book)?;
@@ -135,6 +144,7 @@ impl Profile {
     ) -> Result<Vec<EncryptionRecipient>> {
         let _guard = lock_home(&self.home)?;
         self.check_current_policy()?;
+        let _machine = self.authorize_machine()?;
         mooseoft_file::check_basename(name)?;
         let intended = self.encryption_audience(to)?;
         Ok(
@@ -202,6 +212,7 @@ impl Profile {
             "choose an encrypted output file"
         );
         self.check_current_policy()?;
+        self.authorize_machine()?;
         let audience = self.encryption_audience(to)?;
         if let Destination::File(path) = &out {
             ensure!(!path.try_exists()?, "destination already exists");
@@ -226,6 +237,7 @@ impl Profile {
         stage.rewind()?;
         let guard = lock_home(&self.home)?;
         self.check_current_policy()?;
+        let machine = self.authorize_machine()?;
         let current = self.encryption_audience(to)?;
         // The head hashes the complete root-signed record, including all keys.
         ensure!(
@@ -240,7 +252,7 @@ impl Profile {
             Destination::File(path) => {
                 Destination::File(path).write(stage.metadata()?.len(), |file| {
                     io::copy(stage, file)?;
-                    Ok(())
+                    machine.check()
                 })?;
             }
             Destination::Stream(stream) => {
@@ -248,8 +260,10 @@ impl Profile {
                 stage.read_exact(&mut first)?;
                 // A stream commits at its first published byte. A slow consumer
                 // need not hold up contact changes for the remaining ciphertext.
+                machine.check()?;
                 stream.write_all(&first)?;
                 stream.flush()?;
+                drop(machine);
                 drop(guard);
                 io::copy(stage, stream)?;
                 stream.flush()?;
@@ -380,6 +394,7 @@ impl<'a> ReaderIdentity<'a> {
             .profile
             .context("restore an identity before creating a personal archive")?;
         profile.allow_archive_copy()?;
+        profile.authorize_machine()?;
         device.validate(&profile.card)?;
         let mut inner = StagingFile::new(self.max_staging_bytes)?;
         let stream = self.open_package(source)?;
@@ -402,6 +417,7 @@ impl<'a> ReaderIdentity<'a> {
                 keys,
                 reading: device.signed_reading(),
                 policy: profile.company_policy().cloned(),
+                machine_head: profile.machine.head().map(str::to_owned),
             }),
         })
     }
@@ -574,6 +590,7 @@ struct ArchiveTarget {
     keys: [recipient::Recipient; 2],
     reading: recipient::Identity,
     policy: Option<CompanyPolicy>,
+    machine_head: Option<String>,
 }
 
 impl CheckedExport {
@@ -650,6 +667,14 @@ impl CheckedExport {
         let target = Profile::load_locked(&fresh.home, fresh.card.fingerprint())?;
         fresh.check_current_policy()?;
         let source = Profile::find_locked(&fresh.home, self.reader_fingerprint())?;
+        let machine = fresh.authorize_machine()?;
+        ensure!(
+            fresh.same_company_audience(&target),
+            "recovery audience changed. Reopen this profile"
+        );
+        if let Some(profile) = &source {
+            profile.authorize_machine()?;
+        }
         check_reprotection_policy(source.as_ref(), &target, replacement_authority)?;
         let audience = target.encryption_audience(&[])?;
         ensure!(
@@ -687,7 +712,7 @@ impl CheckedExport {
             if let Some(policy) = target.company_policy() {
                 target.resolve_company_recipient(policy, &target.signing_contacts()?)?;
             }
-            Ok(())
+            machine.check()
         })
     }
 
@@ -721,12 +746,14 @@ impl CheckedExport {
                 .context("missing archive profile")?;
             let current = Profile::load_locked(home, &self.reviewer.fingerprint)?;
             current.allow_archive_copy()?;
+            let machine = current.authorize_machine()?;
             ensure!(
                 current.card.signed_keys() == &archive.keys,
                 "device changed during recovery; reopen the archive"
             );
             ensure!(
-                current.company_policy() == archive.policy.as_ref(),
+                current.company_policy() == archive.policy.as_ref()
+                    && current.machine.head() == archive.machine_head.as_deref(),
                 "company policy changed; reopen the archive for review"
             );
             let mut keys = archive.keys.to_vec();
@@ -765,7 +792,7 @@ impl CheckedExport {
                 if let Some(policy) = current.company_policy() {
                     current.resolve_company_recipient(policy, &current.signing_contacts()?)?;
                 }
-                Ok(())
+                machine.check()
             })
         } else {
             match destination {

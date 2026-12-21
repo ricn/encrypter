@@ -1,5 +1,6 @@
 mod args;
 mod encrypt;
+mod provision;
 mod terminal;
 
 use anyhow::{Context, Result, ensure};
@@ -247,7 +248,7 @@ fn identity(action: Identity, home: &Path, active_id: Option<&str>) -> Result<()
             let owner = terminal::create_owner()?;
             let fresh = old.create_after_exposure(name, &owner, terminal::new_vault(vault)?)?;
             show(&fresh.card);
-            if fresh.company_policy().is_some() {
+            if fresh.company_policy().is_some() && !fresh.is_managed() {
                 eprintln!(
                     "Company policy carried forward. Import and verify the recovery contact for this new identity."
                 );
@@ -344,7 +345,7 @@ fn contacts(action: Contact, profile: &Profile) -> Result<()> {
         }
         Contact::List { query, ready } => {
             let book = profile.contacts()?;
-            if book.entries().next().is_none() {
+            if !profile.is_managed() && book.entries().next().is_none() {
                 terminal::stage(
                     "No contacts yet. Import a contact card with `mooseoft contact import FILE`.",
                 );
@@ -352,8 +353,19 @@ fn contacts(action: Contact, profile: &Profile) -> Result<()> {
             let query = query.as_deref().unwrap_or("").trim().to_lowercase();
             let prefix: String = query.split_ascii_whitespace().collect();
             let now = app::now()?;
+            let managed = app::provision::status(Some(profile));
+            if let (Some(name), Some(id)) = (&managed.custodian, &managed.recipient)
+                && (!ready || managed.ready)
+                && (id.starts_with(&prefix) || name.to_lowercase().contains(&query))
+            {
+                println!(
+                    "{name}  {id}  locked company recovery · {}",
+                    managed.summary()
+                );
+            }
             for (id, c) in book.entries().filter(|(id, c)| {
-                id.starts_with(&prefix) || c.alias.to_lowercase().contains(&query)
+                managed.recipient.as_ref() != Some(*id)
+                    && (id.starts_with(&prefix) || c.alias.to_lowercase().contains(&query))
             }) {
                 let issue = c.sending_issue_at(now);
                 if ready && issue.is_some() {
@@ -450,6 +462,9 @@ fn policy_authority(explicit: Option<&str>, profile: &Profile) -> Result<String>
 }
 
 fn show_policy(profile: &Profile) -> Result<()> {
+    if profile.is_managed() {
+        return provision::show(Some(profile), false);
+    }
     if let Some(p) = profile.company_policy() {
         println!("{}", policy_details(p));
         match profile.company_recovery_device()? {
@@ -500,7 +515,17 @@ fn run(cli: Cli) -> Result<()> {
         .transpose()?;
     let active = || Profile::select(&home()?, active_id.as_deref());
     let stdout = io::stdout();
+    if matches!(
+        cli.command,
+        Command::Identity(Identity::Create(_) | Identity::Recover { .. })
+    ) {
+        let managed = app::provision::status(None);
+        if managed.managed {
+            eprintln!("{}", managed.summary());
+        }
+    }
     match cli.command {
+        Command::Provision(action) => provision::run(action, active, active_id.is_some())?,
         Command::About => {
             stdout
                 .lock()
@@ -561,7 +586,14 @@ fn run(cli: Cli) -> Result<()> {
                 profile.install_company_policy(&bytes, &authority)?;
                 show_policy(&profile)?;
             }
-            Policy::Show => show_policy(&active()?)?,
+            Policy::Show => {
+                if active_id.is_none() && app::provision::status(None).managed && cli.home.is_none()
+                {
+                    provision::show(None, false)?;
+                } else {
+                    show_policy(&active()?)?;
+                }
+            }
         },
         Command::Encrypt(args) => encrypt::run(args, &active()?)?,
         Command::Inspect(source) => {
@@ -661,6 +693,9 @@ fn finish(result: Result<()>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
+            if let Some(code) = e.downcast_ref::<provision::Attention>() {
+                return ExitCode::from(code.0);
+            }
             eprintln!("mooseoft: {e:#}");
             if let Some(conflict) = e.downcast_ref::<app::OwnDeviceConflict>() {
                 let signer = &conflict.fingerprint;
@@ -688,4 +723,43 @@ fn finish(result: Result<()>) -> ExitCode {
             })
         }
     }
+}
+
+#[test]
+fn provision_machine_without_employee_or_vault() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let _scope = app::test_support::managed_machine(dir.path());
+    let (kit, pins, device) = app::test_support::managed_vector();
+    let kit = kit.to_str().unwrap();
+    let cli = |args: &[&str]| {
+        run(Cli::try_parse_from(
+            std::iter::once("mooseoft").chain(args.iter().copied()),
+        )?)
+    };
+    cli(&[
+        "provision",
+        "install",
+        kit,
+        "--organization",
+        &pins.organization,
+        "--authority",
+        &pins.authority,
+        "--signer",
+        &pins.signer,
+        "--device",
+        &device,
+        "--revision",
+        "1",
+        "--sequence",
+        "1",
+    ])?;
+    cli(&["provision", "status", "--json"])?;
+    cli(&["provision", "update", kit])?;
+    cli(&["policy", "show"])?;
+    assert!(app::provision::status(None).managed);
+    cli(&["provision", "revoke"])?;
+    assert!(cli(&["provision", "status", "--json"]).is_err());
+    cli(&["provision", "remove"])?;
+    assert!(!app::provision::status(None).managed);
+    Ok(())
 }

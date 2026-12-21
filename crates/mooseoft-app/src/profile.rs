@@ -78,6 +78,7 @@ pub enum CompanyRecoveryDevice {
 pub struct Profile {
     pub card: Card,
     company_policy: Option<CompanyPolicy>,
+    pub(crate) machine: provision::Machine,
     pub(crate) replacement: Option<Vec<u8>>,
     protected: Protected,
     pub(crate) home: PathBuf,
@@ -149,6 +150,13 @@ fn lock_profile_home(home: &Path) -> Result<File> {
 
 impl Profile {
     pub fn company_policy(&self) -> Option<&CompanyPolicy> {
+        self.machine
+            .approval()
+            .map(|a| &a.policy)
+            .or(self.local_policy())
+    }
+
+    pub(crate) fn local_policy(&self) -> Option<&CompanyPolicy> {
         self.company_policy.as_ref()
     }
 
@@ -156,6 +164,15 @@ impl Profile {
         let policy = self
             .company_policy()
             .context("no company recovery policy installed")?;
+        if let Some(active) = self.machine.approval() {
+            if let Err(e) = self.authorize_machine() {
+                return Ok(CompanyRecoveryDevice::Unavailable(e));
+            }
+            return Ok(CompanyRecoveryDevice::VerifiedContact {
+                code: active.card.head().to_owned(),
+                renew_before: crate::contacts::format_deadline(active.deadline())?,
+            });
+        }
         let book = self.contacts()?;
         let card = match self.resolve_company_recipient(policy, &book) {
             Ok(card) => card,
@@ -232,6 +249,11 @@ impl Profile {
     pub fn install_company_policy(&mut self, bytes: &[u8], trusted_issuer: &str) -> Result<()> {
         let policy = CompanyPolicy::verify_authority(bytes, trusted_issuer)?;
         let _lock = lock_profile_home(&self.home)?;
+        let _machine = self.authorize_machine()?;
+        ensure!(
+            !self.is_managed(),
+            "Managed by your organization. Only IT can change company recovery"
+        );
         let path = self.path();
         let mut stored = read_stored(&path)?;
         ensure!(
@@ -264,6 +286,10 @@ impl Profile {
         policy: &CompanyPolicy,
         book: &Contacts,
     ) -> Result<Card> {
+        if let Some(active) = self.machine.approval() {
+            ensure!(policy == &active.policy, "managed recovery policy mismatch");
+            return Ok(active.card.clone());
+        }
         let card = if self.card.fingerprint() == policy.recipient {
             self.card.clone()
         } else {
@@ -413,6 +439,7 @@ impl Profile {
             card,
             replacement,
             company_policy: stored.policy()?,
+            machine: provision::Machine::snapshot(),
             protected: stored.credentials,
             home: home.into(),
         })
@@ -492,6 +519,7 @@ impl Profile {
             card,
             replacement,
             company_policy: stored.policy()?,
+            machine: provision::Machine::snapshot(),
             protected: stored.credentials,
             home: home.into(),
         };

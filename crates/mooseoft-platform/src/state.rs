@@ -20,7 +20,7 @@ use crate::directory::windows::check_state_access as check_access;
 #[cfg(unix)]
 use std::io::Write;
 #[cfg(unix)]
-use unix::check_access;
+pub(super) use unix::{check_access, check_owner};
 
 pub fn open_home(path: &Path, create: bool) -> Result<Dir> {
     let path = std::path::absolute(path)?;

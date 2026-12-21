@@ -2499,3 +2499,44 @@ fn personal_copy_conflict_identifies_the_signer_while_the_reader_stays_active(
         assert!(!message.contains(&ui::grouped(signer.card.head())));
     });
 }
+
+#[gpui::test]
+fn managed_banner_precedes_identity_and_policy_is_read_only(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let _scope = core::test_support::managed_machine(dir.path());
+    let (kit, pins, device) = core::test_support::managed_vector();
+    core::provision::install(&kit, pins, &device, 1, 1).unwrap();
+    let home = dir.path().join("employee");
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(home.clone()),
+            identity: None,
+            file: None,
+            stdout: false,
+        },
+    );
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "managed-installation").is_some());
+    let employee = Profile::create(
+        &home,
+        "Employee",
+        &Recovery::derive(&core::new_phrase().unwrap()).unwrap(),
+        Some("synthetic".into()),
+    )
+    .unwrap();
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.refresh();
+            v.navigate(Screen::CompanyPolicy, w, cx);
+            assert!(
+                v.reviewed_profile(employee.card.fingerprint())
+                    .unwrap()
+                    .is_managed()
+            );
+        })
+    });
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "choose-policy").is_none());
+    assert!(element_bounds(cx, "managed-contact").is_some());
+}

@@ -1,0 +1,10 @@
+{
+  "authority": "bd717155e24f37ce3049853ba426c883de67b305282972904c918569a43b0e08",
+  "confirmed": 1800000000,
+  "device": "314c1ea998f24b2e365bb156959b2acccb4c7168430952f72b587ae381934a04",
+  "organization": "Test Org",
+  "recipient": "ad13967b18f58755b8d1f94b9b0e03d0ca1f1ba0f43dbe738ab0c3303d15f701",
+  "revision": 1,
+  "sequence": 1,
+  "signer": "7f0c37456d7eee887ff99c21fd580f1d3eb159845fbb631b0eac6ed20840b642"
+}

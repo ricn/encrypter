@@ -99,6 +99,7 @@ pub struct Desktop {
     pub home: Option<PathBuf>,
     pub profiles: core::ProfileInventory,
     pub profile_error: Option<String>,
+    pub management: core::provision::Status,
     pub active: Option<String>,
     pub people: Vec<Person>,
     pub recovery_device: Option<core::CompanyRecoveryDevice>,
@@ -158,6 +159,7 @@ impl Desktop {
             paper: None,
             focus: cx.focus_handle(),
             profile_error: error,
+            management: core::provision::status(None),
             error: None,
             info: None,
             busy: None,
@@ -222,7 +224,7 @@ impl Desktop {
             .context("Choose an available identity.")?;
         let current = Profile::load(&self.home_path()?, id)?;
         ensure!(
-            displayed.company_policy() == current.company_policy(),
+            displayed.same_company_audience(&current),
             "Company recovery changed. Reopen this screen to review the current recipient."
         );
         Ok(current)
@@ -280,6 +282,7 @@ impl Desktop {
         {
             self.active = Some(only.card.fingerprint().into());
         }
+        self.management = core::provision::status(self.profile());
         if let Some(p) = self.profile() {
             if self.screen == Screen::CompanyPolicy && p.company_policy().is_some() {
                 match p.company_recovery_device() {
@@ -326,7 +329,7 @@ impl Desktop {
                     .spawn(async move {
                         let state = core::ProfileInventory::folder_state(&path)
                             .map_err(|e| format!("{e:#}"));
-                        (path, state)
+                        (path, state, core::provision::status(None))
                     })
                     .await;
                 if last.as_ref() == Some(&snapshot) {
@@ -339,7 +342,11 @@ impl Desktop {
                     let library = matches!(v.screen, Screen::Home | Screen::Identity);
                     // Keep the profile shown for an open review until its action revalidates
                     // the policy on disk. A removed active profile still invalidates the draft.
-                    if !library
+                    if snapshot.2.device == v.management.device
+                        && snapshot.2.managed == v.management.managed
+                        && snapshot.2.sequence == v.management.sequence
+                        && snapshot.2.ready == v.management.ready
+                        && !library
                         && !v.showing_policy_status()
                         && v.profile().is_some_and(|p| {
                             snapshot

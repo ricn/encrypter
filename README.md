@@ -42,7 +42,7 @@ Maya runs `mooseoft decrypt fieldwork.moose --review` to check Alex’s signatur
 - **Protect files and folders.** A single document or a whole folder travels as one signed, encrypted archive. The original stays where it is. Opening the archive saves its contents to a new file or folder.
 - **Share with people you know.** Exchange public contact cards and confirm the other person’s device code in person or on a trusted call. Choose the verified contacts who can open the archive. Include yourself as a recipient to open the same archive later.
 - **Recover after losing a device.** Your 24 recovery words and a surviving archive addressed to you are enough to recover its contents on another computer. Keep a separate backup of the encrypted files. [Paper recovery](docs/guides/recovery.md)
-- **Provide company recovery.** An organization can enroll a work profile so its new archives also open for a designated company custodian. Policies are signed and distributed offline. [Company recovery guide](docs/guides/company-recovery.md)
+- **Provide company recovery.** IT can [provision a managed computer](docs/guides/managed-recovery.md) before sign-in or enroll individual profiles. New archives include the designated company custodian. [Company recovery guide](docs/guides/company-recovery.md)
 
 ## Latest security audit
 

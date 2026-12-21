@@ -56,6 +56,10 @@ impl Person {
         let mut people = Vec::new();
         let now = core::now()?;
         for (id, c) in book.entries() {
+            if profile.is_managed() && profile.company_policy().is_some_and(|p| &p.recipient == id)
+            {
+                continue;
+            }
             let issue = c.sending_issue_at(now);
             let usable = issue.is_none();
             let status = match issue {
@@ -608,6 +612,9 @@ impl Desktop {
                         cx.notify();
                     })),
             );
+        }
+        if self.management.managed {
+            body = body.child(self.managed_contact(cx));
         }
         body.child(self.contact_directory(w, cx))
     }

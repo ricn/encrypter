@@ -145,3 +145,63 @@ fn wrapping_failure_returns_status_one_without_output() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn managed_preview_and_stream_use_the_same_required_recipient() -> Result<()> {
+    use app::{Recovery, test_support};
+    let root = tempfile::tempdir()?;
+    let _scope = test_support::managed_machine(root.path());
+    let (kit, pins, device) = test_support::managed_vector();
+    app::provision::install(&kit, pins, &device, 1, 1)?;
+    let owner = Recovery::derive(&app::new_phrase()?)?;
+    let profile = Profile::create(
+        &root.path().join("employee"),
+        "Employee",
+        &owner,
+        Some("synthetic".into()),
+    )?;
+    let input = root.path().join("note");
+    std::fs::write(&input, b"note")?;
+    let cmd = |extra: &[&str]| {
+        use clap::Parser;
+        let cli = crate::Cli::try_parse_from(
+            ["mooseoft", "encrypt", input.to_str().unwrap()]
+                .into_iter()
+                .chain(extra.iter().copied()),
+        )
+        .unwrap();
+        let crate::Command::Encrypt(args) = cli.command else {
+            panic!("encrypt expected")
+        };
+        args
+    };
+    let mut preview = Vec::new();
+    run_with(
+        cmd(&["--preview"]),
+        &profile,
+        |_| panic!("preview must not unlock"),
+        &mut preview,
+    )?;
+    assert!(String::from_utf8(preview)?.contains("Vault (company recovery)"));
+    let mut bytes = Vec::new();
+    run_with(
+        cmd(&["--out", "-"]),
+        &profile,
+        |p| p.unlock(Some("synthetic".into())),
+        &mut bytes,
+    )?;
+    assert!(!bytes.is_empty());
+    bytes.clear();
+    app::provision::revoke()?;
+    assert!(
+        run_with(
+            cmd(&["--out", "-"]),
+            &profile,
+            |p| p.unlock(Some("synthetic".into())),
+            &mut bytes
+        )
+        .is_err()
+    );
+    assert!(bytes.is_empty());
+    Ok(())
+}

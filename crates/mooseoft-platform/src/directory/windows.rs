@@ -82,6 +82,10 @@ fn effective_user(user: &mut SE_TOKEN_USER) -> io::Result<()> {
 /// Validate the security descriptor of the open object, including non-owner grants.
 /// Ancestors may permit creating children when existing entries cannot be replaced.
 pub(crate) fn check_state_access(file: &File, ancestor: bool) -> Result<()> {
+    check_access(file, ancestor, false)
+}
+
+pub(crate) fn check_access(file: &File, ancestor: bool, machine: bool) -> Result<()> {
     use std::os::windows::fs::MetadataExt;
     use windows_sys::Win32::{
         Foundation::{GENERIC_ALL, GENERIC_WRITE, LocalFree},
@@ -128,7 +132,7 @@ pub(crate) fn check_state_access(file: &File, ancestor: bool) -> Result<()> {
     // SAFETY: callers supply SIDs from the live security descriptor. The token SID
     // points into user, and installer contains a complete aligned six-subauthority SID.
     let trusted = |sid| unsafe {
-        EqualSid(sid, user.Anonymous1.User.Sid) != 0
+        (!machine && EqualSid(sid, user.Anonymous1.User.Sid) != 0)
             || IsWellKnownSid(sid, WinBuiltinAdministratorsSid) != 0
             || IsWellKnownSid(sid, WinLocalSystemSid) != 0
             || EqualSid(sid, installer.as_ptr().cast_mut().cast()) != 0
