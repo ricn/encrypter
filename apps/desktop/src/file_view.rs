@@ -603,26 +603,25 @@ impl Desktop {
         };
         let archive = self.mode == Mode::Archive;
         let folder = checked.collection().is_some() && !archive;
-        let save = if archive {
-            "Save encrypted copy once…"
-        } else if folder {
-            "Save unencrypted folder once…"
+        let mut buttons = vec![PromptButton::cancel("Go back")];
+        let destination = if self.file_write_paused() {
+            "Encrypted copies are paused. Contact IT."
         } else {
-            "Save unencrypted copy once…"
-        };
-        let destination = if self.stdout.is_some() && !archive {
-            "Output goes to standard output."
-        } else {
-            "Choose a new destination to save this copy."
+            buttons.push(PromptButton::new(if archive {
+                "Save encrypted copy once…"
+            } else if folder {
+                "Save unencrypted folder once…"
+            } else {
+                "Save unencrypted copy once…"
+            }));
+            if self.stdout.is_some() && !archive {
+                "Output goes to standard output."
+            } else {
+                "Choose a new destination to save this copy."
+            }
         };
         let detail = format!("{detail}\n\n{destination}");
-        let answer = w.prompt(
-            level,
-            "Sender report",
-            Some(&detail),
-            &[PromptButton::cancel("Go back"), PromptButton::new(save)],
-            cx,
-        );
+        let answer = w.prompt(level, "Sender report", Some(&detail), &buttons, cx);
         self.busy = Some("Review the sender report.");
         cx.notify();
         cx.spawn_in(w, async move |view, cx| {
@@ -732,9 +731,7 @@ impl Desktop {
                 .child(
                     button("back-review", "Back to sender review").on_click(cx.listener(
                         |v, _, _, cx| {
-                            v.screen = Screen::Review;
-                            v.fields.remove("copy-pass");
-                            v.fields.remove("replacement-authority");
+                            v.cancel_personal_copy();
                             cx.notify();
                         },
                     )),
@@ -745,6 +742,9 @@ impl Desktop {
                         .primary()
                         .disabled(self.copy_target.is_none())
                         .on_click(cx.listener(|v, _, w, cx| {
+                            if !v.can_save_encrypted_copy(cx) {
+                                return;
+                            }
                             v.save_as("personal.moose", w, cx, |v, path, w, cx| {
                                 v.write_personal(path, w, cx)
                             })
@@ -923,7 +923,11 @@ impl Desktop {
                 .child(self.public_value("Device record", &r.head, cx));
         }
         body = body.child(sheet().child(header).child(panel));
+        if self.file_write_paused() {
+            return body.child(self.nav_button("decline", "Go back", Screen::Home, cx));
+        }
         if self.mode == Mode::Open
+            && self.management.blocked.is_none()
             && self.stdout.is_none()
             && self
                 .profiles

@@ -286,6 +286,12 @@ impl Desktop {
         if matches!(self.screen, Screen::File(_)) && self.file_write_paused() {
             self.fields.remove("pass");
             self.paper = None;
+            if self.restored.take().is_some() {
+                self.info = Some("Identity restored. Send your new contact card and confirm its device code independently. You can still decrypt existing files.".into());
+            }
+        }
+        if self.screen == Screen::ProtectCopy && self.management.blocked.is_some() {
+            self.cancel_personal_copy();
         }
         if let Some(p) = self.profile() {
             if self.screen == Screen::CompanyPolicy && p.company_policy().is_some() {
@@ -300,6 +306,23 @@ impl Desktop {
                 Err(e) => self.profile_error = Some(format!("{e:#}")),
             }
         }
+    }
+
+    pub(crate) fn cancel_personal_copy(&mut self) {
+        self.copy_target = None;
+        self.fields.remove("copy-pass");
+        self.fields.remove("replacement-authority");
+        self.screen = Screen::Review;
+    }
+
+    // The profile watcher waits while a native dialog is open.
+    pub(crate) fn can_save_encrypted_copy(&mut self, cx: &mut Context<Self>) -> bool {
+        if core::provision::status(self.profile()).ready {
+            return true;
+        }
+        self.refresh();
+        cx.notify();
+        false
     }
 
     fn showing_policy_status(&self) -> bool {

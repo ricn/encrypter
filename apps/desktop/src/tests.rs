@@ -637,6 +637,22 @@ fn check_replacement_banners(view: &Entity<Desktop>, cx: &mut VisualTestContext,
     cx.run_until_parked();
 }
 
+fn restore_fixture_vault(view: &Entity<Desktop>, cx: &mut VisualTestContext) {
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(Screen::Restore, w, cx);
+            v.vault = true;
+        })
+    });
+    cx.run_until_parked();
+    set_field(view, cx, "name", "Restored identity");
+    paste_words(view, cx, 0, &format!("{}art", "abandon ".repeat(23)));
+    set_field(view, cx, "pass", "temporary fixture vault");
+    set_field(view, cx, "repeat", "temporary fixture vault");
+    click(cx, "setup-next");
+    click(cx, "enroll");
+}
+
 #[gpui::test]
 fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     cx: &mut TestAppContext,
@@ -655,19 +671,7 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
         stdout: false,
     };
     let (view, cx) = desk(cx, launch);
-    cx.update(|w, cx| {
-        view.update(cx, |v, cx| {
-            v.navigate(Screen::Restore, w, cx);
-            v.vault = true;
-        })
-    });
-    cx.run_until_parked();
-    set_field(&view, cx, "name", "Restored identity");
-    paste_words(&view, cx, 0, &format!("{}art", "abandon ".repeat(23)));
-    set_field(&view, cx, "pass", "temporary fixture vault");
-    set_field(&view, cx, "repeat", "temporary fixture vault");
-    click(cx, "setup-next");
-    click(cx, "enroll");
+    restore_fixture_vault(&view, cx);
     cx.update(|_, cx| {
         let v = view.read(cx);
         assert!(v.screen == Screen::File(Mode::Archive), "{:?}", v.error);
@@ -2500,12 +2504,27 @@ fn personal_copy_conflict_identifies_the_signer_while_the_reader_stays_active(
     });
 }
 
+fn install_managed_recovery(root: &Path) -> impl Drop {
+    let scope = core::test_support::managed_machine(root);
+    let (kit, pins, device) = core::test_support::managed_vector();
+    core::provision::install(&kit, pins, &device, 1, 1).unwrap();
+    scope
+}
+
+fn fixture_profile(home: &Path, name: &str) -> Profile {
+    Profile::create(
+        home,
+        name,
+        &Recovery::derive(&core::new_phrase().unwrap()).unwrap(),
+        Some("synthetic".into()),
+    )
+    .unwrap()
+}
+
 #[gpui::test]
 fn managed_banner_precedes_identity_and_policy_is_read_only(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let _scope = core::test_support::managed_machine(dir.path());
-    let (kit, pins, device) = core::test_support::managed_vector();
-    core::provision::install(&kit, pins, &device, 1, 1).unwrap();
+    let _scope = install_managed_recovery(dir.path());
     let home = dir.path().join("employee");
     let (view, cx) = desk(
         cx,
@@ -2518,13 +2537,15 @@ fn managed_banner_precedes_identity_and_policy_is_read_only(cx: &mut TestAppCont
     );
     cx.run_until_parked();
     assert!(element_bounds(cx, "managed-installation").is_some());
-    let employee = Profile::create(
-        &home,
-        "Employee",
-        &Recovery::derive(&core::new_phrase().unwrap()).unwrap(),
-        Some("synthetic".into()),
-    )
-    .unwrap();
+    let employee = fixture_profile(&home, "Employee");
+    let colleague = fixture_profile(&dir.path().join("colleague"), "Colleague");
+    let alias = &employee.company_policy().unwrap().name;
+    let card = colleague
+        .introduction(&colleague.unlock(Some("synthetic".into())).unwrap())
+        .unwrap();
+    employee.import(&card, Some(alias)).unwrap();
+    let id = colleague.card.fingerprint();
+    employee.confirm_device(id, colleague.card.head()).unwrap();
     cx.update(|w, cx| {
         view.update(cx, |v, cx| {
             v.refresh();
@@ -2552,20 +2573,19 @@ fn managed_banner_precedes_identity_and_policy_is_read_only(cx: &mut TestAppCont
         if screen == Screen::People {
             assert!(element_bounds(cx, "managed-contact").is_some());
         }
+        if screen == Screen::File(Mode::Share) {
+            assert!(element_bounds(cx, "managed-recipient").is_some());
+            cx.update(|_, cx| assert!(view.read(cx).people[0].name.contains("Personal contact")));
+            click(cx, format!("to-{id}"));
+            cx.update(|_, cx| assert!(view.read(cx).draft.recipients.contains(id)));
+        }
         if screen == Screen::File(Mode::Protect) {
             assert!(element_bounds(cx, "company-audience").is_some());
         }
     }
     assert!(element_bounds(cx, "run-file").is_some());
     set_field(&view, cx, "pass", "temporary fixture vault");
-    core::provision::revoke().unwrap();
-    cx.update(|_, cx| {
-        view.update(cx, |v, cx| {
-            v.refresh();
-            cx.notify();
-        })
-    });
-    cx.run_until_parked();
+    revoke_and_refresh(&view, cx);
     assert!(element_bounds(cx, "run-file").is_none());
     cx.update(|_, cx| assert!(!view.read(cx).fields.contains_key("pass")));
     cx.update(|w, cx| {
@@ -2587,4 +2607,142 @@ fn managed_banner_precedes_identity_and_policy_is_read_only(cx: &mut TestAppCont
         cx.run_until_parked();
         assert_eq!(element_bounds(cx, "run-file").is_some(), mode == Mode::Open);
     }
+}
+
+fn revoke_and_refresh(view: &Entity<Desktop>, cx: &mut VisualTestContext) {
+    core::provision::revoke().unwrap();
+    cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.refresh();
+            assert!(v.management.blocked.is_some());
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn managed_pause_cancels_fresh_copy_but_preserves_plaintext_review(tcx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let _scope = install_managed_recovery(dir.path());
+    let home = dir.path().join("home");
+    let reader = fixture_profile(&home, "Reader");
+    let other = fixture_profile(&home, "Other");
+    let file = dir.path().join("in.moose");
+    reader
+        .encrypt(
+            &reader.unlock(Some("synthetic".into())).unwrap(),
+            &b"demo"[..],
+            core::Destination::File(&file),
+            "demo",
+            &[],
+            true,
+        )
+        .unwrap();
+    let (view, cx) = desk(
+        tcx,
+        Launch {
+            home: Some(home),
+            identity: Some(reader.card.fingerprint().to_owned()),
+            file: Some(file),
+            stdout: false,
+        },
+    );
+    cx.simulate_resize(size(px(1100.), px(1300.)));
+    set_field(&view, cx, "pass", "synthetic");
+    click(cx, "run-file");
+    click(cx, "protect-copy");
+    click(cx, format!("target-{}", other.card.fingerprint()));
+    set_field(&view, cx, "copy-pass", "synthetic");
+    revoke_and_refresh(&view, cx);
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::Review && v.staged.is_some());
+        assert!(v.copy_target.is_none());
+        assert!(!v.fields.contains_key("copy-pass"));
+    });
+    assert!(element_bounds(cx, "save-personal").is_none());
+    assert!(element_bounds(cx, "protect-copy").is_none());
+    click(cx, "approve");
+    let plain = dir.path().join("plain");
+    save_to(cx, &plain);
+    assert!(fs::read(&plain).unwrap() == b"demo");
+}
+
+#[gpui::test]
+fn managed_pause_keeps_archive_review_read_only(tcx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let _scope = install_managed_recovery(dir.path());
+    let file = dir.path().join("in.moose");
+    fs::write(
+        &file,
+        include_bytes!("../../../testdata/packages/signed-v1.moose"),
+    )
+    .unwrap();
+    let (view, cx) = desk(
+        tcx,
+        Launch {
+            home: Some(dir.path().join("home")),
+            identity: None,
+            file: None,
+            stdout: false,
+        },
+    );
+    cx.simulate_resize(size(px(1100.), px(1300.)));
+    restore_fixture_vault(&view, cx);
+    cx.update(|_, cx| view.update(cx, |v, cx| v.selected_file(file, cx)));
+    cx.run_until_parked();
+    click(cx, "run-file");
+    assert!(element_bounds(cx, "approve").is_some());
+    click(cx, "read-report");
+    core::provision::revoke().unwrap();
+    cx.simulate_prompt_answer("Save encrypted copy once…");
+    cx.run_until_parked();
+    assert!(!cx.did_prompt_for_new_path());
+    assert!(element_bounds(cx, "approve").is_none());
+    click(cx, "read-report");
+    assert!(cx.pending_prompt().unwrap().1.contains("Contact IT"));
+    cx.simulate_prompt_answer("Go back");
+    cx.run_until_parked();
+    click(cx, "decline");
+    cx.update(|_, cx| assert!(view.read(cx).staged.is_none()));
+}
+
+fn check_paused_restore(tcx: &mut TestAppContext, already_paused: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let _scope = install_managed_recovery(dir.path());
+    if already_paused {
+        core::provision::revoke().unwrap();
+    }
+    let (view, cx) = desk(
+        tcx,
+        Launch {
+            home: Some(dir.path().join("home")),
+            identity: None,
+            file: None,
+            stdout: false,
+        },
+    );
+    restore_fixture_vault(&view, cx);
+    if !already_paused {
+        cx.update(|_, cx| assert!(view.read(cx).restored.is_some()));
+        revoke_and_refresh(&view, cx);
+    }
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::File(Mode::Archive));
+        assert!(v.management.blocked.is_some());
+        assert!(v.restored.is_none() && v.pass(cx).is_none());
+    });
+    assert!(element_bounds(cx, "run-file").is_none());
+}
+
+#[gpui::test]
+fn managed_pause_during_restore_discards_cached_credentials(cx: &mut TestAppContext) {
+    check_paused_restore(cx, true);
+}
+
+#[gpui::test]
+fn managed_pause_after_restore_discards_cached_credentials(cx: &mut TestAppContext) {
+    check_paused_restore(cx, false);
 }

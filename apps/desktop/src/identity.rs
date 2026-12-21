@@ -176,7 +176,6 @@ impl Desktop {
             v.expected_paper_identity = None;
             let draft = v.return_to.take();
             v.clear_fields();
-            v.refresh();
             let recovered = enrollment.words.is_none();
             if let Some(mode) = draft.or(recovered.then_some(Mode::Archive)) {
                 v.mode = mode;
@@ -192,6 +191,7 @@ impl Desktop {
                         "Replacement ready. Send your new contact card and confirm its device code independently. You can also recover an archive here."
                     }.into());
                 }
+                v.refresh();
             } else {
                 v.navigate(Screen::Identity, w, cx);
                 v.info = Some("Your identity is ready. Export your contact card and confirm the device code with your contacts.".into());

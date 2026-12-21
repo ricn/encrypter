@@ -55,9 +55,9 @@ impl Person {
         let book = profile.contacts()?;
         let mut people = Vec::new();
         let now = core::now()?;
+        let managed = profile.company_policy().filter(|_| profile.is_managed());
         for (id, c) in book.entries() {
-            if profile.is_managed() && profile.company_policy().is_some_and(|p| &p.recipient == id)
-            {
+            if managed.is_some_and(|p| &p.recipient == id) {
                 continue;
             }
             let issue = c.sending_issue_at(now);
@@ -71,7 +71,11 @@ impl Person {
                 Some(core::ContactIssue::UpdateCard(_)) => "Update card",
             };
             people.push(Self {
-                name: c.alias.clone(),
+                name: if managed.is_some_and(|p| p.name == c.alias) {
+                    format!("{} · Personal contact", c.alias)
+                } else {
+                    c.alias.clone()
+                },
                 id: id.clone(),
                 status,
                 usable,

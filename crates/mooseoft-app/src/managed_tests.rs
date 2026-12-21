@@ -414,7 +414,7 @@ fn prepare_runner_kit() -> Result<()> {
 }
 
 #[test]
-fn refresh_cannot_extend_an_old_card_or_replace_a_pinned_device() -> Result<()> {
+fn managed_recipient_alias_cannot_select_a_personal_contact() -> Result<()> {
     let company = Company::new()?;
     let work = tempdir()?;
     let _fixture = mooseoft_platform::machine::test_location(work.path());
@@ -440,6 +440,29 @@ fn refresh_cannot_extend_an_old_card_or_replace_a_pinned_device() -> Result<()> 
             .import(&fs::read(company.path().join("company.contact"))?, None)
             .is_err()
     );
+    let to = [alias.clone()];
+    assert!(employee.preview_encryption("a", &to, false).is_err());
+    let out = work.path().join("copy.moose");
+    let result = employee.encrypt(
+        &employee.unlock(pass())?,
+        &b"example"[..],
+        Destination::File(&out),
+        "a",
+        &to,
+        false,
+    );
+    assert!(result.is_err());
+    assert!(!out.try_exists()?);
+    Ok(())
+}
+
+#[test]
+fn refresh_cannot_extend_an_old_card_or_replace_a_pinned_device() -> Result<()> {
+    let company = Company::new()?;
+    let work = tempdir()?;
+    let _fixture = mooseoft_platform::machine::test_location(work.path());
+    company.install()?;
+    let employee = Profile::create(work.path(), "Worker", &owner()?, pass())?;
     let first = fs::read(company.path().join("company.renewal"))?;
     at(5);
     company.sign(&company.vault, 2)?;

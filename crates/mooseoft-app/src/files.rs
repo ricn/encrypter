@@ -115,12 +115,12 @@ impl Profile {
             audience.push(self.card.clone());
         }
         for name in to {
-            let recipient = match self.machine.approval() {
-                Some(company)
-                    if parse_fingerprint(name).as_deref().ok()
-                        == Some(company.card.fingerprint()) =>
-                {
-                    company.card.clone()
+            let recipient = match (self.machine.approval(), parse_fingerprint(name)) {
+                (Some(company), Ok(id)) if id == company.card.fingerprint() => company.card.clone(),
+                (Some(company), Err(_)) if name == &company.policy.name => {
+                    anyhow::bail!(
+                        "This name matches the company recovery contact. Use the full fingerprint to select a recipient"
+                    )
                 }
                 _ => book.recipient_card(name)?,
             };

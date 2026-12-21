@@ -355,8 +355,11 @@ impl Desktop {
     }
 
     pub fn export_review(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(file) = &self.staged else { return };
         let archive = self.mode == Mode::Archive;
+        if archive && !self.can_save_encrypted_copy(cx) {
+            return;
+        }
+        let Some(file) = &self.staged else { return };
         let suggested = if archive {
             "restored.moose"
         } else {
