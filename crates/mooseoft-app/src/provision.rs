@@ -151,7 +151,10 @@ impl Approval {
         self.card_expires.min(self.renewal.expires)
     }
     fn ready(&self, at: u64) -> Result<()> {
-        ensure!(!self.revoked, "company recovery device revoked. Contact IT");
+        ensure!(
+            !self.revoked,
+            "Company recovery device revoked. Contact IT."
+        );
         ensure!(
             at >= self.renewal.confirmed,
             "Company recovery approval is not yet valid. Check the clock or contact IT"

@@ -324,6 +324,7 @@ impl Render for Desktop {
             )
             .when(
                 self.busy.is_none()
+                    && !self.file_write_paused()
                     && matches!(self.screen, Screen::File(Mode::Open | Mode::Archive)),
                 |shell| {
                     shell.on_action(cx.listener(|v, _: &CheckSelected, w, cx| v.file_action(w, cx)))

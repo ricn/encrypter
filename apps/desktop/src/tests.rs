@@ -2556,7 +2556,18 @@ fn managed_banner_precedes_identity_and_policy_is_read_only(cx: &mut TestAppCont
             assert!(element_bounds(cx, "company-audience").is_some());
         }
     }
+    assert!(element_bounds(cx, "run-file").is_some());
+    set_field(&view, cx, "pass", "temporary fixture vault");
     core::provision::revoke().unwrap();
+    cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.refresh();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "run-file").is_none());
+    cx.update(|_, cx| assert!(!view.read(cx).fields.contains_key("pass")));
     cx.update(|w, cx| {
         view.update(cx, |v, cx| {
             v.navigate(Screen::File(Mode::Share), w, cx);
@@ -2570,4 +2581,10 @@ fn managed_banner_precedes_identity_and_policy_is_read_only(cx: &mut TestAppCont
         })
     });
     cx.run_until_parked();
+    assert!(element_bounds(cx, "run-file").is_none());
+    for mode in [Mode::Archive, Mode::Open] {
+        cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::File(mode), w, cx)));
+        cx.run_until_parked();
+        assert_eq!(element_bounds(cx, "run-file").is_some(), mode == Mode::Open);
+    }
 }

@@ -430,6 +430,9 @@ impl Desktop {
             }
             body = body.child(audience);
         }
+        if self.file_write_paused() {
+            return body;
+        }
         if matches!(mode, Mode::Open | Mode::Archive) {
             let retry = if self.stdin && self.draft.file.is_none() {
                 "If the limit is too low, restart the pipeline and raise or clear the limit."
@@ -513,6 +516,10 @@ impl Desktop {
             )
     }
 
+    pub(crate) fn file_write_paused(&self) -> bool {
+        self.mode != Mode::Open && self.management.blocked.is_some()
+    }
+
     pub(crate) fn file_needs_profile(&self) -> bool {
         matches!(self.mode, Mode::Protect | Mode::Share | Mode::Archive)
             || (self.mode == Mode::Open && self.draft.key == KeySource::Device)
@@ -549,13 +556,19 @@ impl Desktop {
                 Screen::Home,
                 cx,
             ))
-            .child(
-                div().child(
-                    button("run-file", label)
-                        .icon(icon)
-                        .primary()
-                        .on_click(cx.listener(|v, _, w, cx| v.file_action(w, cx))),
-                ),
+            .when_else(
+                self.file_write_paused(),
+                |row| row.child(note("Encryption paused · Contact IT")),
+                |row| {
+                    row.child(
+                        div().child(
+                            button("run-file", label)
+                                .icon(icon)
+                                .primary()
+                                .on_click(cx.listener(|v, _, w, cx| v.file_action(w, cx))),
+                        ),
+                    )
+                },
             )
     }
     pub fn read_report(&mut self, w: &mut Window, cx: &mut Context<Self>) {

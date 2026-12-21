@@ -283,6 +283,10 @@ impl Desktop {
             self.active = Some(only.card.fingerprint().into());
         }
         self.management = core::provision::status(self.profile());
+        if matches!(self.screen, Screen::File(_)) && self.file_write_paused() {
+            self.fields.remove("pass");
+            self.paper = None;
+        }
         if let Some(p) = self.profile() {
             if self.screen == Screen::CompanyPolicy && p.company_policy().is_some() {
                 match p.company_recovery_device() {
