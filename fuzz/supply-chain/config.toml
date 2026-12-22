@@ -100,14 +100,30 @@ version = "1.5.1"
 criteria = "safe-to-run"
 
 [[exemptions.aws-lc-rs]]
-version = "1.19.0"
+version = "1.20.0"
 criteria = "safe-to-run"
-notes = "Pre-existing at 2790bf6, review entropy, secret handling and provider boundaries before renewal."
+notes = """
+reviewer = "ricn"
+reason = "Keep the Rust wrapper aligned with the reviewed native update for ML-DSA state cleanup. The pinned peers have no applicable audit."
+mitigation = "Limit use to the reviewed artifacts and features. Check release linkage, monitor advisories and reassess peer coverage before expiry. Remove the exemption when covered."
+expires = 2027-01-21
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "PR #140 at b9db0c19, src/pqdsa/key_pair.rs and src/aead/unbound_key.rs. On macOS arm64, 146 release tests passed along with independent Python signature and archive exchange checks."
+"""
 
 [[exemptions.aws-lc-sys]]
-version = "0.47.0"
+version = "0.48.0"
 criteria = "safe-to-run"
-notes = "Pre-existing at 2790bf6, review entropy, secret handling and provider boundaries before renewal."
+notes = """
+reviewer = "ricn"
+reason = "Adopt AWS-LC 5.16.0 to clear ML-DSA SHAKE state after use. The pinned peers have no applicable audit."
+mitigation = "Limit use to the reviewed artifacts and features. Check release linkage, monitor advisories and reassess peer coverage before expiry. Remove the exemption when covered."
+expires = 2027-01-21
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "PR #140 at b9db0c19, crypto/fipsmodule/ml_dsa/fips202x4_glue.h and cipher/aead.c. All 2016 native files matched upstream aadfbaa4. Mac arm64 SHAKE and AES comparisons passed, 90 altered inputs were rejected and all 26 Windows objects matched rebuilds apart from timestamps and source paths."
+"""
 
 [[exemptions.base16ct]]
 version = "1.0.0"
@@ -339,10 +355,6 @@ criteria = "safe-to-run"
 
 [[exemptions.fs_at]]
 version = "0.2.1"
-criteria = "safe-to-run"
-
-[[exemptions.fs_extra]]
-version = "1.3.0"
 criteria = "safe-to-run"
 
 [[exemptions.futures-lite]]

@@ -1,4 +1,25 @@
 # Targeted reviews for newly introduced critical artifacts in either lockfile.
 # These complement cargo-vet. They are not cargo-vet certifications.
 # See supply-chain/README.md for the required fields and evidence.
-review = []
+
+[[review]]
+name = "aws-lc-rs"
+version = "1.20.0"
+checksum = "2dbbdc8722ddc7f6da71858a981715a41419aec33c97fee383567cece1b67ba8"
+reviewer = "ricn"
+reviewed = 2026-12-22
+scope = "Traced seeded ML-DSA-87 keys, empty-context signing, signature lengths, verification and in-place AES-256-GCM failures through the identity, envelope and vault callers. Optional APIs remain outside this review."
+evidence = "PR #140 at b9db0c19, src/pqdsa/key_pair.rs and src/aead/unbound_key.rs. On macOS arm64, 146 release tests passed along with independent Python signature and archive exchange checks."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+
+[[review]]
+name = "aws-lc-sys"
+version = "0.48.0"
+checksum = "82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563"
+reviewer = "ricn"
+reviewed = 2026-12-22
+scope = "Reviewed native build selection, ML-DSA batched SHAKE and cleanup, ARM DIT handling, Windows entropy teardown, GCM authentication and packaged assembly. The review covered selected native paths and did not exhaustively check alternate build modes or machine code."
+evidence = "PR #140 at b9db0c19, crypto/fipsmodule/ml_dsa/fips202x4_glue.h and cipher/aead.c. All 2016 native files matched upstream aadfbaa4. Mac arm64 SHAKE and AES comparisons passed, 90 altered inputs were rejected and all 26 Windows objects matched rebuilds apart from timestamps and source paths."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
