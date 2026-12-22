@@ -24,8 +24,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The published v0.1.3 baseline predates Linux and Windows ARM64.
-        os: ${{ fromJSON(github.event_name == 'release' && '["ubuntu-24.04","ubuntu-24.04-arm","macos-latest","windows-latest","windows-11-arm"]' || '["ubuntu-24.04","macos-latest","windows-latest"]') }}
+        # v0.1.3 predates Linux and Windows ARM64. Reserve macOS for publication (#143).
+        os: ${{ fromJSON(github.event_name == 'release' && '["ubuntu-24.04","ubuntu-24.04-arm","macos-latest","windows-latest","windows-11-arm"]' || '["ubuntu-24.04","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 18
     steps:

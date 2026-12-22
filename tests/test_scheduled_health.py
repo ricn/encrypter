@@ -83,6 +83,10 @@ class ScheduleTests(unittest.TestCase):
     def test_dependency_reviews_are_monitored_weekly(self):
         self.assertIn(health.Check("dependency-reviews.yml", "Dependency reviews", 7), health.checks())
 
+    def test_only_scheduled_native_recovery_jobs_are_monitored(self):
+        native = [check for check in health.checks() if check.workflow == "native-recovery.yml"]
+        self.assertEqual(native, [health.Check("native-recovery.yml", "Windows DPAPI", 7)])
+
     def test_notice_uses_only_allowed_metadata(self):
         message = health.notice("ricn/encrypter", self.job, self.good)
         self.assertEqual(message, "RustSec advisories " + "a" * 40 +

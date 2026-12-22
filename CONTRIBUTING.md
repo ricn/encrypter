@@ -52,6 +52,8 @@ For a bug fix, first run a regression test that fails on the reported behavior. 
 
 For missed or failed jobs, see [scheduled security checks and private notifications](docs/scheduled-checks.md).
 
+While [hosted macOS capacity is limited](https://github.com/ricn/encrypter/issues/143), pull requests and pushes to main run the workspace checks on Linux and Windows. GitHub marks the macOS job as skipped. The release workflow runs it after validating the version tag. For macOS changes, run the checks locally before merging.
+
 Run these commands from the repository root. The workspace flag includes the desktop app and all four shared crates.
 
 ```sh
@@ -229,7 +231,7 @@ cargo test --locked --release -p mooseoft-app --lib profile::native_tests::unpub
 
 The [Linux native enrollment job](.github/workflows/linux-native.yml) runs the same test on a fresh Ubuntu runner with a disposable home, private D-Bus session and unlocked GNOME Keyring. It runs on pull requests that change the workflow, a shared crate, the workspace manifest, the lockfile or the Rust toolchain. The job summary records the tested commit, environment and outcome. Keep provider review details and credentials private.
 
-The [macOS and Windows jobs](.github/workflows/native-recovery.yml) and the Linux test run weekly, on manual dispatch and on relevant pull requests. The Linux worker also disconnects from the session bus during cleanup and verifies retry after reconnecting. The macOS runner selects a disposable Keychain and restores the previous settings before deleting it. An injected deletion error in the ordinary enrollment tests covers a temporarily unavailable store without locking the system Keychain.
+The [Windows job](.github/workflows/native-recovery.yml) and the Linux test run weekly, on manual dispatch and on relevant pull requests. The [macOS workspace job](.github/workflows/rust.yml) runs the Keychain test on validated release tags. The Linux worker also disconnects from the session bus during cleanup and verifies retry after reconnecting. The macOS runner selects a disposable Keychain and restores the previous settings before deleting it. An injected deletion error in the ordinary enrollment tests covers a temporarily unavailable store without locking the system Keychain.
 
 For an interactive macOS check, create a temporary VM user, log in, unlock its empty login Keychain and use the exact test above. If prompted, allow access only for the test executable. In a disposable Windows VM account, run the following command.
 
