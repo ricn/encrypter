@@ -3,7 +3,7 @@ use crate::{desktop::Mode, ui::*};
 use anyhow::Result;
 use gpui::{prelude::*, *};
 use gpui_component::{
-    Disableable, IconName, h_flex,
+    IconName, h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
 };
@@ -136,9 +136,7 @@ impl Desktop {
         )
     }
     fn show_contact(&mut self, id: String) {
-        for key in ["device-code", "generation", "head"] {
-            self.fields.remove(key);
-        }
+        self.device_code = None;
         self.selected_person = Some(id);
         self.public_details = false;
         self.screen = Screen::Verify;
@@ -238,7 +236,12 @@ impl Desktop {
                 .iter()
                 .find(|p| Some(&p.id) == self.selected_person.as_ref())
                 .ok_or_else(|| anyhow::anyhow!("Select a contact."))?;
-            Ok((p, person.id.clone(), self.value("device-code", cx)))
+            let code = self
+                .device_code
+                .as_ref()
+                .and_then(|entry| entry.matching_code(person, cx))
+                .ok_or_else(|| anyhow::anyhow!("Check the full device code with the owner."))?;
+            Ok((p, person.id.clone(), code))
         };
         let (p, id, code) = match begin() {
             Ok(v) => v,
@@ -251,12 +254,16 @@ impl Desktop {
             "Verifying this contact…",
             w,
             cx,
-            move || p.confirm_device(&id, &code),
-            |v, _, _, _| {
+            // Refresh on either outcome. Another client may have retired the
+            // device since we compared the code on screen.
+            move || Ok(p.confirm_device(&id, &code)),
+            |v, confirmation, _, cx| {
                 v.refresh();
-                v.fields.remove("device-code");
-                v.fields.remove("generation");
-                v.fields.remove("head");
+                if let Err(error) = confirmation {
+                    v.set_error(error, cx);
+                    return;
+                }
+                v.device_code = None;
                 v.screen = Screen::People;
                 v.info = Some(
                     if v.people
@@ -319,6 +326,7 @@ impl Desktop {
                     v.screen = Screen::People;
                     v.fields.remove("alias");
                     v.fields.remove("card-pass");
+                    v.device_code = None;
                     v.selected_person = None;
                     v.error = None;
                     v.info = None;
@@ -416,6 +424,7 @@ impl Desktop {
                             match result {
                                 Ok(()) => {
                                     v.screen = Screen::People;
+                                    v.device_code = None;
                                     v.selected_person = None;
                                     v.error = None;
                                     v.refresh();
@@ -522,72 +531,11 @@ impl Desktop {
                     return body.child(sheet().child(person_header).child(panel));
                 }
             }
-            let heads: Vec<_> = person
-                .branches
-                .iter()
-                .filter(|(_, _, retired)| !retired)
-                .map(|(_, head, _)| head.clone())
-                .collect();
             let can_retire = person.selected_head.is_some();
-            let verify_label = if person.usable {
-                "Reconfirm device"
-            } else {
-                "Verify contact"
-            };
-            let input = self.live_input("device-code", "Current device code from the owner", w, cx);
-            let entered = input.read(cx).value();
-            let code = core::parse_fingerprint(&entered).ok();
-            let exact_match = code.as_ref().is_some_and(|code| heads.contains(code));
-            let mut verification = section().rounded_xl().p_5().gap_3()
-                .child(ink("Confirm the device code").text_lg())
-                .child(note("Ask for the device code in the owner’s Identities view, in person or on a call you trust. Confirm it every 30 days and after a device change."))
-                .child(field("Owner’s device code", &input));
-            if let Some(code) = code {
-                verification = verification.child(
-                    h_flex()
-                        .gap_2()
-                        .id(if exact_match {
-                            "fingerprints-match"
-                        } else {
-                            "fingerprints-differ"
-                        })
-                        .test_support()
-                        .child(identicon(&code))
-                        .child(
-                            note(if exact_match {
-                                "Device code matches."
-                            } else {
-                                "Device code differs. Ask for the current card."
-                            })
-                            .text_color(rgb(if exact_match {
-                                GREEN
-                            } else {
-                                RED
-                            })),
-                        ),
-                );
-            } else if !entered.trim().is_empty() {
-                let digits = compact_identifier(&entered);
-                let feedback = if digits.len() < 64 && digits.bytes().all(|b| b.is_ascii_hexdigit())
-                {
-                    note(format!("{} of 64 digits entered", digits.len()))
-                } else {
-                    note("The code must contain 64 hexadecimal digits (0–9 and A–F).")
-                        .text_color(rgb(RED))
-                };
-                verification = verification.child(feedback.text_xs());
-            }
-            verification = verification.child(
-                h_flex().child(
-                    div().child(
-                        button("verify", verify_label)
-                            .primary()
-                            .icon(IconName::Check)
-                            .disabled(!exact_match)
-                            .on_click(cx.listener(|v, _, w, cx| v.verify(w, cx))),
-                    ),
-                ),
-            );
+            let entry = self
+                .device_code
+                .get_or_insert_with(|| crate::device_code::DeviceCode::new(w, cx));
+            let verification = entry.form(person, w, cx);
             return body
                 .child(sheet().child(person_header).child(panel))
                 .child(verification)

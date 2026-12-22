@@ -117,7 +117,6 @@ impl Desktop {
             )
     }
     pub fn public_value(&self, label: &'static str, value: &str, cx: &Context<Self>) -> Div {
-        let raw = value.to_owned();
         let display = grouped(value);
         h_flex()
             .gap_2()
@@ -137,16 +136,22 @@ impl Desktop {
                             .text_xs(),
                     ),
             )
-            .child(
-                button(label, "Copy")
-                    .ghost()
-                    .icon(IconName::Copy)
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(raw.clone()));
-                        v.info = Some(format!("{label} copied."));
-                        cx.notify();
-                    })),
-            )
+            .child(Self::copy_public_value(label, value, cx))
+    }
+    pub(crate) fn copy_public_value(
+        label: &'static str,
+        value: &str,
+        cx: &Context<Self>,
+    ) -> ActionButton {
+        let raw = value.to_owned();
+        button(label, "Copy")
+            .ghost()
+            .icon(IconName::Copy)
+            .on_click(cx.listener(move |v, _, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(raw.clone()));
+                v.info = Some(format!("{label} copied."));
+                cx.notify();
+            }))
     }
     fn done_view(&self, cx: &Context<Self>) -> Div {
         let Some(r) = &self.receipt else {
@@ -236,7 +241,7 @@ impl Render for Desktop {
                 | Screen::Verify
                 | Screen::ImportCard
                 | Screen::ExportCard => self.people_view(w, cx),
-                Screen::Identity | Screen::Exposed => self.identity_view(cx),
+                Screen::Identity | Screen::Exposed => self.identity_view(w, cx),
                 Screen::Advanced => self.advanced_view(narrow_workspace, cx),
                 Screen::CompanyPolicy | Screen::IssuePolicy => self.policy_view(w, cx),
                 _ => self.setup_view(w, cx),
