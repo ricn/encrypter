@@ -58,7 +58,7 @@ For the Linux commands, work in the download directory and set `FILE` to the ver
 
 ## Create a draft from a version tag
 
-Pull requests changing the workflow, its scripts or the macOS bundler exercise the same five native targets as a tag build. Pull requests keep all downloads on the runners. Ordinary branch pushes do not trigger packaging.
+Pull requests changing the workflow, its scripts or the macOS bundler exercise both architectures on Linux and Windows. While [runner capacity is limited](https://github.com/ricn/encrypter/issues/143), only tagged builds exercise the Apple Silicon target. Pull requests keep all downloads on the runners. Ordinary branch pushes do not trigger packaging.
 
 The workflow checks the Rust host against the expected target, then checks each extracted executable header before launching that client. Linux also checks glibc requirements and looks for a visible Desktop window on a private X display. On ARM64 Linux and Windows 11, the extracted Desktop encrypts synthetic input and the extracted CLI must restore the exact bytes with the same temporary profile. The test uses a private Secret Service session on Linux and the disposable runner account on Windows. A failed exchange blocks upload.
 
@@ -71,7 +71,7 @@ The workflow checks the Rust host against the expected target, then checks each 
    git push origin refs/tags/v0.1.0
    ```
 
-3. Open **Actions → Release candidate**. The workflow checks the tag against the checked-out commit, its ancestry on `main` and both Cargo versions. It ignores tag updates and deletions. The first write creates an unpublished draft marked **Incomplete build**. Existing releases and drafts for that tag block creation.
+3. Open **Actions → Release candidate**. The workflow checks the tag against the checked-out commit, its ancestry on `main` and both Cargo versions. It ignores tag updates and deletions. The macOS workspace and disposable Keychain checks must pass before draft creation. The first write creates an unpublished draft marked **Incomplete build**. Existing releases and drafts for that tag block creation.
 4. After the run passes, review the draft in **Releases**. Expect 10 ZIPs, nine installers, 19 CycloneDX SBOMs and five `SHA256SUMS-<target>` files, plus `release-manifest.json` and `provenance.jsonl` for the whole release. The final job checks all 45 assets, removes the incomplete label and leaves the release in draft. Publication is a separate manual decision.
 
 Each target builds each client once with the pinned Rust toolchain, locked dependencies and [cargo-auditable](https://github.com/rust-secure-code/cargo-auditable). It strips symbols, packages the executable and licenses, extracts the ZIP and compares its members with the staged files. It verifies macOS signatures, checks the embedded inventory again and runs `cargo audit bin` on each extracted executable. It checks Desktop's `--version` command and compares the CLI's `about` report with the expected version, build number, commit, target and release profile.
@@ -125,7 +125,7 @@ Use a fresh account in an ARM64 Linux session or a Windows 11 ARM64 VM. Verify b
 
 After publishing, check **Actions → Packaged recovery** for the release event. Match the tag, source commit, target and both SHA-256 digests in each job summary against the verified manifest. The workflow runs on a fresh account per target. The original profiles, input files and credential session are removed before the second phase. Only the test archives, their expected content digests and the old public device code pass between phases. The second phase uses the public test words and a new vault passphrase or a fresh native store.
 
-For a repeatable comparison, **Run workflow** replays the v0.1.3 baseline on its three original targets. Pull requests changing the drill or the recovery guides run that same baseline. New publication runs include ARM64 Linux and Windows. The [security policy](../SECURITY.md#release-recovery-evidence) lists the client coverage on each system.
+For a repeatable comparison, **Run workflow** replays the v0.1.3 baseline on x86-64 Linux and Windows. Pull requests changing the drill or the recovery guides run that same baseline. Publication runs cover all five targets, including macOS. The [security policy](../SECURITY.md#release-recovery-evidence) lists the client coverage on each system.
 
 Use the [paper recovery guide](guides/recovery.md) and [company recovery guide](guides/company-recovery.md) to reproduce a failure with a fresh test account and synthetic files. Never copy a personal profile or use real recovery words. Keep only the public build details, pass or fail and a description of the affected step. Discard the account and rerun the failing case after a fix.
 

@@ -36,19 +36,22 @@ jobs:
   audit:
     name: Audit ${{ matrix.target }}
     if: github.event_name == 'pull_request'
-    strategy: &platforms
+    strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
+          # Reserve Apple Silicon runners for tagged builds (#143).
+          - &linux-x64
+            os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-          - os: ubuntu-24.04-arm
+          - &linux-arm64
+            os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-          - os: macos-latest
-            target: aarch64-apple-darwin
-          - os: windows-latest
+          - &windows-x64
+            os: windows-latest
             target: x86_64-pc-windows-msvc
-          - os: windows-11-arm
+          - &windows-arm64
+            os: windows-11-arm
             target: aarch64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -105,8 +108,12 @@ jobs:
       - name: Require a matching version tag on a commit from main
         run: python3 -B tests/release_tag.py check
 
-  draft:
+  macos-workspace:
     needs: validate
+    uses: $/.github/workflows/rust.yml
+
+  draft:
+    needs: macos-workspace
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -123,7 +130,16 @@ jobs:
   package:
     name: Package ${{ matrix.target }}
     needs: draft
-    strategy: *platforms
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - *linux-x64
+          - *linux-arm64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - *windows-x64
+          - *windows-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     permissions:
