@@ -1252,6 +1252,7 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
     click(cx, "run-file");
     let out = dir.path().join("parcel.moose");
     save_to(cx, &out);
+    assert!(element_bounds(cx, "test-recovery").is_none());
     let encrypted = fs::read(out).unwrap();
     let checked = ReaderIdentity::daily(&bob, &b)
         .unwrap()
@@ -1326,17 +1327,13 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
 fn signed_share_reads_the_file_opened_at_selection(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let pass = || Some("temporary fixture vault".into());
-    let profile = |name| {
-        Profile::create(
-            dir.path(),
-            name,
-            &Recovery::derive(&core::new_phrase().unwrap()).unwrap(),
-            pass(),
-        )
-        .unwrap()
+    let profile = |name, words: &bip39::Mnemonic| {
+        Profile::create(dir.path(), name, &Recovery::derive(words).unwrap(), pass()).unwrap()
     };
-    let alice = profile("Alice");
-    let bob = profile("Bob");
+    let alice_words = core::new_phrase().unwrap();
+    let bob_words = core::new_phrase().unwrap();
+    let alice = profile("Alice", &alice_words);
+    let bob = profile("Bob", &bob_words);
     let device = bob.unlock(pass()).unwrap();
     alice
         .import(&bob.introduction(&device).unwrap(), None)
@@ -1357,13 +1354,14 @@ fn signed_share_reads_the_file_opened_at_selection(cx: &mut TestAppContext) {
         cx,
         Launch {
             home: Some(dir.path().into()),
-            identity: Some(alice.card.fingerprint().into()),
+            identity: None,
             file: None,
             stdout: false,
         },
     );
     cx.update(|w, cx| {
         view.update(cx, |v, cx| {
+            v.active = Some(alice.card.fingerprint().into());
             v.navigate(Screen::File(Mode::Share), w, cx);
             v.draft.recipients.insert(bob.card.fingerprint().into());
             v.set_inputs(vec![input.clone()], w, cx);
@@ -1376,6 +1374,17 @@ fn signed_share_reads_the_file_opened_at_selection(cx: &mut TestAppContext) {
     click(cx, "run-file");
     let archive = dir.path().join("shared.moose");
     save_to(cx, &archive);
+    assert!(element_bounds(cx, "test-recovery").is_some());
+    click(cx, "test-recovery");
+    // Bob can read this archive too, but his backup cannot prove Alice's paper works.
+    paste_words(&view, cx, 0, &bob_words.to_string());
+    click(cx, "run-file");
+    cx.update(|_, cx| assert!(view.read(cx).staged.is_none()));
+    paste_words(&view, cx, 0, &alice_words.to_string());
+    click(cx, "run-file");
+    assert!(element_bounds(cx, "recovery-checked").is_some());
+    click(cx, "decline");
+    assert!(!cx.did_prompt_for_new_path());
     let mut received = Vec::new();
     ReaderIdentity::daily(&bob, &device)
         .unwrap()
@@ -1679,6 +1688,7 @@ fn encryption_setup_error_keeps_the_file_available_for_retry(cx: &mut TestAppCon
             } else {
                 save_to(cx, &archive);
             }
+            assert!(element_bounds(cx, "test-recovery").is_none());
             assert!(!archive.try_exists().unwrap());
             cx.update(|_, cx| {
                 let v = view.read(cx);
@@ -1698,11 +1708,12 @@ fn encryption_setup_error_keeps_the_file_available_for_retry(cx: &mut TestAppCon
     cx.update(|_, cx| assert!(view.read(cx).screen == Screen::Done));
 }
 
-#[gpui::test]
-fn desktop_protects_files_and_folders_dropped_on_the_desk(cx: &mut TestAppContext) {
-    let dir = tempfile::tempdir().unwrap();
+fn saved_recovery_copy<'a>(
+    tcx: &'a mut TestAppContext,
+    root: &Path,
+) -> (Entity<Desktop>, &'a mut VisualTestContext, bip39::Mnemonic) {
+    let home = root.join("profile");
     let words = core::new_phrase().unwrap();
-    let home = dir.path().join("profile");
     Profile::create(
         &home,
         "Sender",
@@ -1710,6 +1721,236 @@ fn desktop_protects_files_and_folders_dropped_on_the_desk(cx: &mut TestAppContex
         Some("test vault".into()),
     )
     .unwrap();
+    let input = root.join("letter.txt");
+    fs::write(&input, b"original letter").unwrap();
+    let (view, cx) = desk(tcx, first_launch(&home));
+    cx.update(|w, cx| view.update(cx, |v, cx| v.drop_paths(&[input], w, cx)));
+    cx.run_until_parked();
+    set_field(&view, cx, "pass", "test vault");
+    click(cx, "run-file");
+    save_to(cx, &root.join("letter.moose"));
+    (view, cx, words)
+}
+
+fn assert_empty_paper_entry(v: &Desktop, cx: &gpui::App) {
+    let grid = v.paper.as_ref().unwrap().read(cx);
+    assert!(grid.inputs.iter().all(|i| i.read(cx).text().len() == 0));
+}
+
+#[gpui::test]
+fn recovery_test_requires_fresh_paper_and_explicit_export(tcx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (view, cx, words) = saved_recovery_copy(tcx, root);
+    let source = root.join("letter.txt");
+    let archive = root.join("letter.moose");
+    let encrypted = fs::read(&archive).unwrap();
+    let profile = Profile::select(&root.join("profile"), None).unwrap().path();
+    let before = fs::read(&profile).unwrap();
+    cx.simulate_resize(size(px(570.), px(440.)));
+    cx.run_until_parked();
+    let action = element_bounds(cx, "test-recovery").unwrap();
+    assert!(action.right() <= px(570.) && action.bottom() <= px(440.));
+    click(cx, "test-recovery");
+    assert!(element_bounds(cx, "This device").is_none());
+    assert!(element_bounds(cx, "choose-file").is_none());
+    cx.simulate_resize(size(px(1000.), px(980.)));
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::File(Mode::Open));
+        assert!(v.receipt.is_none() && v.staged.is_none() && v.restored.is_none());
+        assert!(!v.fields.contains_key("pass"));
+        assert_empty_paper_entry(v, cx);
+    });
+    click(cx, "run-file");
+    assert!(element_bounds(cx, "recovery-word-error").is_some());
+    paste_words(&view, cx, 0, &core::new_phrase().unwrap().to_string());
+    click(cx, "run-file");
+    assert!(element_bounds(cx, "recovery-checked").is_none());
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.error.is_some() && v.staged.is_none());
+    });
+    assert!(!cx.did_prompt_for_new_path());
+    paste_words(&view, cx, 0, &words.to_string());
+    click(cx, "run-file");
+    assert!(element_bounds(cx, "recovery-checked").is_some());
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::Review && v.paper.is_none());
+        v.staged
+            .as_ref()
+            .unwrap()
+            .report()
+            .require_verified()
+            .unwrap();
+    });
+    assert!(!cx.did_prompt_for_new_path());
+    click(cx, "approve");
+    cx.simulate_new_path_selection(|_| None);
+    cx.run_until_parked();
+    click(cx, "approve");
+    save_to(cx, &source);
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.error.is_some() && v.staged.is_some());
+    });
+    let out = root.join("comparison.txt");
+    assert!(!out.exists());
+    click(cx, "approve");
+    save_to(cx, &out);
+    assert!(fs::read(out).unwrap() == b"original letter");
+    assert!(fs::read(source).unwrap() == b"original letter");
+    assert!(fs::read(archive).unwrap() == encrypted);
+    assert!(fs::read(profile).unwrap() == before);
+    assert!(element_bounds(cx, "test-recovery").is_none());
+}
+
+#[gpui::test]
+fn recovery_test_reopens_the_saved_path_and_rejects_damage(tcx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (view, cx, words) = saved_recovery_copy(tcx, root);
+    let archive = root.join("letter.moose");
+    let moved = root.join("moved.moose");
+    fs::rename(&archive, &moved).unwrap();
+    click(cx, "test-recovery");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.error.is_some() && v.staged.is_none() && v.paper.is_none());
+    });
+    fs::rename(&moved, &archive).unwrap();
+    click(cx, "test-recovery");
+    paste_words(&view, cx, 0, &words.to_string());
+    // Losing the path during entry must invalidate the original open handle.
+    fs::rename(&archive, &moved).unwrap();
+    click(cx, "run-file");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.error.is_some() && v.staged.is_none());
+        assert_empty_paper_entry(v, cx);
+    });
+    // Retry with a replacement that differs only in the final byte.
+    paste_words(&view, cx, 0, &words.to_string());
+    let mut damaged = fs::read(&moved).unwrap();
+    *damaged.last_mut().unwrap() ^= 1;
+    fs::write(&archive, damaged).unwrap();
+    cx.update(|w, cx| view.update(cx, |v, cx| v.drop_paths(&[moved], w, cx)));
+    click(cx, "run-file");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert_eq!(v.draft.paths, [archive]);
+        assert!(v.error.is_some() && v.staged.is_none());
+    });
+    assert!(element_bounds(cx, "recovery-checked").is_none());
+    assert!(!cx.did_prompt_for_new_path());
+    paste_words(&view, cx, 0, &words.to_string());
+    click(cx, "cancel-file");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::Home && v.paper.is_none() && v.staged.is_none());
+    });
+    assert_eq!(fs::read_dir(root).unwrap().count(), 4);
+}
+
+#[gpui::test]
+fn recovery_test_rechecks_a_replacement_after_cancellation(tcx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (view, cx, words) = saved_recovery_copy(tcx, root);
+    let recipient = Profile::select(&root.join("profile"), None).unwrap();
+    let other = fixture_profile(&root.join("other"), "Other");
+    other
+        .import(
+            &recipient
+                .introduction(&recipient.unlock(Some("test vault".into())).unwrap())
+                .unwrap(),
+            None,
+        )
+        .unwrap();
+    other
+        .confirm_device(recipient.card.fingerprint(), recipient.card.head())
+        .unwrap();
+    let archive = root.join("letter.moose");
+    fs::remove_file(&archive).unwrap();
+    other
+        .encrypt(
+            &other.unlock(Some("synthetic".into())).unwrap(),
+            b"another letter".as_slice(),
+            core::Destination::File(&archive),
+            "other.txt",
+            &[recipient.card.fingerprint().to_owned()],
+            false,
+        )
+        .unwrap();
+    click(cx, "test-recovery");
+    paste_words(&view, cx, 0, &words.to_string());
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.file_action(w, cx);
+            v.progress.as_ref().unwrap().cancel();
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.staged.is_none() && v.screen == Screen::File(Mode::Open));
+        assert_empty_paper_entry(v, cx);
+    });
+    assert!(element_bounds(cx, "recovery-checked").is_none());
+    paste_words(&view, cx, 0, &words.to_string());
+    click(cx, "run-file");
+    cx.update(|_, cx| {
+        let report = view.read(cx).staged.as_ref().unwrap().report();
+        assert_eq!(report.fingerprint, other.card.fingerprint());
+        assert!(report.requires_review());
+    });
+    assert!(element_bounds(cx, "recovery-checked").is_some());
+    click(cx, "read-report");
+    cx.simulate_prompt_answer("Go back");
+    cx.run_until_parked();
+    click(cx, "decline");
+    assert!(!cx.did_prompt_for_new_path());
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::Home && v.paper.is_none() && v.staged.is_none());
+    });
+    assert_eq!(fs::read_dir(root).unwrap().count(), 4);
+}
+
+fn collection_sender(home: &Path) -> bip39::Mnemonic {
+    #[cfg(unix)]
+    if let Some(binary) = std::env::var_os("MOOSEOFT_TEST_CLI") {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/review_terminal.py");
+        let output = std::process::Command::new("python3")
+            .arg("-B")
+            .arg(script)
+            .arg(binary)
+            .arg("--desktop-identity")
+            .arg(home)
+            .output()
+            .unwrap();
+        let words = zeroize::Zeroizing::new(output.stdout);
+        assert!(output.status.success(), "CLI identity setup failed");
+        return core::parse_phrase(std::str::from_utf8(&words).unwrap()).unwrap();
+    }
+    let words = core::new_phrase().unwrap();
+    Profile::create(
+        home,
+        "Sender",
+        &Recovery::derive(&words).unwrap(),
+        Some("test vault".into()),
+    )
+    .unwrap();
+    words
+}
+
+#[gpui::test]
+fn desktop_protects_files_and_folders_dropped_on_the_desk(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("profile");
+    let words = collection_sender(&home);
     let text = dir.path().join("Letter");
     fs::write(&text, b"hello").unwrap();
     let photos = dir.path().join("Photos");
@@ -1734,15 +1975,20 @@ fn desktop_protects_files_and_folders_dropped_on_the_desk(cx: &mut TestAppContex
     click(cx, "run-file");
     let cipher = dir.path().join("parcel.moose");
     save_to(cx, &cipher);
+    assert!(
+        element_bounds(cx, "test-recovery").is_some(),
+        "encrypted folder receipt should offer a paper recovery test"
+    );
+    click(cx, "test-recovery");
+    paste_words(&view, cx, 0, &words.to_string());
+    click(cx, "run-file");
+    assert!(element_bounds(cx, "recovery-checked").is_some());
+    assert!(element_bounds(cx, "show-contents").is_some());
     let output = dir.path().join("opened");
-    ReaderIdentity::recovery(Recovery::derive(&words).unwrap(), None)
-        .unwrap()
-        .decrypt(
-            fs::File::open(cipher).unwrap(),
-            core::Destination::Directory(&output),
-            |_| Ok(()),
-        )
-        .unwrap();
+    assert!(!output.exists() && !cx.did_prompt_for_new_path());
+    click(cx, "approve");
+    save_to(cx, &output);
+    assert!(element_bounds(cx, "test-recovery").is_none());
     assert_eq!(fs::read(output.join("Letter")).unwrap(), b"hello");
     assert!(output.join("Photos").is_dir());
 }
@@ -2500,6 +2746,7 @@ fn first_file_practice_round_trip(cx: &mut TestAppContext) {
     let archive = dir.path().join("parcel.moose");
     click(cx, "run-file");
     save_to(cx, &archive);
+    assert!(element_bounds(cx, "test-recovery").is_some());
     click(cx, "done");
     cx.update(|w, cx| view.update(cx, |v, cx| v.drop_paths(&[archive], w, cx)));
     cx.run_until_parked();

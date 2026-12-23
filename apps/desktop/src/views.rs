@@ -164,6 +164,13 @@ impl Desktop {
             outcome = outcome
                 .child(ink("Saved location").text_sm())
                 .child(note(path.display().to_string()));
+            if r.recovery_identity.is_some() {
+                footer = footer.child(
+                    button("test-recovery", "Test my recovery copy")
+                        .icon(IconName::BookOpen)
+                        .on_click(cx.listener(|v, _, w, cx| v.start_recovery_test(w, cx))),
+                );
+            }
             footer = footer.child(
                 button("reveal", "Show in folder")
                     .icon(IconName::FolderOpen)
@@ -194,7 +201,7 @@ impl Desktop {
         if self.busy.is_some() || !matches!(self.screen, Screen::Home | Screen::File(_)) {
             return;
         }
-        if paths.is_empty() {
+        if paths.is_empty() || self.draft.testing_recovery() {
             return;
         }
         if self.screen == Screen::Home {

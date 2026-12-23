@@ -195,7 +195,7 @@ def native_components(versions, static):
     # Version declarations in aws-lc/include/openssl/base.h, vendor/dbus/configure.ac
     # and freetype2/include/freetype/freetype.h. Recheck when a wrapper changes.
     vendored = {
-        ("aws-lc-sys", "0.47.0"): ("AWS-LC", "5.12.0"),
+        ("aws-lc-sys", "0.48.0"): ("AWS-LC", "5.16.0"),
         ("libdbus-sys", "0.2.7"): ("libdbus", "1.14.4"),
         ("freetype-sys", "0.20.1"): ("FreeType", "2.13.2"),
         # Both log_shim.c files ship in the crate and use its version.

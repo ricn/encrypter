@@ -37,6 +37,7 @@ fn sender_warning(reason: &str) -> &str {
 impl Desktop {
     pub fn file_view(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let mode = self.mode;
+        let testing = self.draft.testing_recovery();
         let compact = w.viewport_size().width < px(790.);
 
         let company = self.profile().and_then(|p| p.company_policy()).cloned();
@@ -48,12 +49,13 @@ impl Desktop {
             Mode::Archive => (art::RECOVERY_ART, 0xebe2cb),
         };
         let header = illustrated_header(
-            mode.title(),
+            if testing { "Test my recovery copy" } else { mode.title() },
             match mode {
                 Mode::Protect if company_required => "You and the company recovery contact can open the copy. The original stays readable.",
                 Mode::Protect => "Save a signed, encrypted copy for yourself. The original stays readable.",
                 Mode::Share if company_required => "Choose who else can decrypt this copy.",
                 Mode::Share => "Choose who can decrypt the copy you’ll deliver.",
+                Mode::Open if testing => "Enter all 24 words from your paper in private. This checks the saved archive without changing your identity or saving an unencrypted copy.",
                 Mode::Open => "Check the file and its sender before saving an unencrypted copy.",
                 Mode::Archive => {
                     "Prepare an existing signed archive for decryption with this device’s daily credentials."
@@ -135,8 +137,11 @@ impl Desktop {
                     } else {
                         note(detail).into_any_element()
                     }),
-            )
-            .child(
+            );
+        let row = if testing {
+            row
+        } else {
+            row.child(
                 h_flex()
                     .gap_1()
                     .flex_wrap()
@@ -185,7 +190,8 @@ impl Desktop {
                             .on_click(cx.listener(|v, _, w, cx| v.pick_inputs(true, w, cx))),
                         )
                     }),
-            );
+            )
+        };
         let mut source = v_flex()
             .w_full()
             .gap_2()
@@ -274,7 +280,7 @@ impl Desktop {
                     .child(audience),
             );
         }
-        if mode == Mode::Open {
+        if mode == Mode::Open && !testing {
             let mut keys = segmented_control();
             for (key, label) in [
                 (KeySource::Device, "This device"),
@@ -285,7 +291,7 @@ impl Desktop {
                         if v.draft.key == key {
                             return;
                         }
-                        v.draft.key = key;
+                        v.draft.key = key.clone();
                         v.paper = None;
                         v.fields.remove("pass");
                         v.error = None;
@@ -472,7 +478,7 @@ impl Desktop {
                     .child(note(format!("{counts} {retry}")).text_xs()),
             );
         }
-        if self.draft.key == KeySource::Paper && self.restored.is_none() {
+        if testing || (self.draft.key == KeySource::Paper && self.restored.is_none()) {
             body = body.child(section().child(self.recovery_words(w, cx)));
         }
         if needs_profile || mode == Mode::Archive {
@@ -783,6 +789,15 @@ impl Desktop {
                     .child(self.fingerprint_value("Recovery identity", &policy.recipient, cx)),
             );
         }
+        let testing = self.draft.testing_recovery();
+        if testing {
+            body = body.child(section()
+                .id("recovery-checked")
+                .test_support()
+                .child(ink("Your recovery words opened this archive").text_lg())
+                .child(note("The complete archive passed its integrity checks and you have permission to read it. Keep a separate backup of the encrypted file."))
+            );
+        }
         let r = file.report();
         let warnings = !r.warnings.is_empty();
         let collection = file.collection();
@@ -945,6 +960,7 @@ impl Desktop {
             return body.child(self.nav_button("decline", "Go back", Screen::Home, cx));
         }
         if self.mode == Mode::Open
+            && !testing
             && self.management.blocked.is_none()
             && self.stdout.is_none()
             && self
@@ -963,11 +979,19 @@ impl Desktop {
             );
         }
         let archive = self.mode == Mode::Archive;
+        let finish = if testing {
+            self.nav_button("decline", "Finish without saving", Screen::Home, cx)
+                .primary()
+        } else {
+            self.nav_button("decline", "Go back", Screen::Home, cx)
+        };
         let decision = section()
             .rounded_xl()
             .gap_3()
             .child(
-                ink(if archive {
+                ink(if testing {
+                    "Save a copy for comparison?"
+                } else if archive {
                     "Save a recovered copy"
                 } else {
                     "Export unencrypted contents"
@@ -976,6 +1000,8 @@ impl Desktop {
             )
             .child(note(if archive {
                 "This saves an encrypted copy for your restored device."
+            } else if testing {
+                "To compare with the original, save to a new location. Anyone with access to it can read the unencrypted copy."
             } else if self.stdout.is_some() {
                 "The program receiving standard output will be able to read the unencrypted file."
             } else {
@@ -983,7 +1009,7 @@ impl Desktop {
             }))
             .child(
                 actions()
-                    .child(self.nav_button("decline", "Go back", Screen::Home, cx))
+                    .child(finish)
                     .child(
                         div().child(
                             button(
@@ -997,7 +1023,7 @@ impl Desktop {
                                     _ => "Save unencrypted copy…",
                                 },
                             )
-                            .primary()
+                            .when(!testing, |button| button.primary())
                             .icon(if archive { art::LOCK } else { art::EXPORT })
                             .on_click(cx.listener(|v, _, w, cx| v.export_review(w, cx))),
                         ),
