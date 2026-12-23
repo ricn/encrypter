@@ -173,8 +173,13 @@ class PackageTests(unittest.TestCase):
 
     def test_vendored_libraries_follow_static_linkage_and_provider_versions(self):
         static = {"aws-lc-sys", "libdbus-sys"}
-        versions = {"aws-lc-sys": "0.47.0", "libdbus-sys": "0.2.7", "freetype-sys": "0.20.1"}
-        names = {p["name"] for p in rc.native_components(versions, static)}
+        versions = {"aws-lc-sys": "0.48.0", "libdbus-sys": "0.2.7", "freetype-sys": "0.20.1"}
+        # A wrapper update must also review the native version reported in the SBOM.
+        self.assertIn('name = "aws-lc-sys"\nversion = "' + versions["aws-lc-sys"] + '"',
+                      (rc.ROOT / "Cargo.lock").read_text())
+        components = rc.native_components(versions, static)
+        self.assertEqual(next(p["version"] for p in components if p["name"] == "AWS-LC"), "5.16.0")
+        names = {p["name"] for p in components}
         self.assertEqual(names, {"AWS-LC", "libdbus"})
         versions["wayland-backend"] = "0.3.17"
         static.add("wayland-backend")
@@ -182,12 +187,12 @@ class PackageTests(unittest.TestCase):
                       {p["name"] for p in rc.native_components(versions, static)})
         static.add("freetype-sys")
         self.assertIn("FreeType", {p["name"] for p in rc.native_components(versions, static)})
-        for change in ({"aws-lc-sys": "0.48.0"}, {"unknown": "1"}):
+        for change in ({"aws-lc-sys": "0.49.0"}, {"unknown": "1"}):
             with self.assertRaises(ValueError):
                 rc.native_components({**versions, **change}, static | change.keys())
 
     def test_windows_visual_studio_discovery_is_a_build_tool(self):
-        versions = {"aws-lc-sys": "0.47.0", "vswhom-sys": "0.1.3"}
+        versions = {"aws-lc-sys": "0.48.0", "vswhom-sys": "0.1.3"}
         components = rc.native_components(versions, set(versions))
         helper = next(p for p in components if p["name"] == "vswhom")
         self.assertEqual(helper["version"], "1")
