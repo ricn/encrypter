@@ -6,6 +6,7 @@ mod art;
 mod contacts;
 mod controls;
 mod desktop;
+mod device_code;
 mod file_view;
 mod files;
 mod identicon;

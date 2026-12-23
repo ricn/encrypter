@@ -585,16 +585,17 @@ impl Desktop {
             )
     }
 
-    fn active_identity_panel(&self, profile: &Profile, cx: &Context<Self>) -> impl IntoElement {
+    fn active_identity_panel(
+        &self,
+        profile: &Profile,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let mut card = self
             .identity_card(profile, cx)
             .id("active-identity")
             .test_support()
-            .child(div().px_5().pb_3().child(self.public_value(
-                "Device code",
-                profile.card.head(),
-                cx,
-            )))
+            .child(crate::device_code::owner_code(profile.card.head(), w, cx))
             .child(
                 h_flex()
                     .border_t_1()
@@ -673,7 +674,7 @@ impl Desktop {
             )
     }
 
-    pub fn identity_view(&self, cx: &Context<Self>) -> Div {
+    pub fn identity_view(&self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let mut body = v_flex().gap_4().child(heading(
             "Identities",
             "Manage the identities you use on this computer.",
@@ -710,7 +711,7 @@ impl Desktop {
                 .child(self.profile_folder(cx));
         }
         if let Some(profile) = self.profile() {
-            body = body.child(self.active_identity_panel(profile, cx));
+            body = body.child(self.active_identity_panel(profile, w, cx));
             if self
                 .people
                 .iter()

@@ -41,9 +41,10 @@ Setup can use the operating system’s credential store or a **Passphrase vault*
 ## Share with a colleague
 
 1. In **Contacts**, each person chooses **Export my card…** and sends the public card to the other.
-2. Choose **Add from card…**. Ask the owner for the **Device code** shown in their identity view over an independent channel, such as a call to a number you already trust. Enter the full code and choose **Verify contact**. Have the other person verify your card so they can recognize your signature.
-3. In **File desk → Share**, choose the files and recipients. **Include me** keeps access for your own identity. If the work profile has a company policy, the required custodian appears in the recipient summary.
-4. Save the encrypted copy and deliver the resulting `.moose` file. The recipient can open it with either client. A valid signature from an unfamiliar sender requires a separate decision before saving. An integrity failure or a missing recipient role blocks export.
+2. Choose **Add from card…**. Meet in person or call a number you already trust. Ask the owner to open **Identities** and read the **Device code**. Both screens number the groups from 01 to 16. The owner can click a group to keep their place, then use **Left Arrow** and **Right Arrow** to move the highlight in number order across rows. Clicking the highlighted group clears it.
+3. Type four digits per box. The cursor moves ahead automatically. You can also use **Paste code** if you received the code through a separate trusted channel. If a box is highlighted, ask the owner to repeat that group and click the box to replace it. Once all 64 digits match, choose **Verify contact**. Have the other person verify your card so they can recognize your signature.
+4. In **File desk → Share**, choose the files and recipients. **Include me** keeps access for your own identity. If the work profile has a company policy, the required custodian appears in the recipient summary.
+5. Save the encrypted copy and deliver the resulting `.moose` file. The recipient can open it with either client. A valid signature from an unfamiliar sender requires a separate decision before saving. An integrity failure or a missing recipient role blocks export.
 
 For a folder or several selected items, Mooseoft creates a single collection. The recipient can choose **Show contents** before **Save unencrypted folder…**. Selecting one folder restores its children directly into the new destination. A mixed selection restores each selected item under its own name. Hidden files and empty folders are included. Links, special files, and conflicting names stop the operation.
 

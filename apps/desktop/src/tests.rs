@@ -20,6 +20,11 @@ fn click(cx: &mut VisualTestContext, id: impl Into<ElementId>) {
     cx.run_until_parked();
 }
 
+fn next_frame(cx: &mut VisualTestContext) {
+    cx.update(|w, cx| w.simulate_next_frame(cx));
+    cx.run_until_parked();
+}
+
 fn desk(cx: &mut TestAppContext, launch: Launch) -> (Entity<Desktop>, &mut VisualTestContext) {
     cx.update(ui::theme);
     let (root, cx) = cx.add_window_view(|w, cx| {
@@ -49,6 +54,18 @@ fn set_field(view: &Entity<Desktop>, cx: &mut VisualTestContext, key: &'static s
             input.update(cx, |s, cx| s.set_value(value.to_owned(), w, cx));
         })
     });
+}
+
+fn paste_device_code(cx: &mut VisualTestContext, text: &str) {
+    cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned())));
+    click(cx, "paste-device-code");
+}
+
+fn paste_into_group(cx: &mut VisualTestContext, group: usize, text: &str) {
+    click(cx, ("device-group", group));
+    cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned())));
+    cx.dispatch_action(gpui_component::input::Paste);
+    cx.run_until_parked();
 }
 
 fn paste_words(view: &Entity<Desktop>, cx: &mut VisualTestContext, index: usize, text: &str) {
@@ -821,6 +838,311 @@ fn contact_retirement_shows_the_root_and_device_for_the_reused_alias(tcx: &mut T
 }
 
 #[gpui::test]
+fn owner_can_highlight_a_group_and_copy_the_full_device_code(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let create = |name| {
+        Profile::create(
+            dir.path(),
+            name,
+            &Recovery::derive(&core::new_phrase().unwrap()).unwrap(),
+            Some("fixture vault".into()),
+        )
+        .unwrap()
+    };
+    let owner = create("Owner");
+    let other = create("Other identity");
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(dir.path().into()),
+            identity: Some(owner.card.fingerprint().into()),
+            file: None,
+            stdout: false,
+        },
+    );
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::Identity, w, cx)));
+    let highlighted = |cx: &mut VisualTestContext, group: usize| {
+        cx.update(|w, _| {
+            gpui_base::test_support::find(w, &[], &("owner-device-group", group).into())
+                .unwrap()
+                .checked()
+                == Some(true)
+        })
+    };
+    for (width, columns) in [(570., 4usize), (1010., 8)] {
+        cx.simulate_resize(size(px(width), px(730.)));
+        cx.run_until_parked();
+        let first = element_bounds(cx, ("owner-device-group", 1usize)).expect("group 1");
+        let next = element_bounds(cx, ("owner-device-group", columns + 1)).unwrap();
+        let last = element_bounds(cx, ("owner-device-group", 16usize)).unwrap();
+        assert_eq!(first.left(), next.left());
+        assert!(next.top() >= first.bottom() && last.right() <= px(width));
+        if columns == 4 {
+            assert!(!highlighted(cx, 6));
+            click(cx, ("owner-device-group", 6usize));
+        }
+        assert!(
+            highlighted(cx, 6),
+            "keep the reading position across resizes"
+        );
+    }
+    click(cx, ("owner-device-group", 7usize));
+    assert!(!highlighted(cx, 6) && highlighted(cx, 7));
+    click(cx, ("owner-device-group", 7usize));
+    assert!(!highlighted(cx, 7));
+    click(cx, ("owner-device-group", 16usize));
+    click(cx, "Device code");
+    assert!(highlighted(cx, 16));
+    cx.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(owner.card.head())
+        );
+    });
+    click(
+        cx,
+        gpui::SharedString::from(format!("use-{}", other.card.fingerprint())),
+    );
+    assert!(!highlighted(cx, 16));
+}
+
+#[gpui::test]
+fn arrow_keys_move_the_owner_highlight_only_inside_the_code(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    Profile::create(
+        dir.path(),
+        "Owner",
+        &Recovery::derive(&core::new_phrase().unwrap()).unwrap(),
+        Some("fixture vault".into()),
+    )
+    .unwrap();
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(dir.path().into()),
+            identity: None,
+            file: None,
+            stdout: false,
+        },
+    );
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::Identity, w, cx)));
+    let check_position = |cx: &mut VisualTestContext, expected: usize, focused: bool| {
+        cx.update(|w, _| {
+            for i in 1..=16usize {
+                let button =
+                    gpui_base::test_support::find(w, &[], &("owner-device-group", i).into())
+                        .unwrap();
+                assert_eq!(
+                    button.checked(),
+                    Some(i == expected),
+                    "highlight on group {expected}"
+                );
+                assert_eq!(
+                    button.focused(),
+                    Some(focused && i == expected),
+                    "focus on group {i}"
+                );
+            }
+        });
+    };
+    for (width, columns) in [(570., 4usize), (1010., 8)] {
+        cx.simulate_resize(size(px(width), px(730.)));
+        cx.run_until_parked();
+        click(cx, ("owner-device-group", columns));
+        cx.simulate_keystrokes("right");
+        check_position(cx, columns + 1, true);
+        cx.simulate_keystrokes("left");
+        check_position(cx, columns, true);
+    }
+    for key in ["shift-right", "down"] {
+        cx.simulate_keystrokes(key);
+        check_position(cx, 8, true);
+    }
+    cx.simulate_keystrokes("tab right");
+    check_position(cx, 8, false);
+    cx.simulate_keystrokes("shift-tab left left");
+    check_position(cx, 6, true);
+    // Clearing the mark should leave a single tab stop at the reading position.
+    click(cx, ("owner-device-group", 6usize));
+    cx.simulate_keystrokes("tab shift-tab right");
+    check_position(cx, 7, true);
+    click(cx, ("owner-device-group", 1usize));
+    cx.simulate_keystrokes("left");
+    check_position(cx, 1, true);
+    click(cx, ("owner-device-group", 16usize));
+    cx.simulate_keystrokes("right");
+    check_position(cx, 16, true);
+
+    let first = ("owner-device-group", 1usize);
+    let last_row = ("owner-device-group", 13usize);
+    click(cx, first);
+    check_position(cx, 1, true);
+    cx.simulate_resize(size(px(570.), px(440.)));
+    cx.run_until_parked();
+    assert!(element_bounds(cx, last_row).unwrap().bottom() > px(440.));
+    for _ in 1..13 {
+        cx.simulate_keystrokes("right");
+    }
+    next_frame(cx);
+    check_position(cx, 13, true);
+    let active = element_bounds(cx, last_row).unwrap();
+    assert!(
+        active.bottom() <= px(440.),
+        "highlight moved off screen: {active:?}"
+    );
+    cx.simulate_event(gpui::ScrollEvent {
+        position: active.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-340.))),
+        ..Default::default()
+    });
+    next_frame(cx);
+    assert!(element_bounds(cx, first).unwrap().top() < px(0.));
+    for _ in 1..13 {
+        cx.simulate_keystrokes("left");
+    }
+    next_frame(cx);
+    check_position(cx, 1, true);
+    assert!(element_bounds(cx, first).unwrap().top() >= px(0.));
+}
+
+#[gpui::test]
+fn contact_device_code_supports_typing_correction_and_paste(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let pass = || Some("fixture vault".into());
+    let create = |name| {
+        Profile::create(
+            dir.path(),
+            name,
+            &Recovery::derive(&core::new_phrase().unwrap()).unwrap(),
+            pass(),
+        )
+        .unwrap()
+    };
+    let reader = create("Reader");
+    let owner = create("Owner");
+    let code = owner.card.head();
+    reader
+        .import(
+            &owner.introduction(&owner.unlock(pass()).unwrap()).unwrap(),
+            None,
+        )
+        .unwrap();
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(dir.path().into()),
+            identity: Some(reader.card.fingerprint().into()),
+            file: None,
+            stdout: false,
+        },
+    );
+    let open_contact = |cx: &mut VisualTestContext| {
+        cx.update(|w, cx| {
+            view.update(cx, |v, cx| {
+                v.navigate(Screen::Verify, w, cx);
+                v.selected_person = Some(owner.card.fingerprint().to_owned());
+            })
+        });
+        cx.run_until_parked();
+    };
+    open_contact(cx);
+    cx.simulate_resize(size(px(570.), px(440.)));
+    cx.run_until_parked();
+    cx.simulate_input(&code[..48]);
+    next_frame(cx);
+    let active = element_bounds(cx, ("device-group", 13usize)).unwrap();
+    assert!(
+        active.bottom() <= px(440.),
+        "input moved off screen: {active:?}"
+    );
+    cx.simulate_input(&code[48..]);
+    next_frame(cx);
+    assert!(element_bounds(cx, "verify").unwrap().bottom() <= px(440.));
+    click(cx, "clear-device-code");
+    for (width, columns) in [(570., 4usize), (1010., 8)] {
+        cx.simulate_resize(size(px(width), px(730.)));
+        cx.run_until_parked();
+        let first = element_bounds(cx, ("device-group", 1usize)).expect("numbered code groups");
+        let end = element_bounds(cx, ("device-group", columns)).unwrap();
+        let next = element_bounds(cx, ("device-group", columns + 1)).unwrap();
+        assert_eq!(first.top(), end.top());
+        assert_eq!(first.left(), next.left());
+        assert!(next.top() >= first.bottom() && end.right() <= px(width));
+        assert!(element_bounds(cx, "verify").unwrap().bottom() <= px(730.));
+    }
+
+    cx.simulate_keystrokes("a b c d backspace");
+    cx.simulate_input("g");
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "device-code-error").is_some());
+    cx.simulate_keystrokes("backspace backspace backspace backspace");
+    cx.simulate_input(code);
+    assert!(element_bounds(cx, "fingerprints-match").is_some());
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "fingerprints-match").is_none());
+    click(cx, "verify");
+    paste_device_code(cx, owner.card.fingerprint());
+    assert!(element_bounds(cx, "device-code-is-fingerprint").is_some());
+    click(cx, "verify");
+    let mut typo = code.to_owned();
+    typo.replace_range(20..21, if &code[20..21] == "0" { "1" } else { "0" });
+    paste_device_code(cx, &typo);
+    assert!(element_bounds(cx, "fingerprints-differ").is_some());
+    assert!(element_bounds(cx, ("device-group-error", 6usize)).is_some());
+    click(cx, ("device-group", 6usize));
+    cx.simulate_input(&code[20..24]);
+    cx.run_until_parked();
+    assert!(
+        element_bounds(cx, "fingerprints-match").is_some(),
+        "typing replaces a highlighted group"
+    );
+    paste_device_code(cx, &typo);
+    paste_into_group(cx, 6, &code[20..24]);
+    assert!(
+        element_bounds(cx, "fingerprints-match").is_some(),
+        "pasting one group preserves all others"
+    );
+    for bad in [format!("{code}0"), format!("{code}é")] {
+        paste_device_code(cx, &bad);
+        assert!(element_bounds(cx, "device-code-error").is_some());
+        assert!(element_bounds(cx, "fingerprints-match").is_none());
+        click(cx, "verify");
+    }
+    click(cx, "clear-device-code");
+    assert!(element_bounds(cx, "device-code-error").is_none());
+    assert!(element_bounds(cx, "fingerprints-match").is_none());
+    paste_into_group(cx, 1, &code[..32]);
+    paste_into_group(cx, 10, &code[32..]);
+    assert!(element_bounds(cx, "device-code-error").is_some());
+    paste_into_group(cx, 9, &code[32..]);
+    assert!(element_bounds(cx, "fingerprints-match").is_some());
+    click(cx, "clear-device-code");
+    let formatted = ui::grouped(code).to_uppercase().replace(' ', " \r\n\t");
+    paste_into_group(cx, 9, &formatted);
+    assert!(element_bounds(cx, "fingerprints-match").is_some());
+    cx.update(|_, cx| assert!(view.read(cx).people.iter().all(|p| !p.usable)));
+    click(cx, "verify");
+    cx.update(|_, cx| assert!(view.read(cx).people.iter().any(|p| p.usable)));
+    // The device may be retired by the CLI after comparison and before reconfirmation.
+    open_contact(cx);
+    paste_device_code(cx, code);
+    assert!(element_bounds(cx, "fingerprints-match").is_some());
+    reader
+        .retire_checked(owner.card.fingerprint(), code, core::Retirement::LostDevice)
+        .unwrap();
+    click(cx, "verify");
+    assert!(element_bounds(cx, "fingerprints-match").is_none());
+    assert!(element_bounds(cx, "device-code-retired").is_some());
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::Verify && v.error.is_some());
+    });
+}
+
+#[gpui::test]
 fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let pass = || Some("temporary fixture vault".into());
@@ -858,11 +1180,11 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
         })
     });
     cx.run_until_parked();
-    set_field(&view, cx, "device-code", &alice_id[..63]);
+    paste_device_code(cx, &alice_id[..63]);
     cx.run_until_parked();
     assert!(element_bounds(cx, "fingerprints-match").is_none());
     assert!(element_bounds(cx, "fingerprints-differ").is_none());
-    set_field(&view, cx, "device-code", alice_id);
+    paste_device_code(cx, alice_id);
     cx.run_until_parked();
     assert!(element_bounds(cx, "fingerprints-differ").is_some());
     cx.update(|w, cx| view.update(cx, |v, cx| v.verify(w, cx)));
@@ -877,12 +1199,12 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
     });
     cx.run_until_parked();
     click(cx, "verify");
+    assert!(element_bounds(cx, "device-code-empty").is_some());
     cx.update(|_, cx| {
         let v = view.read(cx);
-        assert!(v.value("device-code", cx).is_empty());
         assert!(v.screen == Screen::Verify && v.error.is_none());
     });
-    set_field(&view, cx, "device-code", &ui::grouped(bob.card.head()));
+    paste_device_code(cx, &ui::grouped(bob.card.head()));
     cx.run_until_parked();
     assert!(element_bounds(cx, "fingerprints-match").is_some());
     cx.update(|_, cx| assert!(view.read(cx).people.iter().all(|p| !p.usable)));
@@ -2421,10 +2743,18 @@ fn restored_signing_needs_explicit_confirmation_of_the_current_device(tcx: &mut 
             })
         });
         cx.run_until_parked();
-        set_field(&view, cx, "device-code", code);
+        paste_device_code(cx, code);
         cx.run_until_parked();
     };
     compare(cx);
+    let mut typo = code.to_owned();
+    typo.replace_range(0..1, if code.starts_with('0') { "1" } else { "0" });
+    paste_device_code(cx, &typo);
+    assert!(element_bounds(cx, "fingerprints-differ").is_some());
+    assert!(
+        element_bounds(cx, ("device-group-error", 1usize)).is_none(),
+        "do not suggest a correction when several devices are possible"
+    );
     click(cx, "card-back");
     assert_eq!(export(cx).unwrap(), paused);
     assert!(!out.exists());
@@ -2437,6 +2767,8 @@ fn restored_signing_needs_explicit_confirmation_of_the_current_device(tcx: &mut 
         .retire_checked(id, code, core::Retirement::LostDevice)
         .unwrap();
     compare(cx);
+    assert!(element_bounds(cx, "device-code-retired").is_some());
+    assert!(element_bounds(cx, "fingerprints-match").is_none());
     click(cx, "verify");
     let retired = export(cx).unwrap();
     assert!(retired.contains("permanently retired") && !retired.contains("Contacts"));

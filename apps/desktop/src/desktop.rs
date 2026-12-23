@@ -106,6 +106,7 @@ pub struct Desktop {
     pub selected_person: Option<String>,
     pub draft: Draft,
     pub fields: BTreeMap<&'static str, Entity<InputState>>,
+    pub(crate) device_code: Option<crate::device_code::DeviceCode>,
     pub(crate) paper: Option<Entity<crate::recovery_words::RecoveryWords>>,
     pub focus: FocusHandle,
     pub error: Option<String>,
@@ -156,6 +157,7 @@ impl Desktop {
             selected_person: None,
             draft: Draft::default(),
             fields: BTreeMap::new(),
+            device_code: None,
             paper: None,
             focus: cx.focus_handle(),
             profile_error: error,
@@ -250,6 +252,7 @@ impl Desktop {
         if self.active.is_some() && self.profile().is_none() {
             self.active = None;
             self.selected_person = None;
+            self.device_code = None;
             self.public_details = false;
             self.draft.recipients.clear();
             self.restored = None;
@@ -428,6 +431,7 @@ impl Desktop {
     }
     pub(crate) fn clear_fields(&mut self) {
         self.fields.clear();
+        self.device_code = None;
         self.paper = None;
     }
     pub fn value(&self, key: &str, cx: &App) -> String {
