@@ -248,7 +248,125 @@ fn about_copies_build_details_and_preserves_the_open_file(cx: &mut TestAppContex
     cx.update(|w, cx| assert!(!w.has_active_dialog(cx)));
 }
 
+fn tab_to(cx: &mut VisualTestContext, id: &'static str, max_steps: usize) {
+    assert!(
+        (0..max_steps).any(|_| {
+            cx.simulate_keystrokes("tab");
+            cx.update(|w, _| {
+                gpui_base::test_support::find(w, &[], &id.into())
+                    .unwrap()
+                    .focused()
+                    == Some(true)
+            })
+        }),
+        "Tab must reach {id}"
+    );
+}
+
+fn press_enter(cx: &mut VisualTestContext) {
+    // Buttons activate on release. Send both events for an actual keyboard click.
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn staging_options_are_collapsed_and_keyboard_accessible(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("reader");
+    fixture_profile(&home, "Reader");
+    let input = dir.path().join("input.moose");
+    fs::write(&input, b"unread").unwrap();
+    let (view, cx) = desk(cx, first_launch(&home));
+    cx.simulate_resize(size(px(570.), px(440.)));
+    for mode in [Mode::Open, Mode::Archive] {
+        cx.update(|w, cx| {
+            view.update(cx, |v, cx| {
+                v.navigate(Screen::File(mode), w, cx);
+                v.selected_file(input.clone(), cx);
+            })
+        });
+        cx.run_until_parked();
+        let toggle = element_bounds(cx, "options").expect("Opening an archive needs File options");
+        assert!(toggle.left() >= px(0.) && toggle.right() <= px(570.));
+        assert!(element_bounds(cx, "staging-limit").is_none());
+        assert!(element_bounds(cx, "limit-summary").is_none());
+        tab_to(cx, "options", 25);
+        press_enter(cx);
+        let field =
+            element_bounds(cx, "staging-limit").expect("Enter reveals the optional byte limit");
+        assert!(field.left() >= px(0.) && field.right() <= px(570.));
+        cx.simulate_keystrokes("tab");
+        cx.simulate_input("1048576");
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(view.read(cx).draft.staging_limit_text(cx), "1048576"));
+        next_frame(cx);
+        let field = element_bounds(cx, "staging-limit").unwrap();
+        let footer = element_bounds(cx, "run-file").unwrap();
+        assert!(
+            field.bottom() <= footer.top(),
+            "Focused limit is behind the action bar: {field:?} {footer:?}"
+        );
+        cx.simulate_keystrokes("shift-tab");
+        press_enter(cx);
+        assert!(element_bounds(cx, "staging-limit").is_none());
+        let summary = element_bounds(cx, "limit-summary").expect("show the cap while collapsed");
+        assert!(summary.left() >= px(0.) && summary.right() <= px(570.));
+        cx.update(|_, cx| assert_eq!(view.read(cx).draft.staging_limit_text(cx), "1048576"));
+        cx.update(|w, _| {
+            let summary = gpui_base::test_support::find(w, &[], &"limit-summary".into()).unwrap();
+            assert_eq!(summary.label(), Some("Staging limit (bytes) · 1048576"));
+        });
+        press_enter(cx);
+        cx.simulate_keystrokes("tab");
+        cx.simulate_input("x");
+        cx.simulate_keystrokes("shift-tab");
+        press_enter(cx);
+        click(cx, "run-file");
+        next_frame(cx);
+        cx.update(|w, cx| {
+            use gpui::Focusable;
+            let v = view.read(cx);
+            assert!(v.error.as_deref().unwrap().contains("whole number"));
+            assert!(
+                v.draft
+                    .staging_limit
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(w)
+            );
+        });
+        let field = element_bounds(cx, "staging-limit").unwrap();
+        cx.update(|w, _| {
+            let help = gpui_base::test_support::find(w, &[], &"limit-correction".into()).unwrap();
+            assert!(help.label().unwrap().contains("1048576"));
+        });
+        let correction = element_bounds(cx, "limit-correction").expect("inline correction");
+        assert!(
+            field.bottom() <= footer.top()
+                && correction.top() >= px(30.)
+                && correction.bottom() <= footer.top()
+        );
+        cx.simulate_input("1");
+        cx.run_until_parked();
+        assert!(element_bounds(cx, "limit-correction").is_none());
+    }
+}
+
 fn set_staging_limit(view: &Entity<Desktop>, cx: &mut VisualTestContext, value: &str) {
+    // Let any pending scroll to the paper entry settle before clicking.
+    next_frame(cx);
+    if element_bounds(cx, "staging-limit").is_none() {
+        click(cx, "options");
+    }
+    assert!(element_bounds(cx, "staging-limit").is_some());
     cx.update(|w, cx| {
         let input = view
             .read(cx)
@@ -260,6 +378,12 @@ fn set_staging_limit(view: &Entity<Desktop>, cx: &mut VisualTestContext, value: 
     });
 }
 
+fn collapse_limit(cx: &mut VisualTestContext) {
+    click(cx, "options");
+    assert!(element_bounds(cx, "staging-limit").is_none());
+    assert!(element_bounds(cx, "limit-summary").is_some());
+}
+
 fn retry_at_exact_staging_limit(
     view: &Entity<Desktop>,
     cx: &mut VisualTestContext,
@@ -267,7 +391,9 @@ fn retry_at_exact_staging_limit(
     bytes: usize,
 ) {
     set_staging_limit(view, cx, &(bytes - 1).to_string());
+    collapse_limit(cx);
     click(cx, "run-file");
+    assert!(element_bounds(cx, "staging-limit").is_some());
     cx.update(|_, cx| {
         let v = view.read(cx);
         assert!(v.staged.is_none() && v.screen == Screen::File(v.mode));
@@ -278,8 +404,13 @@ fn retry_at_exact_staging_limit(
                 .contains("staging byte limit exceeded")
         );
     });
+    cx.update(|w, _| {
+        let correction = gpui_base::test_support::find(w, &[], &"limit-correction".into()).unwrap();
+        assert!(correction.label().unwrap().contains("check again"));
+    });
     assert!(!cx.did_prompt_for_new_path() && !out.exists());
     set_staging_limit(view, cx, &bytes.to_string());
+    collapse_limit(cx);
     click(cx, "run-file");
     cx.update(|_, cx| assert!(view.read(cx).screen == Screen::Review));
 }
@@ -305,6 +436,7 @@ fn staging_limit_survives_identity_setup_for_the_selected_file(cx: &mut TestAppC
     cx.simulate_resize(size(px(1100.), px(1300.)));
     click(cx, "Recovery words");
     set_staging_limit(&view, cx, "0");
+    collapse_limit(cx);
     click(cx, "This device");
     click(cx, "need-restore");
     click(cx, "cancel-setup");
@@ -320,7 +452,9 @@ fn staging_limit_survives_identity_setup_for_the_selected_file(cx: &mut TestAppC
     set_field(&view, cx, "repeat", "fixture vault");
     click(cx, "setup-next");
     click(cx, "enroll");
+    assert!(element_bounds(cx, "limit-summary").is_some());
     click(cx, "run-file");
+    assert!(element_bounds(cx, "staging-limit").is_some());
     cx.update(|_, cx| {
         let v = view.read(cx);
         assert_eq!(v.draft.paths, [file]);
@@ -334,7 +468,9 @@ fn staging_limit_survives_identity_setup_for_the_selected_file(cx: &mut TestAppC
         assert!(!v.stdout.as_ref().unwrap().complete());
     });
     assert!(!cx.did_prompt_for_new_path());
-    set_staging_limit(&view, cx, "");
+    set_staging_limit(&view, cx, "  ");
+    click(cx, "options");
+    assert!(element_bounds(cx, "limit-summary").is_none());
     click(cx, "run-file");
     cx.update(|_, cx| assert!(view.read(cx).screen == Screen::Review));
 }
@@ -348,22 +484,24 @@ fn archive_validation_keeps_standard_input_available_for_retry(cx: &mut TestAppC
             io::Write,
             process::{Command, Stdio},
         };
-        let mut child = Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "tests::archive_validation_keeps_standard_input_available_for_retry",
-            ])
-            .env(WORKER, "1")
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let sent = child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(include_bytes!("../../../testdata/packages/signed-v1.moose"));
-        assert!(child.wait().unwrap().success());
-        sent.unwrap();
+        for case in ["retry", "open-limit", "archive-limit"] {
+            let mut child = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "tests::archive_validation_keeps_standard_input_available_for_retry",
+                ])
+                .env(WORKER, case)
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let sent = child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(include_bytes!("../../../testdata/packages/signed-v1.moose"));
+            assert!(child.wait().unwrap().success());
+            sent.unwrap();
+        }
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -381,19 +519,61 @@ fn archive_validation_keeps_standard_input_available_for_retry(cx: &mut TestAppC
         },
     );
     cx.simulate_resize(size(px(1100.), px(1300.)));
-    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::File(Mode::Archive), w, cx)));
+    let case = std::env::var(WORKER).unwrap();
+    let mode = if case == "open-limit" {
+        Mode::Open
+    } else {
+        Mode::Archive
+    };
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::File(mode), w, cx)));
     cx.run_until_parked();
+    if mode == Mode::Open {
+        click(cx, "Recovery words");
+    }
     paste_words(&view, cx, 0, &words);
+    if case != "retry" {
+        if mode == Mode::Archive {
+            set_field(&view, cx, "pass", "fixture vault");
+        }
+        set_staging_limit(&view, cx, "0");
+        assert!(
+            element_bounds(cx, "pipe-limit-warning").is_some(),
+            "Explain when the pipe must be restarted before consuming it"
+        );
+        collapse_limit(cx);
+        click(cx, "run-file");
+        assert!(element_bounds(cx, "staging-limit").is_some());
+        assert!(!cx.did_prompt_for_new_path());
+        cx.update(|_, cx| {
+            let v = view.read(cx);
+            assert!(!v.has_piped_input());
+            assert!(v.staged.is_none() && v.screen == Screen::File(mode));
+            let message = v.error.as_deref().unwrap();
+            assert!(
+                message.contains("staging byte limit exceeded")
+                    && v.draft
+                        .staging_correction
+                        .unwrap()
+                        .contains("Restart the pipeline")
+            );
+        });
+        return;
+    }
     set_field(&view, cx, "pass", "wrong passphrase");
     set_staging_limit(&view, cx, "18446744073709551616");
+    collapse_limit(cx);
     click(cx, "run-file");
+    assert!(element_bounds(cx, "staging-limit").is_some());
     cx.update(|_, cx| {
         let v = view.read(cx);
         assert!(v.error.as_deref().unwrap().contains("whole number"));
+        assert!(v.draft.staging_correction.unwrap().contains("smaller"));
         assert!(v.has_piped_input());
     });
     set_staging_limit(&view, cx, "123");
+    collapse_limit(cx);
     click(cx, "run-file");
+    assert!(element_bounds(cx, "staging-limit").is_none());
     cx.update(|_, cx| {
         let v = view.read(cx);
         assert!(v.error.as_deref().unwrap().contains("could not unlock"));
@@ -703,7 +883,9 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     check_replacement_banners(&view, cx, &input);
     let restored = dir.path().join("restored.moose");
     set_staging_limit(&view, cx, "1 MB");
+    collapse_limit(cx);
     click(cx, "run-file");
+    assert!(element_bounds(cx, "staging-limit").is_some());
     cx.update(|_, cx| {
         assert!(
             view.read(cx)
@@ -734,6 +916,8 @@ fn restored_vault_recovers_an_archive_and_reads_it_again_with_daily_credentials(
     cx.run_until_parked();
     set_field(&view, cx, "pass", "temporary fixture vault");
     let plain = dir.path().join("plain.txt");
+    assert!(element_bounds(cx, "staging-limit").is_none());
+    assert!(element_bounds(cx, "limit-summary").is_none());
     cx.update(|_, cx| assert!(view.read(cx).draft.staging_limit_text(cx).is_empty()));
     retry_at_exact_staging_limit(
         &view,
@@ -3057,27 +3241,8 @@ fn first_file_practice_round_trip(cx: &mut TestAppContext) {
         assert!(bounds.left() >= px(0.) && bounds.right() <= px(570.));
         assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(440.));
     }
-    assert!(
-        (0..10).any(|_| {
-            cx.simulate_keystrokes("tab");
-            cx.update(|w, _| {
-                gpui_base::test_support::find(w, &[], &"practice-file".into())
-                    .unwrap()
-                    .focused()
-                    == Some(true)
-            })
-        }),
-        "Tab must reach the practice action"
-    );
-    // Buttons activate on release. Send both events for an actual keyboard click.
-    let keystroke = gpui::Keystroke::parse("enter").unwrap();
-    cx.simulate_event(gpui::KeyDownEvent {
-        keystroke: keystroke.clone(),
-        is_held: false,
-        prefer_character_input: false,
-    });
-    cx.simulate_event(gpui::KeyUpEvent { keystroke });
-    cx.run_until_parked();
+    tab_to(cx, "practice-file", 10);
+    press_enter(cx);
     cx.update(|_, cx| {
         let v = view.read(cx);
         assert!(v.screen == Screen::File(Mode::Protect));

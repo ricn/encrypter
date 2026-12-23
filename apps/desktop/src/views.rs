@@ -359,8 +359,11 @@ impl Render for Desktop {
             )
             .child(self.sidebar(compact, cx));
         let page = page.child(content);
-        let scrollable = if matches!(self.screen, Screen::Identity | Screen::Verify) {
-            self.device_code_page(page, w, cx).into_any_element()
+        let scrollable = if matches!(
+            self.screen,
+            Screen::Identity | Screen::Verify | Screen::File(Mode::Open | Mode::Archive)
+        ) {
+            self.page_with_focus_scroll(page, w, cx).into_any_element()
         } else {
             div()
                 .size_full()
@@ -431,9 +434,9 @@ impl Render for Desktop {
 }
 impl Desktop {
     // The standard scroll wrapper leaves GPUI's focus reveal requests unhandled.
-    fn device_code_page(&self, page: Div, w: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn page_with_focus_scroll(&self, page: Div, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let scroll = w
-            .use_keyed_state(("code-scroll", self.screen_id()), cx, |_, _| {
+            .use_keyed_state(("focus-scroll", self.screen_id()), cx, |_, _| {
                 ScrollHandle::new()
             })
             .read(cx)
@@ -455,7 +458,7 @@ impl Desktop {
             w.request_animation_frame();
         });
         let area = div()
-            .id("code-area")
+            .id("focus-area")
             .size_full()
             .overflow_y_scroll()
             .restrict_scroll_to_axis()
@@ -464,7 +467,7 @@ impl Desktop {
         div()
             .size_full()
             .relative()
-            .child(gpui_base::ScrollBounce::new("code-bounce", &scroll, area))
+            .child(gpui_base::ScrollBounce::new("focus-bounce", &scroll, area))
             .vertical_scrollbar(&scroll)
     }
 

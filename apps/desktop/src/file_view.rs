@@ -5,7 +5,12 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use gpui_component::{
-    Disableable, IconName, checkbox::Checkbox, h_flex, input::InputState, tooltip::Tooltip, v_flex,
+    Disableable, IconName,
+    checkbox::Checkbox,
+    h_flex,
+    input::{InputEvent, InputState},
+    tooltip::Tooltip,
+    v_flex,
 };
 
 fn source_path(id: impl Into<ElementId>, path: String) -> Stateful<Div> {
@@ -312,6 +317,9 @@ impl Desktop {
         if self.stdout.is_some() && mode != Mode::Archive {
             body = body.child(note("This window writes the result to standard output and closes after a successful write."));
         }
+        if matches!(mode, Mode::Open | Mode::Archive) && !self.file_write_paused() {
+            body = body.child(self.staging_options(piped, w, cx));
+        }
         let needs_profile = self.file_needs_profile();
         if needs_profile && self.profile().is_none() {
             return body.child(self.require_identity(cx));
@@ -460,52 +468,14 @@ impl Desktop {
         if self.file_write_paused() {
             return body;
         }
-        if matches!(mode, Mode::Open | Mode::Archive) {
-            let retry = if self.stdin && self.draft.file.is_none() {
-                "If the limit is too low, restart the pipeline and raise or clear the limit."
-            } else {
-                "If the limit is too low, raise it or clear it and check again."
-            };
-            let limit = self.draft.staging_limit.get_or_insert_with(|| {
-                cx.new(|cx| InputState::new(w, cx).placeholder("Optional temporary storage cap"))
-            });
-            let counts = if mode == Mode::Archive {
-                "Counts the original content, framing and signatures."
-            } else {
-                "Counts file contents or the complete collection stream."
-            };
-            body = body.child(
-                v_flex()
-                    .gap_1()
-                    .child(field("Staging limit (bytes)", limit))
-                    .child(note(format!("{counts} {retry}")).text_xs()),
-            );
-        }
         if testing || (self.draft.key == KeySource::Paper && self.restored.is_none()) {
             body = body.child(section().child(self.recovery_words(w, cx)));
         }
         if needs_profile || mode == Mode::Archive {
             body = body.children(self.vault_input(w, cx));
         }
-        if matches!(mode, Mode::Protect | Mode::Share) {
-            body = body.child(
-                h_flex().child(
-                    button(
-                        "options",
-                        if self.draft.details {
-                            "Hide file options"
-                        } else {
-                            "File options"
-                        },
-                    )
-                    .ghost()
-                    .icon(IconName::Settings2)
-                    .on_click(cx.listener(|v, _, _, cx| {
-                        v.draft.details = !v.draft.details;
-                        cx.notify();
-                    })),
-                ),
-            );
+        if collecting {
+            body = body.child(h_flex().child(self.file_options_toggle(cx)));
             if self.draft.details {
                 body = body.child(field(
                     if is_collection {
@@ -518,6 +488,94 @@ impl Desktop {
             }
         }
         body
+    }
+
+    fn file_options_toggle(&self, cx: &Context<Self>) -> ActionButton {
+        button(
+            "options",
+            if self.draft.details {
+                "Hide file options"
+            } else {
+                "File options"
+            },
+        )
+        .ghost()
+        .icon(IconName::Settings2)
+        .on_click(cx.listener(|v, _, _, cx| {
+            v.draft.details = !v.draft.details;
+            cx.notify();
+        }))
+    }
+
+    fn staging_options(&mut self, piped: bool, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        let header = h_flex()
+            .flex_wrap()
+            .gap_2()
+            .child(self.file_options_toggle(cx));
+        if !self.draft.details {
+            let summary = match self.draft.staging_limit_bytes(cx) {
+                Ok(None) => return header,
+                Ok(Some(bytes)) => format!("Staging limit (bytes) · {bytes}"),
+                Err(_) => "Check staging limit".to_owned(),
+            };
+            return header.child(
+                ink(summary.clone())
+                    .text_sm()
+                    .id("limit-summary")
+                    .aria_label(summary)
+                    .test_support(),
+            );
+        }
+
+        let limit = self.draft.staging_limit.get_or_insert_with(|| {
+            let input = cx.new(|cx| InputState::new(w, cx).placeholder("Optional byte limit"));
+            cx.subscribe(&input, |v, _, event, cx| {
+                if matches!(event, InputEvent::Change)
+                    && v.draft.staging_correction.take().is_some()
+                {
+                    v.error = None;
+                    cx.notify();
+                }
+            })
+            .detach();
+            input
+        });
+        if std::mem::take(&mut self.draft.focus_staging_limit) {
+            limit.read(cx).focus_handle(cx).focus(w, cx);
+        }
+        let counts = if self.mode == Mode::Archive {
+            "Recovery counts the content or collection stream plus the original framing and signatures."
+        } else {
+            "Decryption counts the file contents or the complete collection stream."
+        };
+        let help = "Desktop uses temporary space to verify the archive before saving. Leave the limit blank to use only automatic free-space checks.";
+        v_flex()
+            .gap_2()
+            .child(header)
+            .child(note(help))
+            .when_some(self.draft.staging_correction, |body, message| {
+                body.child(
+                    note(message)
+                        .text_color(rgb(RED))
+                        .id("limit-correction")
+                        .aria_label(message)
+                        .test_support(),
+                )
+            })
+            .child(
+                field("Staging limit (bytes)", limit)
+                    .id("staging-limit")
+                    .test_support(),
+            )
+            .child(note(counts).text_xs())
+            .when(piped, |body| {
+                body.child(
+                    note("If the archive exceeds the limit, you’ll need to restart the pipeline.")
+                        .text_xs()
+                        .id("pipe-limit-warning")
+                        .test_support(),
+                )
+            })
     }
 
     fn page_controls(&self, pages: usize, cx: &Context<Self>) -> Div {
