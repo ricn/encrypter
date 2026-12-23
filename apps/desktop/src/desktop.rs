@@ -47,10 +47,12 @@ pub enum Screen {
     ProtectCopy,
     Done,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum KeySource {
     Device,
     Paper,
+    // Check the creator's paper even when other recipients can also open the archive.
+    TestPaper(String),
 }
 pub struct Draft {
     pub paths: Vec<PathBuf>,
@@ -66,6 +68,10 @@ pub struct Draft {
     pub details: bool,
 }
 impl Draft {
+    pub fn testing_recovery(&self) -> bool {
+        matches!(self.key, KeySource::TestPaper(_))
+    }
+
     pub fn is_practice(&self) -> bool {
         matches!(self.file, Some(Document::Practice))
     }
@@ -97,6 +103,7 @@ pub struct Receipt {
     pub title: String,
     pub message: String,
     pub path: Option<PathBuf>,
+    pub recovery_identity: Option<String>,
 }
 pub struct Desktop {
     pub screen: Screen,
@@ -474,7 +481,7 @@ impl Desktop {
         let message = if matches!(e.downcast_ref(), Some(core::FileError::WrongKey)) {
             match self.draft.key {
                 KeySource::Device => "This device could not open the archive. If you replaced your device, try Recovery words for one-time access or Advanced → Recover encrypted copy for daily use.".into(),
-                KeySource::Paper => "These recovery words could not open the archive. Check which identity the sender used.".into(),
+                KeySource::Paper | KeySource::TestPaper(_) => "These recovery words could not open the archive. Check which identity the sender used.".into(),
             }
         } else if matches!(e.downcast_ref(), Some(core::FileError::WrongAudience)) {
             "The signed recipient list does not authorize this identity. Choose another identity or ask the sender for a new copy.".into()
@@ -742,7 +749,13 @@ impl Desktop {
             );
         }
     }
-    pub fn completed(&mut self, title: &str, message: String, path: Option<PathBuf>) {
+    pub fn completed(
+        &mut self,
+        title: &str,
+        message: String,
+        path: Option<PathBuf>,
+        recovery_identity: Option<String>,
+    ) {
         self.clear_fields();
         self.restored = None;
         self.enrollment = None;
@@ -757,6 +770,7 @@ impl Desktop {
             title: title.into(),
             message,
             path,
+            recovery_identity,
         });
     }
     pub fn has_piped_input(&self) -> bool {

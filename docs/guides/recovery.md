@@ -4,7 +4,14 @@ Gather the 24 words, the public fingerprint written with them, and a surviving e
 
 ## Test your backup
 
-Keep the original file and archive. Try recovering a sample in a separate account without the original profile or device credentials. Use a new destination and compare the recovered bytes with the original. For a folder, check every file and empty directory. Canceling at sender review should leave the destination absent.
+Keep the original and a separate backup of the encrypted archive. The words alone can’t recreate a lost file.
+
+1. After saving a local file or folder in Desktop, choose **Test my recovery copy** on the receipt. For a shared copy, this option appears only if you can open it.
+2. Enter all 24 words from your paper in private and choose **Check file and sender**. Desktop reopens the saved path and checks the archive using your paper. Your device credentials and identity stay unchanged.
+3. Read the sender report, including any warnings. A successful check means your paper opened the archive Desktop read. If someone replaced the file, the report describes the replacement.
+4. Choose **Finish without saving** to discard the checked contents. To compare them with the original, explicitly save an unencrypted copy to a new file or folder. For a folder, compare every file and empty directory.
+
+For an independent check, try recovering a sample in a separate account without the original profile or device credentials. Follow the steps below.
 
 ## Open an archive with just the paper
 

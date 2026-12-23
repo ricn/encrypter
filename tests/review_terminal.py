@@ -8,6 +8,7 @@ from pathlib import Path
 import pty
 import re
 import select
+import stat
 import subprocess
 import sys
 import tempfile
@@ -324,6 +325,30 @@ def check_fixed_signed_recovery(binary, folder, fixture):
         assert out.read_bytes() == expected
 
 
+def backup_confirmation(generated):
+    # Capture only the throwaway backup generated in this test's private PTY.
+    def confirm_word(output):
+        generated.update(re.findall(rb"(?m)^ *(\d+)\. ([a-z]+)\r?$", output))
+        position = re.search(rb"Enter backup word (\d+): ", output)
+        return generated[position[1]]
+
+    return confirm_word
+
+
+def desktop_identity(binary, home):
+    # The GPUI test captures this pipe in memory. Never print a backup to a terminal or file.
+    if not stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode):
+        raise RuntimeError("expected a pipe to the Desktop test")
+    words = {}
+    confirm = backup_confirmation(words)
+    run_prompted([binary, "--home", home, "identity", "create", "--name", "Sender", "--vault"], [
+        (b"Type yes to show them: ", b"yes"),
+        (b"Enter backup word ", confirm), (b"Enter backup word ", confirm),
+        (b"Choose a vault passphrase: ", b"test vault"), (b"Repeat the vault passphrase: ", b"test vault"),
+    ], stderr=subprocess.DEVNULL)
+    sys.stdout.buffer.write(b" ".join(words[str(i).encode()] for i in range(1, 25)))
+
+
 def check_exposed_words(binary, directory, fixture):
     home = Path(directory) / "incident"
     cli = [binary, "--home", home]
@@ -345,13 +370,7 @@ def check_exposed_words(binary, directory, fixture):
         assert b"Owner" in prompt and old.encode() in prompt and old_device in prompt, prompt
         return b"yes"
 
-    # Capture only the throwaway backup generated in this test's private PTY.
-    generated = {}
-    def confirm_word(output):
-        generated.update(re.findall(rb"(?m)^ *(\d+)\. ([a-z]+)\r?$", output))
-        position = re.search(rb"Enter backup word (\d+): ", output)
-        return generated[position[1]]
-
+    confirm_word = backup_confirmation({})
     run_prompted(cli + ["--identity", old, "identity", "exposed", "--vault"], [
         (b"create fresh recovery words? Type yes: ", confirm_exposure), (b"Type yes to show them: ", b"yes"),
         (b"Enter backup word ", confirm_word), (b"Enter backup word ", confirm_word), *set_pass,
@@ -716,10 +735,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mooseoft")
     fixture = Path(__file__).resolve().parents[1] / "testdata"
+    parser.add_argument("--desktop-identity", metavar="HOME")
     parser.add_argument("--company-exchange", nargs=5, metavar=("HOME", "EMPLOYEE", "DESKTOP_ARCHIVE", "PROJECT", "CLI_ARCHIVE"))
     parser.add_argument("--authority-copy", nargs=4, metavar=("HOME", "TARGET", "ISSUER", "OUTPUT"))
     args = parser.parse_args()
     binary = args.mooseoft
+    if args.desktop_identity:
+        desktop_identity(binary, args.desktop_identity)
+        raise SystemExit(0)
     if args.company_exchange:
         company_exchange(binary, fixture, *args.company_exchange)
         raise SystemExit(0)

@@ -129,31 +129,58 @@ impl FileKey {
 }
 
 impl Desktop {
+    pub fn start_recovery_test(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(receipt) = &self.receipt else { return };
+        let (Some(path), Some(sender)) = (&receipt.path, &receipt.recovery_identity) else {
+            return;
+        };
+        // Report a missing archive before asking for any words.
+        let file = match open_regular(path) {
+            Ok(file) => file,
+            Err(error) => return self.set_error(error, cx),
+        };
+        let path = path.clone();
+        let key = KeySource::TestPaper(sender.clone());
+        self.navigate(Screen::File(Mode::Open), w, cx);
+        self.draft.key = key;
+        self.draft.paths.push(path);
+        self.draft.file = Some(file);
+    }
+
     fn file_key(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<Option<FileKey>> {
-        match self.draft.key {
-            KeySource::Device => Ok(Some(FileKey::Device(Box::new(self.active_profile()?)))),
-            KeySource::Paper => Ok(Some(FileKey::Paper {
-                key: if let Some((owner, _)) = &self.restored {
-                    PaperKey::Restored(owner.clone())
-                } else {
-                    let Some(words) = self
-                        .recovery_words(w, cx)
-                        .update(cx, |entry, cx| entry.phrase(w, cx))
-                    else {
-                        return Ok(None);
-                    };
-                    PaperKey::Words(words)
-                },
-                home: self.home.clone(),
-                expected: if self.mode == Mode::Archive {
-                    self.active
-                        .clone()
-                        .or_else(|| self.expected_paper_identity.clone())
-                } else {
-                    self.expected_paper_identity.clone()
-                },
-            })),
-        }
+        let expected = match &self.draft.key {
+            KeySource::Device => {
+                return Ok(Some(FileKey::Device(Box::new(self.active_profile()?))));
+            }
+            KeySource::TestPaper(id) => Some(id.clone()),
+            KeySource::Paper if self.mode == Mode::Archive => self
+                .active
+                .clone()
+                .or_else(|| self.expected_paper_identity.clone()),
+            KeySource::Paper => self.expected_paper_identity.clone(),
+        };
+        let key = if !self.draft.testing_recovery()
+            && let Some((owner, _)) = &self.restored
+        {
+            PaperKey::Restored(owner.clone())
+        } else {
+            let Some(words) = self
+                .recovery_words(w, cx)
+                .update(cx, |entry, cx| entry.phrase(w, cx))
+            else {
+                return Ok(None);
+            };
+            if self.draft.testing_recovery() {
+                // A failed or canceled check must also discard the submitted entry.
+                self.paper = None;
+            }
+            PaperKey::Words(words)
+        };
+        Ok(Some(FileKey::Paper {
+            key,
+            home: self.home.clone(),
+            expected,
+        }))
     }
     pub fn file_action(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Err(e) = self.begin_file(w, cx) {
@@ -167,6 +194,13 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> Result<Source> {
         let file = match &self.draft.file {
+            // The archive may have been replaced while the user was entering 24 words.
+            _ if self.draft.testing_recovery() => Some(open_regular(
+                self.draft
+                    .paths
+                    .first()
+                    .context("Choose an archive to check.")?,
+            )?),
             Some(Document::Local(file)) => Some(Document::Local(file.try_clone()?)),
             Some(Document::Practice) => Some(Document::Practice),
             None => None,
@@ -309,17 +343,11 @@ impl Desktop {
             if let Some(size) = source.as_ref().and_then(|s| s.progress.total) {
                 core::FileOperation::Protect.check_space(size, path.as_deref())?;
             }
+            let mut recovery_identity = None;
             crate::output::publish(path.as_deref(), pipe.as_deref(), |out| {
                 let device = profile.unlock(pass)?;
-                if let Some(plan) = collection {
-                    profile.encrypt_collection(
-                        &device,
-                        &plan,
-                        out,
-                        &name,
-                        &recipients,
-                        retained,
-                    )?;
+                let audience = if let Some(plan) = collection {
+                    profile.encrypt_collection(&device, &plan, out, &name, &recipients, retained)
                 } else {
                     profile.encrypt(
                         &device,
@@ -328,13 +356,20 @@ impl Desktop {
                         &name,
                         &recipients,
                         retained,
-                    )?;
+                    )
+                }?;
+                // Use the published audience, including any required company recipient.
+                if path.is_some() {
+                    recovery_identity = audience
+                        .into_iter()
+                        .find(|r| r.fingerprint == profile.card.fingerprint())
+                        .map(|r| r.fingerprint);
                 }
                 Ok(())
             })?;
-            Ok(path)
+            Ok((path, recovery_identity))
         };
-        self.job("Encrypting the file…", w, cx, write, move |v, path, w, _| {
+        self.job("Encrypting the file…", w, cx, write, move |v, (path, recovery_identity), w, _| {
             let (title, description) = match mode {
                 Mode::Share => (
                     "Ready to share",
@@ -342,7 +377,7 @@ impl Desktop {
                 ),
                 _ if practice => (
                     "Encrypted copy saved",
-                    "To check your copy, choose Done and drop it onto Decrypt.",
+                    "Choose Test my recovery copy to check your paper backup. You can also decrypt this file later from File desk.",
                 ),
                 _ => (
                     "Encrypted copy saved",
@@ -352,7 +387,7 @@ impl Desktop {
             if path.is_none() {
                 w.remove_window();
             }
-            v.completed(title, description.into(), path);
+            v.completed(title, description.into(), path, recovery_identity);
         });
         Ok(())
     }
@@ -380,7 +415,7 @@ impl Desktop {
             })();
             Ok((file,path,result))
         }, |v,(file,path,result),_,cx| match result {
-            Ok(()) => v.completed("Personal copy encrypted", "Your fresh identity signed this archive and holds its reading and recovery keys.".into(), Some(path)),
+            Ok(()) => v.completed("Personal copy encrypted", "Your fresh identity signed this archive and holds its reading and recovery keys.".into(), Some(path), None),
             Err(e) => { v.staged = Some(file); v.screen = Screen::Review; v.set_error(e,cx); }
         });
     }
@@ -443,6 +478,7 @@ impl Desktop {
                         }
                         .into(),
                         path,
+                        None,
                     );
                 }
                 Err(e) => {
