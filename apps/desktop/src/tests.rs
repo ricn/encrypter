@@ -2410,33 +2410,20 @@ fn protect_for_a_fresh_identity_after_retiring_the_policy_issuer(tcx: &mut TestA
     }
 }
 
-#[gpui::test]
-fn first_identity_setup_and_external_folder_changes(cx: &mut TestAppContext) {
-    let dir = tempfile::tempdir().unwrap();
-    let home = dir.path().join("profiles");
-    let (view, cx) = desk(
-        cx,
-        Launch {
-            home: Some(home.clone()),
-            file: None,
-            identity: None,
-            stdout: false,
-        },
-    );
-    cx.simulate_resize(size(px(570.), px(730.)));
-    cx.run_until_parked();
-    assert!(element_bounds(cx, "identity-welcome").is_some());
-    click(cx, "new-id");
-    set_field(&view, cx, "name", "River");
-    cx.update(|_, cx| {
-        view.update(cx, |v, cx| {
-            v.vault = true;
-            cx.notify();
-        })
-    });
-    cx.run_until_parked();
-    set_field(&view, cx, "pass", "temporary test vault");
-    set_field(&view, cx, "repeat", "temporary test vault");
+fn first_launch(home: &Path) -> Launch {
+    Launch {
+        home: Some(home.into()),
+        file: None,
+        identity: None,
+        stdout: false,
+    }
+}
+
+fn finish_identity_setup(view: &Entity<Desktop>, cx: &mut VisualTestContext, home: &Path) {
+    set_field(view, cx, "name", "River");
+    click(cx, "vault");
+    set_field(view, cx, "pass", "temporary test vault");
+    set_field(view, cx, "repeat", "temporary test vault");
     click(cx, "setup-next");
     let answers = cx.update(|_, cx| {
         view.read(cx)
@@ -2446,14 +2433,233 @@ fn first_identity_setup_and_external_folder_changes(cx: &mut TestAppContext) {
             .confirmation_words()
     });
     click(cx, "recorded");
+    set_field(view, cx, "word1", &answers[0]);
     click(cx, "enroll");
     cx.update(|_, cx| assert!(view.read(cx).screen == Screen::Confirm));
     assert!(!home.exists());
-    for (field, word) in ["word1", "word2"].into_iter().zip(answers) {
-        set_field(&view, cx, field, &word);
-    }
+    set_field(view, cx, "word2", &answers[1]);
     click(cx, "enroll");
+}
+
+#[gpui::test]
+fn first_file_practice_round_trip(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("profiles");
+    let (view, cx) = desk(cx, first_launch(&home));
+    cx.run_until_parked();
+    click(cx, "new-id");
+    finish_identity_setup(&view, cx, &home);
+    cx.simulate_resize(size(px(570.), px(440.)));
+    cx.run_until_parked();
+    for id in ["practice-file", "first-file-picker", "skip-first-file"] {
+        let bounds = element_bounds(cx, id).expect("first file action");
+        assert!(bounds.left() >= px(0.) && bounds.right() <= px(570.));
+        assert!(bounds.top() >= px(0.) && bounds.bottom() <= px(440.));
+    }
+    assert!(
+        (0..10).any(|_| {
+            cx.simulate_keystrokes("tab");
+            cx.update(|w, _| {
+                gpui_base::test_support::find(w, &[], &"practice-file".into())
+                    .unwrap()
+                    .focused()
+                    == Some(true)
+            })
+        }),
+        "Tab must reach the practice action"
+    );
+    // Buttons activate on release. Send both events for an actual keyboard click.
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::File(Mode::Protect));
+        assert!(v.draft.paths.is_empty() && v.draft.recipients.is_empty());
+    });
+    assert!(element_bounds(cx, "source-path").is_none());
+    assert!(!cx.did_prompt_for_new_path());
+    cx.simulate_resize(size(px(900.), px(780.)));
+    cx.run_until_parked();
+    set_field(&view, cx, "pass", "temporary test vault");
+    click(cx, "run-file");
+    assert!(cx.did_prompt_for_new_path());
+    cx.simulate_new_path_selection(|_| None);
+    cx.run_until_parked();
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    let existing = dir.path().join("Practice.txt");
+    fs::write(&existing, b"preserve").unwrap();
+    click(cx, "run-file");
+    save_to(cx, &existing);
+    assert!(fs::read(&existing).unwrap() == b"preserve");
+    let archive = dir.path().join("parcel.moose");
+    click(cx, "run-file");
+    save_to(cx, &archive);
+    click(cx, "done");
+    cx.update(|w, cx| view.update(cx, |v, cx| v.drop_paths(&[archive], w, cx)));
+    cx.run_until_parked();
+    set_field(&view, cx, "pass", "temporary test vault");
+    click(cx, "run-file");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::Review);
+        assert_eq!(v.staged.as_ref().unwrap().report().name, "Practice.txt");
+    });
+    click(cx, "approve");
+    let restored = dir.path().join("restored.txt");
+    save_to(cx, &restored);
+    assert!(fs::read(restored).unwrap() == b"This is my practice file.\n");
+    assert!(fs::read(existing).unwrap() == b"preserve");
+}
+
+#[gpui::test]
+fn first_file_picker_can_cancel_and_choose_a_real_document(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("profiles");
+    let (view, cx) = desk(cx, first_launch(&home));
+    cx.run_until_parked();
+    click(cx, "new-id");
+    finish_identity_setup(&view, cx, &home);
+    click(cx, "first-file-picker");
+    cx.simulate_path_prompt_response(|_| None);
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "practice-file").is_some());
+    let path = dir.path().join("Practice.txt");
+    fs::write(&path, b"real document").unwrap();
+    click(cx, "first-file-picker");
+    cx.simulate_path_prompt_response(|_| Some(vec![path.clone()]));
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::File(Mode::Protect));
+        assert_eq!(v.draft.paths, [path]);
+        assert!(!v.draft.is_practice());
+    });
+    assert!(element_bounds(cx, "source-path").is_some());
+    assert!(!cx.did_prompt_for_new_path());
+}
+
+#[gpui::test]
+fn first_file_can_be_skipped_and_does_not_repeat(tcx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("profiles");
+    let (view, cx) = desk(tcx, first_launch(&home));
+    cx.run_until_parked();
+    click(cx, "new-id");
+    finish_identity_setup(&view, cx, &home);
+    click(cx, "skip-first-file");
+    cx.update(|_, cx| assert!(view.read(cx).screen == Screen::Home));
+    click(cx, "nav-people");
+    cx.update(|_, cx| assert!(view.read(cx).screen == Screen::People));
+    click(cx, "sidebar-identity");
+    assert!(element_bounds(cx, "practice-file").is_none());
+    let (view, cx) = desk(tcx, first_launch(&home));
+    cx.run_until_parked();
+    cx.update(|_, cx| assert!(view.read(cx).screen == Screen::Home));
+    click(cx, "sidebar-identity");
     assert!(element_bounds(cx, "active-identity").is_some());
+    assert!(element_bounds(cx, "practice-file").is_none());
+}
+
+#[gpui::test]
+fn first_identity_preserves_pending_encryption_and_sharing(tcx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("minutes");
+    fs::create_dir(&folder).unwrap();
+    let file = folder.join("agenda.txt");
+    fs::write(&file, b"agenda").unwrap();
+    for (source, mode) in [(file, Mode::Protect), (folder, Mode::Share)] {
+        let home = dir.path().join(if mode == Mode::Protect {
+            "personal"
+        } else {
+            "work"
+        });
+        let (view, cx) = desk(tcx, first_launch(&home));
+        cx.update(|w, cx| {
+            view.update(cx, |v, cx| {
+                v.navigate(Screen::File(mode), w, cx);
+                v.drop_paths(std::slice::from_ref(&source), w, cx);
+            })
+        });
+        cx.run_until_parked();
+        click(cx, "need-create");
+        finish_identity_setup(&view, cx, &home);
+        cx.update(|_, cx| {
+            let v = view.read(cx);
+            assert!(v.screen == Screen::File(mode));
+            assert_eq!(v.draft.file.is_some(), source.is_file());
+            assert_eq!(v.draft.collection.is_some(), source.is_dir());
+            assert_eq!(v.draft.paths, [source]);
+        });
+        assert!(element_bounds(cx, "practice-file").is_none());
+    }
+}
+
+#[gpui::test]
+fn first_identity_keeps_standard_input_available(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("profiles");
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            file: Some("-".into()),
+            ..first_launch(&home)
+        },
+    );
+    cx.run_until_parked();
+    click(cx, "sidebar-identity");
+    click(cx, "new-id");
+    finish_identity_setup(&view, cx, &home);
+    assert!(element_bounds(cx, "practice-file").is_none());
+    click(cx, "nav-home");
+    click(cx, "desk-protect");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::File(Mode::Protect));
+        assert!(v.has_piped_input() && v.draft.file.is_none());
+    });
+}
+
+#[gpui::test]
+fn first_file_shows_required_company_recovery(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let _scope = install_managed_recovery(dir.path());
+    let home = dir.path().join("employee");
+    let (view, cx) = desk(cx, first_launch(&home));
+    cx.simulate_resize(size(px(1000.), px(960.)));
+    cx.run_until_parked();
+    click(cx, "new-id");
+    finish_identity_setup(&view, cx, &home);
+    click(cx, "practice-file");
+    assert!(element_bounds(cx, "company-audience").is_some());
+    click(cx, "choose-file");
+    cx.simulate_path_prompt_response(|_| None);
+    cx.run_until_parked();
+    cx.update(|_, cx| assert!(view.read(cx).draft.is_practice()));
+    click(cx, "clear-file");
+    click(cx, "run-file");
+    assert!(!cx.did_prompt_for_new_path());
+    revoke_and_refresh(&view, cx);
+    assert!(element_bounds(cx, "run-file").is_none());
+}
+
+#[gpui::test]
+fn first_identity_setup_and_external_folder_changes(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("profiles");
+    let (view, cx) = desk(cx, first_launch(&home));
+    cx.simulate_resize(size(px(570.), px(730.)));
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "identity-welcome").is_some());
+    click(cx, "new-id");
+    finish_identity_setup(&view, cx, &home);
+    assert!(element_bounds(cx, "active-identity").is_some());
+    assert!(element_bounds(cx, "practice-file").is_some());
     let path = cx.update(|_, cx| view.read(cx).profile().unwrap().path());
 
     let tick = |cx: &mut VisualTestContext| {
@@ -2483,6 +2689,7 @@ fn first_identity_setup_and_external_folder_changes(cx: &mut TestAppContext) {
     fs::copy(aside, path).unwrap();
     tick(cx);
     assert!(element_bounds(cx, "active-identity").is_some());
+    assert!(element_bounds(cx, "practice-file").is_none());
     cx.update(|_, cx| assert_eq!(view.read(cx).profile().unwrap().card.state().name, "River"));
 }
 

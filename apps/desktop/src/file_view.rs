@@ -1,4 +1,8 @@
-use crate::{desktop::*, ui::*};
+use crate::{
+    desktop::*,
+    files::{PRACTICE_NAME, PRACTICE_TEXT},
+    ui::*,
+};
 use gpui::{prelude::*, *};
 use gpui_component::{
     Disableable, IconName, checkbox::Checkbox, h_flex, input::InputState, tooltip::Tooltip, v_flex,
@@ -46,8 +50,8 @@ impl Desktop {
         let header = illustrated_header(
             mode.title(),
             match mode {
-                Mode::Protect if company_required => "Save a signed copy for you and the company recovery contact.",
-                Mode::Protect => "Save a signed, encrypted copy for your own identity.",
+                Mode::Protect if company_required => "You and the company recovery contact can open the copy. The original stays readable.",
+                Mode::Protect => "Save a signed, encrypted copy for yourself. The original stays readable.",
                 Mode::Share if company_required => "Choose who else can decrypt this copy.",
                 Mode::Share => "Choose who can decrypt the copy you’ll deliver.",
                 Mode::Open => "Check the file and its sender before saving an unencrypted copy.",
@@ -63,7 +67,8 @@ impl Desktop {
         let collection = self.draft.collection.as_deref();
         let is_collection = collection.is_some();
         let path = self.draft.paths.first();
-        let piped = path.is_none() && self.has_piped_input();
+        let practice = self.draft.is_practice();
+        let piped = path.is_none() && !practice && self.has_piped_input();
         let filename = collection
             .map(|plan| format!("{} files", plan.file_count()))
             .or_else(|| {
@@ -71,7 +76,9 @@ impl Desktop {
                     .map(|n| n.to_string_lossy().into_owned())
             })
             .unwrap_or_else(|| {
-                if piped {
+                if practice {
+                    PRACTICE_NAME.into()
+                } else if piped {
                     "Standard input".into()
                 } else if collecting {
                     "Drop files or folders here".into()
@@ -82,12 +89,13 @@ impl Desktop {
         let detail = match path {
             _ if collection.is_some() => "One encrypted copy".into(),
             Some(p) => p.display().to_string(),
+            None if practice => PRACTICE_TEXT.trim_end().into(),
             None if piped => "Read from the calling program.".into(),
             None => "Or choose a document from your computer.".into(),
         };
         let length = collection
             .map(|c| bytes(c.byte_length()))
-            .or_else(|| path.and_then(|p| p.metadata().ok()).map(|m| bytes(m.len())));
+            .or_else(|| self.draft.file.as_ref()?.byte_length().map(bytes));
         let row = h_flex()
             .gap_3()
             .flex_wrap()
@@ -132,7 +140,7 @@ impl Desktop {
                 h_flex()
                     .gap_1()
                     .flex_wrap()
-                    .when(collecting && !is_collection && path.is_some(), |r| {
+                    .when(collecting && self.draft.file.is_some(), |r| {
                         r.child(
                             button("clear-file", "Remove").ghost().on_click(
                                 cx.listener(|v, _, w, cx| v.set_inputs(Vec::new(), w, cx)),
@@ -142,7 +150,10 @@ impl Desktop {
                     .child(
                         button(
                             "choose-file",
-                            if compact && collecting && cx.can_select_mixed_files_and_dirs() {
+                            if practice {
+                                "Change…"
+                            } else if compact && collecting && cx.can_select_mixed_files_and_dirs()
+                            {
                                 "Add…"
                             } else if collecting && cx.can_select_mixed_files_and_dirs() {
                                 "Add items…"
@@ -154,7 +165,7 @@ impl Desktop {
                                 "Choose file…"
                             },
                         )
-                        .icon(if collecting {
+                        .icon(if collecting && !practice {
                             IconName::Plus
                         } else {
                             IconName::FolderOpen
@@ -163,8 +174,15 @@ impl Desktop {
                     )
                     .when(collecting && !cx.can_select_mixed_files_and_dirs(), |r| {
                         r.child(
-                            button("add-folder", "Add folders…")
-                                .on_click(cx.listener(|v, _, w, cx| v.pick_inputs(true, w, cx))),
+                            button(
+                                "add-folder",
+                                if practice {
+                                    "Choose folders…"
+                                } else {
+                                    "Add folders…"
+                                },
+                            )
+                            .on_click(cx.listener(|v, _, w, cx| v.pick_inputs(true, w, cx))),
                         )
                     }),
             );
@@ -173,7 +191,7 @@ impl Desktop {
             .gap_2()
             .px_4()
             .py_3()
-            .when(path.is_none() && !piped, |zone| {
+            .when(path.is_none() && !piped && !practice, |zone| {
                 zone.w_auto()
                     .mx_3()
                     .my_2()

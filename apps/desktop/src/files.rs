@@ -8,7 +8,25 @@ use std::{
     path::PathBuf,
 };
 
-pub fn open_regular(path: &std::path::Path) -> Result<File> {
+pub const PRACTICE_NAME: &str = "Practice.txt";
+pub const PRACTICE_TEXT: &str = "This is my practice file.\n";
+
+// The example has no filesystem path. A user file with the same name is always a real file.
+pub enum Document {
+    Local(File),
+    Practice,
+}
+
+impl Document {
+    pub fn byte_length(&self) -> Option<u64> {
+        match self {
+            Self::Local(file) => file.metadata().ok().map(|m| m.len()),
+            Self::Practice => Some(PRACTICE_TEXT.len() as u64),
+        }
+    }
+}
+
+pub fn open_regular(path: &std::path::Path) -> Result<Document> {
     let mut options = File::options();
     options.read(true);
     #[cfg(unix)]
@@ -20,28 +38,32 @@ pub fn open_regular(path: &std::path::Path) -> Result<File> {
         .open(path)
         .with_context(|| format!("Open {}", path.display()))?;
     ensure!(file.metadata()?.is_file(), "Choose one regular file.");
-    Ok(file)
+    Ok(Document::Local(file))
 }
 
 pub struct Source {
-    pub file: Option<File>,
+    pub file: Option<Document>,
     pub pipe: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub progress: std::sync::Arc<crate::progress::FileProgress>,
 }
 impl Source {
     pub fn open(self) -> Result<impl Read> {
-        let reader: Box<dyn Read> = if let Some(mut file) = self.file {
-            file.rewind()?;
-            Box::new(file)
-        } else {
-            let pipe = self.pipe.as_ref().context("No input selected.")?;
-            // Hold the lock from the availability check through the reader's last read.
-            let input = io::stdin().lock();
-            ensure!(
-                !pipe.load(std::sync::atomic::Ordering::Relaxed),
-                "Standard input was already consumed."
-            );
-            Box::new(input)
+        let reader: Box<dyn Read> = match self.file {
+            Some(Document::Local(mut file)) => {
+                file.rewind()?;
+                Box::new(file)
+            }
+            Some(Document::Practice) => Box::new(PRACTICE_TEXT.as_bytes()),
+            None => {
+                let pipe = self.pipe.as_ref().context("No input selected.")?;
+                // Hold the lock from the availability check through the reader's last read.
+                let input = io::stdin().lock();
+                ensure!(
+                    !pipe.load(std::sync::atomic::Ordering::Relaxed),
+                    "Standard input was already consumed."
+                );
+                Box::new(input)
+            }
         };
         Ok(self.progress.reader(reader, self.pipe))
     }
@@ -138,9 +160,23 @@ impl Desktop {
             self.set_error(e, cx);
         }
     }
+    fn draft_source(
+        &mut self,
+        can_cancel: bool,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Source> {
+        let file = match &self.draft.file {
+            Some(Document::Local(file)) => Some(Document::Local(file.try_clone()?)),
+            Some(Document::Practice) => Some(Document::Practice),
+            None => None,
+        };
+        self.read_source(file, can_cancel, w, cx)
+    }
+
     fn begin_file(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         ensure!(
-            !self.draft.paths.is_empty() || self.has_piped_input(),
+            self.draft.file.is_some() || self.draft.collection.is_some() || self.has_piped_input(),
             if self.stdin {
                 "Standard input was already read. Restart the pipeline or choose a file."
             } else {
@@ -172,12 +208,7 @@ impl Desktop {
                 return Ok(());
             };
             let pass = self.pass(cx);
-            let source = self.read_source(
-                self.draft.file.as_ref().map(File::try_clone).transpose()?,
-                true,
-                w,
-                cx,
-            )?;
+            let source = self.draft_source(true, w, cx)?;
             let stdout = self.stdout.is_some();
             self.job(
                 "Checking the complete signed file…",
@@ -243,13 +274,14 @@ impl Desktop {
         let profile =
             self.reviewed_profile(self.active.as_deref().context("Choose an identity.")?)?;
         let collection = self.draft.collection.clone();
+        let practice = self.draft.is_practice();
         let mut name = self.value("display", cx);
         if name.trim().is_empty() {
             name = collection
                 .as_ref()
                 .map(|plan| plan.suggested_name())
                 .or_else(|| self.draft.paths.first()?.file_name()?.to_str())
-                .unwrap_or("document")
+                .unwrap_or(if practice { PRACTICE_NAME } else { "document" })
                 .to_owned();
         }
         let recipients = if mode == Mode::Share {
@@ -267,12 +299,7 @@ impl Desktop {
         };
         let retained = mode == Mode::Protect || self.draft.retained;
         let source = if collection.is_none() {
-            Some(self.read_source(
-                self.draft.file.as_ref().map(File::try_clone).transpose()?,
-                false,
-                w,
-                cx,
-            )?)
+            Some(self.draft_source(false, w, cx)?)
         } else {
             None
         };
@@ -313,9 +340,13 @@ impl Desktop {
                     "Ready to share",
                     "Deliver this encrypted copy using your usual email, drive or file service.",
                 ),
+                _ if practice => (
+                    "Encrypted copy saved",
+                    "To check your copy, choose Done and drop it onto Decrypt.",
+                ),
                 _ => (
                     "Encrypted copy saved",
-                    "Your original file is still in its original location.",
+                    "Your original stays readable where it is. Back up the encrypted copy separately.",
                 ),
             };
             if path.is_none() {

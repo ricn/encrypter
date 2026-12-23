@@ -143,6 +143,10 @@ impl Desktop {
         };
         let enrollment = self.enrollment.take().unwrap();
         let predecessor = self.exposed_predecessor.clone();
+        let first_identity = self.empty_profile_folder()
+            && predecessor.is_none()
+            && !self.stdin
+            && self.stdout.is_none();
         let save = move || {
             let profile = if let Some(id) = predecessor {
                 Profile::load(&home, &id).and_then(|old| {
@@ -163,7 +167,7 @@ impl Desktop {
             };
             Ok((enrollment, profile))
         };
-        self.job("Saving your device credentials…", w, cx, save, |v, (enrollment, result), w, cx| {
+        self.job("Saving your device credentials…", w, cx, save, move |v, (enrollment, result), w, cx| {
             let profile = match result {
                 Ok(profile) => profile,
                 Err(error) => {
@@ -194,7 +198,11 @@ impl Desktop {
                 v.refresh();
             } else {
                 v.navigate(Screen::Identity, w, cx);
-                v.info = Some("Your identity is ready. Export your contact card and confirm the device code with your contacts.".into());
+                if first_identity {
+                    v.offer_first_file = true;
+                } else {
+                    v.info = Some("Your identity is ready. Export your contact card and confirm the device code with your contacts.".into());
+                }
             }
         });
     }
@@ -236,7 +244,7 @@ impl Desktop {
                     "Restore your identity"
                 },
                 if create {
-                    "Choose the name colleagues will see when you share a file."
+                    "Choose the name recipients will see. Write your 24 recovery words on paper in private and back up encrypted files separately."
                 } else {
                     "Use your paper backup to set up a replacement identity on this computer."
                 },
@@ -286,9 +294,9 @@ impl Desktop {
                         .child(storage),
                 )
                 .child(note(if self.vault {
-                    "Choose a passphrase to unlock the device keys on this computer."
+                    "This passphrase unlocks your keys on this computer. You still need the 24 words for recovery."
                 } else {
-                    "Your operating system protects the device keys on this computer."
+                    "Your system protects the keys you use every day on this computer. Keep the 24 words for recovery."
                 }));
             if self.vault {
                 form = form
@@ -516,8 +524,9 @@ impl Desktop {
             )
             .child(illustration_image(art::KEYS_ART, 108.));
         let instructions = v_flex().flex_1().min_w_0().gap_1()
-            .child(ink("Have a pen and paper ready"))
-            .child(note("You’ll write down 24 recovery words, then confirm two of them. The paper lets you restore your identity on another computer."));
+            .child(ink("Have pen and paper ready"))
+            .child(note("Write down 24 recovery words in private and confirm two of them. Anyone with the words can restore your identity."))
+            .child(note("Your system or an optional vault passphrase protects keys on this device. Back up encrypted files separately. The words can’t replace a lost file."));
         let backup = h_flex()
             .gap_3()
             .child(illustration_image(art::RECOVERY_ART, 62.))
@@ -537,6 +546,30 @@ impl Desktop {
                     .child(backup)
                     .child(self.enrollment_actions(cx)),
             )
+    }
+
+    fn first_file_panel(&self, cx: &Context<Self>) -> Div {
+        let practice = button("practice-file", "Try Practice.txt")
+            .primary()
+            .on_click(cx.listener(|v, _, w, cx| {
+                v.navigate(Screen::File(Mode::Protect), w, cx);
+                v.draft.file = Some(crate::files::Document::Practice);
+            }));
+        let choose = button("first-file-picker", "Choose my own file…").on_click(cx.listener(
+            |v, _, w, cx| {
+                v.pick(false, "Choose file", w, cx, |v, path, w, cx| {
+                    v.navigate(Screen::File(Mode::Protect), w, cx);
+                    v.selected_file(path, cx);
+                });
+            },
+        ));
+        section()
+            .child(ink("Encrypt your first file").text_lg())
+            .child(note("Your identity is ready. Try the built-in example offline or choose a file. You’ll see who can open the copy before you save it. The original stays readable."))
+            .child(actions().justify_start()
+                .child(practice)
+                .child(choose)
+                .child(self.nav_button("skip-first-file", "Skip", Screen::Home, cx).ghost()))
     }
 
     pub(crate) fn identity_card(&self, profile: &Profile, cx: &Context<Self>) -> Div {
@@ -711,6 +744,9 @@ impl Desktop {
                 .child(self.profile_folder(cx));
         }
         if let Some(profile) = self.profile() {
+            if self.offer_first_file && self.management.blocked.is_none() {
+                body = body.child(self.first_file_panel(cx));
+            }
             body = body.child(self.active_identity_panel(profile, w, cx));
             if self
                 .people
@@ -760,6 +796,7 @@ impl Desktop {
                                 .rounded(px(8.))
                                 .icon(IconName::ArrowRight)
                                 .on_click(cx.listener(move |v, _, _, cx| {
+                                    v.offer_first_file = false;
                                     v.active = Some(id.clone());
                                     v.expected_paper_identity = None;
                                     v.public_details = false;
