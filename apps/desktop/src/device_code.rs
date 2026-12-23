@@ -7,6 +7,7 @@ use gpui_component::{
     input::{Backspace, Input, InputEvent, InputState, Paste},
     v_flex,
 };
+use std::cell::Cell;
 
 const GROUPS: usize = 16;
 const WIDTH: usize = 4;
@@ -38,6 +39,7 @@ struct ReadingPosition {
     group: usize,
     highlighted: bool,
     focus: [FocusHandle; GROUPS],
+    revealed: Cell<Option<(usize, Size<Pixels>)>>,
 }
 
 impl ReadingPosition {
@@ -72,12 +74,23 @@ pub(crate) fn owner_code(code: &str, w: &mut Window, cx: &mut Context<Desktop>) 
             group: 0,
             highlighted: false,
             focus: std::array::from_fn(|_| cx.focus_handle()),
+            revealed: Cell::default(),
         },
     );
     let state = position.read(cx);
     let current = state.highlighted.then_some(state.group);
     let mut groups =
         group_grid(w).on_key_down(w.listener_for(&position, ReadingPosition::on_key_down));
+    // Reveal a keyboard target once, so scrolling by hand can still move it out of view.
+    let target = (state.focus[state.group].is_focused(w) && w.last_input_was_keyboard())
+        .then_some((state.group, w.viewport_size()));
+    if state.revealed.replace(target) != target
+        && let Some((i, _)) = target
+    {
+        groups = groups.on_children_prepainted(move |bounds, w, _| {
+            w.request_autoscroll(bounds[i].dilate(px(8.)));
+        });
+    }
     for (i, digits) in grouped(code).split_ascii_whitespace().enumerate() {
         let highlighted = current == Some(i);
         let content = h_flex()
@@ -139,6 +152,7 @@ pub(crate) fn owner_code(code: &str, w: &mut Window, cx: &mut Context<Desktop>) 
 pub(crate) struct DeviceCode {
     inputs: [Entity<InputState>; GROUPS],
     paste_error: Option<&'static str>,
+    reveal_feedback: bool,
 }
 
 impl DeviceCode {
@@ -155,6 +169,7 @@ impl DeviceCode {
                     && let Some(entry) = &mut v.device_code
                 {
                     entry.paste_error = None;
+                    entry.reveal_feedback = true;
                     let group = input.read(cx);
                     if group.focus_handle(cx).is_focused(w)
                         && group.text().len() == WIDTH
@@ -174,6 +189,7 @@ impl DeviceCode {
         Self {
             inputs,
             paste_error: None,
+            reveal_feedback: false,
         }
     }
 
@@ -258,6 +274,7 @@ impl DeviceCode {
     }
 
     fn paste(&mut self, slot: Option<usize>, w: &mut Window, cx: &mut Context<Desktop>) {
+        self.reveal_feedback = true;
         let text = cx
             .read_from_clipboard()
             .and_then(|item| item.text())
@@ -334,7 +351,7 @@ impl DeviceCode {
             )
     }
 
-    pub(crate) fn form(&self, person: &Person, w: &Window, cx: &Context<Desktop>) -> Div {
+    pub(crate) fn form(&mut self, person: &Person, w: &Window, cx: &Context<Desktop>) -> Div {
         let status = self.check(person, cx);
         let invalid = match status {
             CodeStatus::InvalidGroup(i) | CodeStatus::Different(Some(i)) => Some(i),
@@ -370,7 +387,15 @@ impl DeviceCode {
         } else {
             "Verify contact"
         };
+        // Keep the result and Verify button in view after an edit, including a rejected paste.
         sheet()
+            .when(std::mem::take(&mut self.reveal_feedback), |form| {
+                form.on_children_prepainted(|bounds, w, _| {
+                    if let [fields, footer] = bounds.as_slice() {
+                        w.request_autoscroll(fields.union(footer));
+                    }
+                })
+            })
             .child(v_flex().p_5().gap_3()
                 .child(controls)
                 .child(note("Ask the owner to read the code from Identities in person or on a trusted call. Check it every 30 days and after a device change."))

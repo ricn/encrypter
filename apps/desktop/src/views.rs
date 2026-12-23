@@ -351,17 +351,22 @@ impl Render for Desktop {
                 cx.listener(|v, _: &PrepareShare, w, cx| v.start_file_task(Mode::Share, w, cx)),
             )
             .child(self.sidebar(compact, cx));
+        let page = page.child(content);
+        let scrollable = if matches!(self.screen, Screen::Identity | Screen::Verify) {
+            self.device_code_page(page, w, cx).into_any_element()
+        } else {
+            div()
+                .size_full()
+                .child(page)
+                .overflow_y_scrollbar()
+                .into_any_element()
+        };
         let document = v_flex().h_full().min_w_0().flex_1().child(
             div()
                 .id(("page", self.screen_id()))
                 .flex_1()
                 .min_h_0()
-                .child(
-                    div()
-                        .size_full()
-                        .child(page.child(content))
-                        .overflow_y_scrollbar(),
-                ),
+                .child(scrollable),
         );
         let workspace = shell.child(document.when(
             self.busy.is_none()
@@ -418,6 +423,44 @@ impl Render for Desktop {
     }
 }
 impl Desktop {
+    // The standard scroll wrapper leaves GPUI's focus reveal requests unhandled.
+    fn device_code_page(&self, page: Div, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        let scroll = w
+            .use_keyed_state(("code-scroll", self.screen_id()), cx, |_, _| {
+                ScrollHandle::new()
+            })
+            .read(cx)
+            .clone();
+        let handle = scroll.clone();
+        let page = page.on_children_prepainted(move |_, w, _| {
+            let Some(target) = w.take_autoscroll() else {
+                return;
+            };
+            let viewport = handle.bounds();
+            let dy = if target.top() < viewport.top() {
+                viewport.top() - target.top()
+            } else if target.bottom() > viewport.bottom() {
+                viewport.bottom() - target.bottom()
+            } else {
+                return;
+            };
+            handle.set_offset(handle.offset() + point(px(0.), dy));
+            w.request_animation_frame();
+        });
+        let area = div()
+            .id("code-area")
+            .size_full()
+            .overflow_y_scroll()
+            .restrict_scroll_to_axis()
+            .track_scroll(&scroll)
+            .child(page);
+        div()
+            .size_full()
+            .relative()
+            .child(gpui_base::ScrollBounce::new("code-bounce", &scroll, area))
+            .vertical_scrollbar(&scroll)
+    }
+
     fn screen_id(&self) -> usize {
         match self.screen {
             Screen::Home => 0,

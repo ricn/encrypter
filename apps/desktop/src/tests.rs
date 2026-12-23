@@ -20,6 +20,11 @@ fn click(cx: &mut VisualTestContext, id: impl Into<ElementId>) {
     cx.run_until_parked();
 }
 
+fn next_frame(cx: &mut VisualTestContext) {
+    cx.update(|w, cx| w.simulate_next_frame(cx));
+    cx.run_until_parked();
+}
+
 fn desk(cx: &mut TestAppContext, launch: Launch) -> (Entity<Desktop>, &mut VisualTestContext) {
     cx.update(ui::theme);
     let (root, cx) = cx.add_window_view(|w, cx| {
@@ -969,6 +974,37 @@ fn arrow_keys_move_the_owner_highlight_only_inside_the_code(cx: &mut TestAppCont
     click(cx, ("owner-device-group", 16usize));
     cx.simulate_keystrokes("right");
     check_position(cx, 16, true);
+
+    let first = ("owner-device-group", 1usize);
+    let last_row = ("owner-device-group", 13usize);
+    click(cx, first);
+    check_position(cx, 1, true);
+    cx.simulate_resize(size(px(570.), px(440.)));
+    cx.run_until_parked();
+    assert!(element_bounds(cx, last_row).unwrap().bottom() > px(440.));
+    for _ in 1..13 {
+        cx.simulate_keystrokes("right");
+    }
+    next_frame(cx);
+    check_position(cx, 13, true);
+    let active = element_bounds(cx, last_row).unwrap();
+    assert!(
+        active.bottom() <= px(440.),
+        "highlight moved off screen: {active:?}"
+    );
+    cx.simulate_event(gpui::ScrollEvent {
+        position: active.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-340.))),
+        ..Default::default()
+    });
+    next_frame(cx);
+    assert!(element_bounds(cx, first).unwrap().top() < px(0.));
+    for _ in 1..13 {
+        cx.simulate_keystrokes("left");
+    }
+    next_frame(cx);
+    check_position(cx, 1, true);
+    assert!(element_bounds(cx, first).unwrap().top() >= px(0.));
 }
 
 #[gpui::test]
@@ -1012,6 +1048,19 @@ fn contact_device_code_supports_typing_correction_and_paste(cx: &mut TestAppCont
         cx.run_until_parked();
     };
     open_contact(cx);
+    cx.simulate_resize(size(px(570.), px(440.)));
+    cx.run_until_parked();
+    cx.simulate_input(&code[..48]);
+    next_frame(cx);
+    let active = element_bounds(cx, ("device-group", 13usize)).unwrap();
+    assert!(
+        active.bottom() <= px(440.),
+        "input moved off screen: {active:?}"
+    );
+    cx.simulate_input(&code[48..]);
+    next_frame(cx);
+    assert!(element_bounds(cx, "verify").unwrap().bottom() <= px(440.));
+    click(cx, "clear-device-code");
     for (width, columns) in [(570., 4usize), (1010., 8)] {
         cx.simulate_resize(size(px(width), px(730.)));
         cx.run_until_parked();
