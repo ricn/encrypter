@@ -336,7 +336,9 @@ impl Desktop {
             if let Some(custodian) = &self.management.custodian {
                 people = people.child(
                     Checkbox::new("managed-recipient")
-                        .label(format!("{custodian} · Required by IT"))
+                        .label(format!(
+                            "{custodian} · Required by IT · Contact IT to renew"
+                        ))
                         .checked(true)
                         .disabled(true),
                 );
@@ -352,7 +354,7 @@ impl Desktop {
                 .people
                 .iter()
                 .filter(|p| self.draft.recipients.contains(&p.id))
-                .map(|p| p.name.as_str())
+                .map(|p| p.label())
                 .collect::<Vec<_>>();
             if !self.people.is_empty() && !self.people.iter().any(|p| p.matches(&search)) {
                 people = people.child(note("No contacts match your search."));
@@ -379,7 +381,7 @@ impl Desktop {
                                     .w_full()
                                     .gap_2()
                                     .child(identicon(&p.id))
-                                    .child(ink(p.name.clone()).text_sm().flex_1().min_w_0())
+                                    .child(ink(p.label()).text_sm().flex_1().min_w_0())
                                     .child(p.status_badge()),
                             )
                             .checked(selected)
@@ -392,7 +394,8 @@ impl Desktop {
                                 }
                                 cx.notify();
                             })),
-                    ),
+                    )
+                    .child(p.share_guidance(cx)),
                 );
             }
             let mut summary = v_flex()

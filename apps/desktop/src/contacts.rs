@@ -7,7 +7,7 @@ use gpui_component::{
     input::{Input, InputEvent, InputState},
     v_flex,
 };
-use mooseoft_app::{self as core, Profile};
+use mooseoft_app::{self as core, ContactReadiness, Profile, Renewal};
 use std::io::Write;
 
 fn compact_identifier(value: &str) -> String {
@@ -20,11 +20,10 @@ fn compact_identifier(value: &str) -> String {
 pub struct Person {
     pub name: String,
     pub id: String,
-    pub status: &'static str,
+    pub status: core::ContactStatus,
     pub usable: bool,
     pub conflict: bool,
     pub selected_head: Option<String>,
-    pub confirmed_at: Option<u64>,
     pub retired: bool,
     pub branches: Vec<(String, String, bool)>,
 }
@@ -33,6 +32,82 @@ impl Person {
         self.name.to_lowercase().contains(search)
             || self.id.starts_with(&compact_identifier(search))
     }
+    fn short_id(&self) -> String {
+        format!("{}…{}", &self.id[..4], &self.id[self.id.len() - 4..])
+    }
+
+    pub(crate) fn label(&self) -> String {
+        format!("{} · {}", self.name, self.short_id())
+    }
+
+    pub(crate) fn guidance(&self) -> String {
+        use ContactReadiness::*;
+        match &self.status.readiness {
+            Ready { first, before } => {
+                let what = match first {
+                    Renewal::Card => "Card expires first",
+                    Renewal::Confirmation => "Device confirmation expires first",
+                    Renewal::Both => "Card and device confirmation expire together",
+                };
+                format!("{what} · {before}")
+            }
+            Renew(Renewal::Card) => "Ask the owner to export a fresh contact card.".into(),
+            Renew(Renewal::Both) => "Request a fresh card, then confirm the full current device code with the owner in person or on a trusted call.".into(),
+            Renew(Renewal::Confirmation) | Unverified => "Confirm the full current device code with the owner in person or on a trusted call.".into(),
+            Conflict => "Multiple devices are on record. Confirm the full current code with the owner over a trusted channel.".into(),
+            LostDevice => "Use the replacement device’s card. Confirm its full current code with the owner over a trusted channel.".into(),
+            Retired => "Ask for a card from the owner’s new identity. This identity is permanently retired.".into(),
+        }
+    }
+
+    fn status_label(&self) -> &'static str {
+        use ContactReadiness::*;
+        match self.status.readiness {
+            Ready { .. } => "Verified",
+            Renew(Renewal::Card) => "Needs card",
+            Renew(Renewal::Confirmation) => "Confirm again",
+            Renew(Renewal::Both) => "Renew both",
+            Unverified => "Unverified",
+            Conflict => "Device conflict",
+            LostDevice => "Lost device",
+            Retired => "Retired identity",
+        }
+    }
+
+    pub(crate) fn share_guidance(&self, cx: &mut Context<Desktop>) -> Div {
+        let detail = note(self.guidance()).text_xs().min_w_0().flex_1();
+        let row = h_flex().pl_8().pr_2().pb_2().gap_2();
+        let id = self.id.clone();
+        use ContactReadiness::*;
+        let action = match self.status.readiness {
+            Ready { .. } => {
+                return row.child(
+                    detail
+                        .id(SharedString::from(format!("renew-before-{id}")))
+                        .test_support(),
+                );
+            }
+            Renew(Renewal::Card) => "Update card…",
+            Renew(Renewal::Confirmation) | Unverified => "Verify code…",
+            Renew(Renewal::Both) => "Renew contact…",
+            Conflict => "Review devices…",
+            LostDevice => "Replace device…",
+            Retired => "New identity…",
+        };
+        row.child(detail).child(
+            button(SharedString::from(format!("renew-{id}")), action).on_click(cx.listener(
+                move |v, _, _, cx| {
+                    v.return_to = Some(Mode::Share);
+                    v.error = None;
+                    v.info = None;
+                    v.show_contact(id.clone());
+                    v.refresh();
+                    cx.notify();
+                },
+            )),
+        )
+    }
+
     pub(crate) fn status_badge(&self) -> Div {
         let (icon, ink, tint) = if self.usable {
             (IconName::CircleCheck, GREEN, SAGE)
@@ -49,7 +124,7 @@ impl Person {
             .rounded_full()
             .bg(rgb(tint))
             .child(symbol(icon, ink).size(px(14.)))
-            .child(note(self.status).text_xs().text_color(rgb(ink)))
+            .child(note(self.status_label()).text_xs().text_color(rgb(ink)))
     }
     pub fn load(profile: &Profile) -> Result<Vec<Self>> {
         let book = profile.contacts()?;
@@ -60,16 +135,12 @@ impl Person {
             if managed.is_some_and(|p| &p.recipient == id) {
                 continue;
             }
-            let issue = c.sending_issue_at(now);
-            let usable = issue.is_none();
-            let status = match issue {
-                None => "Verified",
-                Some(core::ContactIssue::Retired) => "Retired identity",
-                Some(core::ContactIssue::Conflict) => "Sending paused",
-                Some(core::ContactIssue::Unverified) => "Needs verification",
-                Some(core::ContactIssue::ConfirmationExpired) => "Confirm device again",
-                Some(core::ContactIssue::UpdateCard(_)) => "Update card",
-            };
+            anyhow::ensure!(
+                core::parse_fingerprint(id)? == *id,
+                "Invalid contact fingerprint"
+            );
+            let status = c.sending_status_at(now)?;
+            let usable = matches!(status.readiness, ContactReadiness::Ready { .. });
             people.push(Self {
                 name: if managed.is_some_and(|p| p.name == c.alias) {
                     format!("{} · Personal contact", c.alias)
@@ -81,7 +152,6 @@ impl Person {
                 usable,
                 conflict: c.conflicted(),
                 selected_head: c.selected_head().map(str::to_owned),
-                confirmed_at: c.last_confirmation(),
                 retired: c.retired(),
                 branches: c
                     .branches()?
@@ -142,9 +212,17 @@ impl Desktop {
         self.screen = Screen::Verify;
     }
 
+    fn review_updated_contact(&mut self, id: &str) -> bool {
+        if self.return_to == Some(Mode::Share) {
+            self.draft.recipients.remove(id);
+        }
+        self.people.iter().any(|p| p.id == id && p.usable)
+    }
+
     pub fn import_card(
         &mut self,
         path: Option<std::path::PathBuf>,
+        target: Option<String>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -175,8 +253,11 @@ impl Desktop {
             cx,
             move || {
                 let bytes = core::read_signed_record(source.open()?)?;
-                let card =
-                    profile.import(&bytes, (!alias.trim().is_empty()).then_some(alias.trim()))?;
+                let card = if let Some(id) = target {
+                    profile.refresh_contact(&id, &bytes)?
+                } else {
+                    profile.import(&bytes, (!alias.trim().is_empty()).then_some(alias.trim()))?
+                };
                 let retired = profile
                     .contacts()?
                     .by_root(card.fingerprint())
@@ -186,10 +267,13 @@ impl Desktop {
             |v, (id, retired), _, _| {
                 v.refresh();
                 v.fields.remove("alias");
+                let ready = v.review_updated_contact(&id);
                 v.show_contact(id);
                 v.info = Some(
                     if retired {
                         "This card belongs to a retired identity or device."
+                    } else if ready {
+                        "Card imported. Your device confirmation is still valid."
                     } else {
                         "Contact card imported."
                     }
@@ -256,20 +340,20 @@ impl Desktop {
             cx,
             // Refresh on either outcome. Another client may have retired the
             // device since we compared the code on screen.
-            move || Ok(p.confirm_device(&id, &code)),
-            |v, confirmation, _, cx| {
+            move || Ok((p.confirm_device(&id, &code), id)),
+            |v, (confirmation, id), _, cx| {
                 v.refresh();
                 if let Err(error) = confirmation {
                     v.set_error(error, cx);
                     return;
                 }
                 v.device_code = None;
-                v.screen = Screen::People;
+                let ready = v.review_updated_contact(&id);
+                if ready {
+                    v.screen = Screen::People;
+                }
                 v.info = Some(
-                    if v.people
-                        .iter()
-                        .any(|p| Some(&p.id) == v.selected_person.as_ref() && p.usable)
-                    {
+                    if ready {
                         "Contact verified and ready to share."
                     } else {
                         "Device code confirmed. Check the card status before sharing."
@@ -318,6 +402,26 @@ impl Desktop {
                 .child(sheet().child(header))
                 .child(self.require_identity(cx));
         };
+        if self.return_to == Some(Mode::Share) {
+            body = body.child(
+                button("back-draft", "Return to sharing draft")
+                    .icon(IconName::ArrowLeft)
+                    .on_click(cx.listener(|v, _, w, cx| {
+                        v.screen = Screen::File(Mode::Share);
+                        v.return_to = None;
+                        v.fields.remove("alias");
+                        v.fields.remove("card-pass");
+                        v.device_code = None;
+                        v.selected_person = None;
+                        v.public_details = false;
+                        v.error = None;
+                        v.info = Some("Select any renewed contacts again and review the recipients before saving.".into());
+                        v.refresh();
+                        w.focus(&v.focus, cx);
+                        cx.notify();
+                    })),
+            );
+        }
         if self.screen != Screen::People {
             let back = button("card-back", "Back to contacts")
                 .ghost()
@@ -348,14 +452,14 @@ impl Desktop {
                                 row.child(
                                     button("import-pipe", "Read card from standard input")
                                         .on_click(
-                                            cx.listener(|v, _, w, cx| v.import_card(None, w, cx)),
+                                            cx.listener(|v, _, w, cx| v.import_card(None, None, w, cx)),
                                         ),
                                 )
                             })
                             .child(button("import", "Choose card file…").icon(IconName::FolderOpen).primary().on_click(
                                 cx.listener(|v, _, w, cx| {
                                     v.pick(false, "Import contact card", w, cx, |v, path, w, cx| {
-                                        v.import_card(Some(path), w, cx)
+                                        v.import_card(Some(path), None, w, cx)
                                     })
                                 }),
                             )),
@@ -461,7 +565,7 @@ impl Desktop {
                         .min_w_0()
                         .flex_1()
                         .child(note(title).text_xs())
-                        .child(ink(person.name.clone()).text_2xl())
+                        .child(ink(person.label()).text_xl())
                         .child(h_flex().child(person.status_badge())),
                 )
                 .child(illustration_image(art::INSPECT_ART, 88.));
@@ -501,30 +605,46 @@ impl Desktop {
                     if *retired { " (retired)" } else { "" }
                 )));
             }
-            if let Some(at) = person.confirmed_at {
-                let days = core::now().unwrap_or(at).saturating_sub(at) / 86400;
-                panel = panel.child(note(match days {
-                    0 => "Device confirmed today.".to_owned(),
-                    1 => "Device confirmed yesterday.".to_owned(),
-                    _ => format!("Device confirmed {days} days ago."),
-                }));
-            }
-            if person.retired || person.status == "Update card" {
-                let message = if person.retired {
-                    "Ask for a public card from the owner’s new identity to share with them again."
-                } else {
-                    "Ask the owner for a fresh public card before sharing another file."
-                };
-                panel = panel.child(note(message)).child(
+            panel = panel.child(note(person.guidance()));
+            if matches!(
+                person.status.readiness,
+                ContactReadiness::Renew(Renewal::Card | Renewal::Both)
+                    | ContactReadiness::Conflict
+                    | ContactReadiness::LostDevice
+                    | ContactReadiness::Retired
+            ) {
+                let retired = person.retired;
+                let id = person.id.clone();
+                panel = panel.child(
                     h_flex().child(
-                        button("replacement-card", "Import a fresh card…")
-                            .icon(IconName::Plus)
-                            .on_click(cx.listener(|v, _, _, cx| {
+                        button(
+                            "replacement-card",
+                            if retired {
+                                "Add a new identity…"
+                            } else {
+                                "Import a fresh card…"
+                            },
+                        )
+                        .icon(IconName::Plus)
+                        .on_click(cx.listener(move |v, _, w, cx| {
+                            if retired {
                                 v.screen = Screen::ImportCard;
                                 v.error = None;
                                 v.info = None;
                                 cx.notify();
-                            })),
+                            } else {
+                                let target = id.clone();
+                                v.pick(
+                                    false,
+                                    "Import a fresh card",
+                                    w,
+                                    cx,
+                                    move |v, path, w, cx| {
+                                        v.import_card(Some(path), Some(target), w, cx)
+                                    },
+                                );
+                            }
+                        })),
                     ),
                 );
                 if person.retired {
@@ -551,19 +671,6 @@ impl Desktop {
                         ),
                     )
                 });
-        }
-        if self.return_to.is_some() {
-            body = body.child(
-                button("back-draft", "Return to sharing draft")
-                    .icon(IconName::ArrowLeft)
-                    .on_click(cx.listener(|v, _, _, cx| {
-                        v.screen = Screen::File(Mode::Share);
-                        v.return_to = None;
-                        v.error = None;
-                        v.info = None;
-                        cx.notify();
-                    })),
-            );
         }
         if self.management.managed {
             body = body.child(self.managed_contact(cx));
@@ -668,7 +775,7 @@ impl Desktop {
             );
             for person in group {
                 let id = person.id.clone();
-                let short = format!("{} … {}", &id[..4], &id[id.len() - 4..]);
+                let short = person.short_id();
                 let row = h_flex()
                     .id(SharedString::from(format!("person-{id}")))
                     .focusable()
@@ -689,7 +796,10 @@ impl Desktop {
                             .flex_1()
                             .min_w_0()
                             .child(ink(person.name.clone()).truncate())
-                            .child(note(short).text_xs()),
+                            .child(note(short).text_xs())
+                            .when(person.usable, |row| {
+                                row.child(note(person.guidance()).text_xs())
+                            }),
                     )
                     .child(person.status_badge())
                     .child(symbol(IconName::ChevronRight, MUTED).size(px(16.)))

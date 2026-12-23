@@ -251,7 +251,6 @@ impl Desktop {
     fn reload_profiles(&mut self, auto_select: bool) {
         let Some(home) = &self.home else { return };
         self.profile_error = None;
-        self.people.clear();
         self.recovery_device = None;
         self.profiles = Profile::discover(home).unwrap_or_else(|e| {
             self.profile_error = Some(format!("Couldn’t read {}. {e:#}", home.display()));
@@ -316,13 +315,40 @@ impl Desktop {
                     Ok(device) => self.recovery_device = Some(device),
                     Err(e) => self.profile_error = Some(format!("{e:#}")),
                 }
+                self.people.clear();
                 return;
             }
-            match Person::load(p) {
-                Ok(people) => self.people = people,
-                Err(e) => self.profile_error = Some(format!("{e:#}")),
+            if let Err(e) = self.reload_people() {
+                self.people.clear();
+                self.profile_error = Some(format!("{e:#}"));
             }
+        } else {
+            self.people.clear();
         }
+    }
+
+    pub(crate) fn reload_people(&mut self) -> Result<()> {
+        let people = Person::load(self.profile().context("Choose an identity.")?)?;
+        // A still-blocked selection can be removed or reviewed. A different client
+        // may have renewed it or confirmed another device since the last review.
+        let selected = self.draft.recipients.len();
+        self.draft.recipients.retain(|id| {
+            let Some(current) = people.iter().find(|p| p.id == *id) else {
+                return false;
+            };
+            !current.usable
+                || self.people.iter().any(|old| {
+                    old.id == *id && old.usable && old.selected_head == current.selected_head
+                })
+        });
+        if selected != self.draft.recipients.len() {
+            self.info = Some(
+                "Contacts changed. Review the recipients and select any renewed contacts again."
+                    .into(),
+            );
+        }
+        self.people = people;
+        Ok(())
     }
 
     pub(crate) fn cancel_personal_copy(&mut self) {
@@ -346,6 +372,20 @@ impl Desktop {
         self.screen == Screen::CompanyPolicy && self.pending_policy.is_none()
     }
 
+    // Refresh only the address book. Keep the company audience the sender reviewed.
+    pub(crate) fn refresh_due_contacts(&mut self) -> Result<bool> {
+        let now = core::now()?;
+        if !self
+            .people
+            .iter()
+            .any(|p| p.status.next_change.is_some_and(|t| t <= now))
+        {
+            return Ok(false);
+        }
+        self.reload_people()?;
+        Ok(true)
+    }
+
     fn watch_profiles(w: &mut Window, cx: &mut Context<Self>) {
         cx.observe_window_activation(w, |v, w, cx| {
             if w.is_window_active()
@@ -364,7 +404,24 @@ impl Desktop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(1))
                     .await;
-                let Ok(home) = view.read_with(cx, |v, _| v.home.clone()) else {
+                let Ok(home) = view.update(cx, |v, cx| {
+                    if v.busy.is_none()
+                        && matches!(
+                            v.screen,
+                            Screen::People | Screen::Verify | Screen::File(Mode::Share)
+                        )
+                    {
+                        match v.refresh_due_contacts() {
+                            Ok(false) => {}
+                            Ok(true) => cx.notify(),
+                            Err(e) => {
+                                v.people.clear();
+                                v.set_error(e, cx);
+                            }
+                        }
+                    }
+                    v.home.clone()
+                }) else {
                     break;
                 };
                 let Some(path) = home else { continue };

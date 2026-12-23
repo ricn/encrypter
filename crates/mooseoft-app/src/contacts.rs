@@ -137,6 +137,30 @@ pub enum ContactIssue {
     UpdateCard(anyhow::Error),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Renewal {
+    Card,
+    Confirmation,
+    Both,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ContactReadiness {
+    Ready { first: Renewal, before: String },
+    Renew(Renewal),
+    Unverified,
+    Conflict,
+    LostDevice,
+    Retired,
+}
+
+/// Display guidance only. Encryption rechecks the signed card and local trust under the home lock.
+pub struct ContactStatus {
+    pub readiness: ContactReadiness,
+    /// Reassess even if the contact book has not changed on disk.
+    pub next_change: Option<u64>,
+}
+
 impl ContactIssue {
     fn into_error(self, alias: &str, selector: &str) -> anyhow::Error {
         let reason = match self {
@@ -204,14 +228,74 @@ impl Contact {
     pub fn device_retired(&self, head: &str) -> bool {
         self.retired_heads.contains(head)
     }
-    pub fn renew_before(&self) -> Result<String> {
-        let (_, expires) = self.snapshot()?;
-        let confirmed = self
-            .confirmed_at
+    fn confirmation_expires(&self) -> Option<u64> {
+        self.confirmed_at.map(|at| at.saturating_add(VALIDITY))
+    }
+
+    fn renewal_deadline(&self, card: u64) -> Result<(Renewal, u64)> {
+        let confirmation = self
+            .confirmation_expires()
             .context("confirm the recovery device first")?;
-        let deadline = expires.min(confirmed.saturating_add(VALIDITY));
+        let first = match card.cmp(&confirmation) {
+            std::cmp::Ordering::Less => Renewal::Card,
+            std::cmp::Ordering::Greater => Renewal::Confirmation,
+            std::cmp::Ordering::Equal => Renewal::Both,
+        };
+        Ok((first, card.min(confirmation)))
+    }
+
+    pub fn renew_before(&self) -> Result<String> {
+        let (_, card) = self.snapshot()?;
+        let (_, deadline) = self.renewal_deadline(card)?;
         format_deadline(deadline)
     }
+
+    pub fn sending_status_at(&self, at: u64) -> Result<ContactStatus> {
+        use ContactReadiness::*;
+        let (readiness, next_change) = match self.sending_issue_at(at) {
+            Some(ContactIssue::Retired) => (Retired, None),
+            Some(_)
+                if self
+                    .selected_head()
+                    .is_some_and(|head| self.device_retired(head)) =>
+            {
+                (LostDevice, None)
+            }
+            Some(ContactIssue::Conflict) => (Conflict, None),
+            Some(ContactIssue::UpdateCard(_)) => {
+                (Renew(Renewal::Card), self.confirmation_expires())
+            }
+            // The sending check stops at confirmation. A card refresh may also be due.
+            Some(issue @ (ContactIssue::Unverified | ContactIssue::ConfirmationExpired)) => {
+                let (_, card) = self.snapshot()?;
+                if !Self::is_fresh(card, at) {
+                    (Renew(Renewal::Both), None)
+                } else if matches!(issue, ContactIssue::Unverified) {
+                    (Unverified, Some(card))
+                } else {
+                    (Renew(Renewal::Confirmation), Some(card))
+                }
+            }
+            None => {
+                let (_, card) = self.snapshot()?;
+                let (first, deadline) = self.renewal_deadline(card)?;
+                let utc = deadline_utc(deadline)?;
+                let before = format!(
+                    "{} {:02}:{:02}:{:02} UTC",
+                    utc.date(),
+                    utc.hour(),
+                    utc.minute(),
+                    utc.second()
+                );
+                (Ready { first, before }, Some(deadline))
+            }
+        };
+        Ok(ContactStatus {
+            readiness,
+            next_change,
+        })
+    }
+
     pub fn snapshot(&self) -> Result<(Card, u64)> {
         let head = self
             .selected
@@ -483,7 +567,25 @@ impl Profile {
     }
 
     pub fn import(&self, bytes: &[u8], alias: Option<&str>) -> Result<Card> {
+        self.import_checked(bytes, alias, None)
+    }
+
+    /// Reject a namesake's card before recording any membership or retirement notice.
+    pub fn refresh_contact(&self, fingerprint: &str, bytes: &[u8]) -> Result<Card> {
+        self.import_checked(bytes, None, Some(fingerprint))
+    }
+
+    fn import_checked(
+        &self,
+        bytes: &[u8],
+        alias: Option<&str>,
+        expected: Option<&str>,
+    ) -> Result<Card> {
         let (card, expires, retired_head) = inspect(bytes)?;
+        ensure!(
+            expected.is_none_or(|id| id == card.fingerprint()),
+            "This card belongs to a different identity. Ask the owner for the current card for this fingerprint."
+        );
         ensure!(
             now()? >= expires - VALIDITY,
             "contact card issued in the future"
@@ -797,9 +899,12 @@ impl Profile {
     }
 }
 
+fn deadline_utc(deadline: u64) -> Result<time::UtcDateTime> {
+    time::UtcDateTime::from_unix_timestamp(deadline.try_into()?).context("invalid contact expiry")
+}
+
 pub(crate) fn format_deadline(deadline: u64) -> Result<String> {
-    let utc = time::UtcDateTime::from_unix_timestamp(deadline.try_into()?)
-        .context("invalid contact expiry")?;
+    let utc = deadline_utc(deadline)?;
     Ok(format!(
         "{} {:02}:{:02} UTC",
         utc.date(),
@@ -841,6 +946,60 @@ mod tests {
 
         book.0.get_mut(&first).unwrap().retired = true;
         assert_eq!(book.resolve("Office")?.0, &second);
+        Ok(())
+    }
+
+    #[test]
+    fn renewal_guidance_tracks_both_signed_card_and_confirmation_boundaries() -> Result<()> {
+        use ContactReadiness::{Ready, Renew};
+        use Renewal::{Both, Card, Confirmation};
+        let home = tempdir()?;
+        let (sender, _) = create(home.path(), "Sender", &Recovery::derive(&new_phrase()?)?)?;
+        let (peer, device) = create(home.path(), "Peer", &Recovery::derive(&new_phrase()?)?)?;
+        let id = peer.card.fingerprint();
+        sender.import(&peer.introduction(&device)?, None)?;
+        sender.confirm_device(id, peer.card.head())?;
+        let mut book = sender.contacts()?;
+        let contact = book.0.get_mut(id).unwrap();
+        let card = contact.snapshot()?.1;
+        for (confirmation, first) in [(card + 10, Card), (card - 10, Confirmation), (card, Both)] {
+            contact.confirmed_at = Some(confirmation - VALIDITY);
+            let deadline = card.min(confirmation);
+            let later = card.max(confirmation);
+            let status = contact.sending_status_at(deadline - 1)?;
+            assert_eq!(status.next_change, Some(deadline));
+            assert_eq!(contact.renew_before()?, format_deadline(deadline)?);
+            assert!(matches!(status.readiness, Ready { first: due, .. } if due == first));
+            assert!(contact.sending_issue_at(deadline - 1).is_none());
+            let due = contact.sending_status_at(deadline)?;
+            assert_eq!(due.readiness, Renew(first));
+            assert!(contact.sending_issue_at(deadline).is_some());
+            assert_eq!(due.next_change, (later > deadline).then_some(later));
+            let expired = contact.sending_status_at(later)?;
+            assert_eq!(expired.readiness, Renew(Both));
+            assert_eq!(expired.next_change, None);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn targeted_refresh_rejects_another_identity_before_import() -> Result<()> {
+        let home = tempdir()?;
+        let (local, _) = create(home.path(), "Local", &Recovery::derive(&new_phrase()?)?)?;
+        let (peer, device) = create(home.path(), "Peer", &Recovery::derive(&new_phrase()?)?)?;
+        let (other, second) = create(home.path(), "Other", &Recovery::derive(&new_phrase()?)?)?;
+        let id = peer.card.fingerprint();
+        let card = peer.introduction(&device)?;
+        local.import(&card, None)?;
+        let before = std::fs::read(local.contacts_path())?;
+        assert!(
+            local
+                .refresh_contact(id, &other.introduction(&second)?)
+                .is_err()
+        );
+        assert!(std::fs::read(local.contacts_path())? == before);
+        local.refresh_contact(id, &card)?;
+        assert!(!local.contacts()?.by_root(id).unwrap().pinned());
         Ok(())
     }
 
