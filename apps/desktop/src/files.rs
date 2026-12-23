@@ -183,6 +183,7 @@ impl Desktop {
         }))
     }
     pub fn file_action(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.draft.staging_correction = None;
         if let Err(e) = self.begin_file(w, cx) {
             self.set_error(e, cx);
         }
@@ -255,13 +256,21 @@ impl Desktop {
             self.check_share_selection(selected)?;
         }
         if matches!(mode, Mode::Open | Mode::Archive) {
-            let limit = self.draft.staging_limit_text(cx);
-            let staging_limit = match limit.trim() {
-                "" => core::DEFAULT_MAX_STAGING_BYTES,
-                value => value.parse::<u64>().context(
-                    "Enter a whole number of bytes (zero or more) or leave the staging limit blank.",
-                )?,
-            };
+            let staging_limit = self
+                .draft
+                .staging_limit_bytes(cx)
+                .map_err(|error| {
+                    self.draft.reveal_staging_limit(match error.kind() {
+                        std::num::IntErrorKind::PosOverflow => {
+                            "Enter a smaller number of bytes or leave the limit blank."
+                        }
+                        _ => {
+                            "Use digits only, such as 1048576 for 1 MiB, or leave the limit blank."
+                        }
+                    });
+                    anyhow::anyhow!("The staging limit must be a whole number of bytes.")
+                })?
+                .unwrap_or(core::DEFAULT_MAX_STAGING_BYTES);
             let Some(key) = self.file_key(w, cx)? else {
                 return Ok(());
             };

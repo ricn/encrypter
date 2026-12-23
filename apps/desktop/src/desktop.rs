@@ -60,6 +60,8 @@ pub struct Draft {
     pub collection: Option<std::sync::Arc<core::Collection>>,
     // Identity setup clears the form fields while keeping the selected file and its budget.
     pub staging_limit: Option<Entity<InputState>>,
+    pub focus_staging_limit: bool,
+    pub staging_correction: Option<&'static str>,
     pub page: usize,
     pub show_contents: bool,
     pub recipients: BTreeSet<String>,
@@ -82,6 +84,19 @@ impl Draft {
             .map(|field| field.read(cx).value())
             .unwrap_or_default()
     }
+
+    pub fn staging_limit_bytes(&self, cx: &App) -> Result<Option<u64>, std::num::ParseIntError> {
+        match self.staging_limit_text(cx).trim() {
+            "" => Ok(None),
+            value => value.parse().map(Some),
+        }
+    }
+
+    pub fn reveal_staging_limit(&mut self, correction: &'static str) {
+        self.staging_correction = Some(correction);
+        self.details = true;
+        self.focus_staging_limit = true;
+    }
 }
 impl Default for Draft {
     fn default() -> Self {
@@ -90,6 +105,8 @@ impl Default for Draft {
             file: None,
             collection: None,
             staging_limit: None,
+            focus_staging_limit: false,
+            staging_correction: None,
             page: 0,
             show_contents: false,
             recipients: BTreeSet::new(),
@@ -547,6 +564,14 @@ impl Desktop {
                 "{conflict} In Identities & recovery, select the signing identity with fingerprint {}. Check its device code, then open the same fingerprint in Contacts to verify it.",
                 crate::ui::grouped(&conflict.fingerprint)
             )
+        } else if core::staging_limit_exceeded(&e) {
+            self.draft
+                .reveal_staging_limit(if self.stdin && self.draft.file.is_none() {
+                    "Restart the pipeline and raise or clear the limit."
+                } else {
+                    "Raise or clear the limit and check again."
+                });
+            "Temporary staging byte limit exceeded.".into()
         } else if detail == "destination already exists" {
             "A file already has that name. Choose a new name or another folder.".into()
         } else if e
@@ -692,6 +717,7 @@ impl Desktop {
         match crate::files::open_regular(&path) {
             Ok(file) => {
                 self.draft.paths = vec![path];
+                self.draft.staging_correction = None;
                 self.draft.file = Some(file);
                 self.draft.collection = None;
                 self.fields.remove("display");

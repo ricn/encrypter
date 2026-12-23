@@ -36,9 +36,11 @@ open "target/release/Mooseoft Encrypter.app"
 
 If you already have an identity, you can select it at the foot of the sidebar. In **File desk**, drop a [sample document](../../testdata/packages/message.txt) or your own file onto **Encrypt**, then follow steps 4 to 6. If you selected a file or folder before setup, Desktop takes you back to that selection automatically.
 
-Before **Check file and sender**, you can set a **Staging limit (bytes)** for this operation. Enter a whole number such as `1048576` for 1 MiB. Decrypt counts the file content or the entire collection stream. **Recover encrypted copy** also counts the original framing and signatures. Leaving the field blank keeps the usual free-space checks without an additional cap. The limit stays with the selected file through identity setup. A new operation starts with a blank limit.
+Desktop uses temporary space to verify the whole archive before saving. For most files, leave **File options** closed and choose **Check file and sender**. Desktop checks available space automatically.
 
-If the limit is too small, no sender review or save dialog opens. For a file, raise or clear the limit and check again. For piped input, restart the pipeline and set the new limit before checking. You can correct an invalid limit or vault passphrase in the same window because Desktop checks both before reading the pipe.
+To cap temporary storage, open **File options** and enter a whole number in **Staging limit (bytes)**. For example, enter `1048576` for 1 MiB. **Decrypt** counts file contents or the complete collection stream. **Recover encrypted copy** also counts the original framing and signatures. Closing **File options** shows the active limit beside the button. The limit stays in effect through identity setup for the selected file. Clear the field to remove the cap. A new operation starts with a blank limit.
+
+If the entry is invalid or the archive exceeds the cap, Desktop opens **File options** for correction. No sender review or save dialog opens. For a file, raise or clear the limit and check again. If Desktop already read from a pipe, restart the pipeline with a higher or blank limit. You can correct an invalid number or vault passphrase in the same window before Desktop reads the pipe.
 
 ## Share with a colleague
 

@@ -661,6 +661,8 @@ fn staging_limits_apply_to_content_and_to_the_entire_recovered_archive() -> Resu
     let mut output = Vec::new();
     let length = data.len() as u64;
     let inner_length = inner.len() as u64;
+    let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
+    assert!(!staging_limit_exceeded(&full.into()));
     assert!(inner_length > length);
     let error = reader(length - 1)?
         .decrypt(archive.as_slice(), Destination::Stream(&mut output), |_| {
@@ -668,6 +670,7 @@ fn staging_limits_apply_to_content_and_to_the_entire_recovered_archive() -> Resu
         })
         .err()
         .unwrap();
+    assert!(staging_limit_exceeded(&error));
     assert_eq!(error.to_string(), "temporary staging byte limit exceeded");
     assert!(output.is_empty());
     reader(length)?.decrypt(
@@ -682,6 +685,7 @@ fn staging_limits_apply_to_content_and_to_the_entire_recovered_archive() -> Resu
         })
         .err()
         .unwrap();
+    assert!(staging_limit_exceeded(&error));
     assert_eq!(error.to_string(), "temporary staging byte limit exceeded");
     assert!(!path.exists());
     reader(inner_length)?.recover_archive(

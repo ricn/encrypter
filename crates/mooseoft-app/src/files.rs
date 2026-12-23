@@ -834,6 +834,18 @@ impl CheckedExport {
     }
 }
 
+#[derive(Debug, Error)]
+#[error("temporary staging byte limit exceeded")]
+struct StagingLimitExceeded;
+
+/// Distinguish the caller’s optional cap from a full disk or other I/O failure.
+pub fn staging_limit_exceeded(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<io::Error>()
+        .and_then(io::Error::get_ref)
+        .is_some_and(|inner| inner.is::<StagingLimitExceeded>())
+}
+
 /// Every write of unverified bytes to disk, including archive framing, goes
 /// through this budget. The file becomes readable only after the caller's checks.
 struct StagingFile {
@@ -859,7 +871,7 @@ impl StagingFile {
 impl Write for StagingFile {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if bytes.len() as u64 > self.remaining {
-            return Err(io::Error::other("temporary staging byte limit exceeded"));
+            return Err(io::Error::other(StagingLimitExceeded));
         }
         let written = self.file.write(bytes)?;
         self.remaining -= written as u64;
