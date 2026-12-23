@@ -1,5 +1,7 @@
-use crate::desktop::{Desktop, Screen};
-use crate::{desktop::Mode, ui::*};
+use crate::{
+    desktop::{Desktop, KeySource, Mode, Screen},
+    ui::*,
+};
 use anyhow::Result;
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -97,7 +99,7 @@ impl Person {
         row.child(detail).child(
             button(SharedString::from(format!("renew-{id}")), action).on_click(cx.listener(
                 move |v, _, _, cx| {
-                    v.return_to = Some(Mode::Share);
+                    v.return_to = Some(Screen::File(Mode::Share));
                     v.error = None;
                     v.info = None;
                     v.show_contact(id.clone());
@@ -213,7 +215,7 @@ impl Desktop {
     }
 
     fn review_updated_contact(&mut self, id: &str) -> bool {
-        if self.return_to == Some(Mode::Share) {
+        if self.return_to == Some(Screen::File(Mode::Share)) {
             self.draft.recipients.remove(id);
         }
         self.people.iter().any(|p| p.id == id && p.usable)
@@ -290,6 +292,19 @@ impl Desktop {
                 return;
             }
         };
+        // The card we sign must match the code the recipient is reading on screen.
+        if self
+            .profile()
+            .is_none_or(|shown| shown.card.head() != profile.card.head())
+        {
+            self.fields.remove("card-pass");
+            self.refresh();
+            self.set_error(
+                anyhow::anyhow!("Your device code changed. Check the current identity and code before exporting again."),
+                cx,
+            );
+            return;
+        }
         let pass = self
             .fields
             .get("card-pass")
@@ -306,8 +321,10 @@ impl Desktop {
                 },
                 |v, path, _, _| {
                     v.fields.remove("card-pass");
-                    v.screen = Screen::People;
-                    v.info = Some(format!("Public contact card saved to {}", path.display()));
+                    v.info = Some(format!(
+                        "Public card saved to {}. Send the card and confirm the device code separately.",
+                        path.display()
+                    ));
                 },
             );
         });
@@ -380,29 +397,13 @@ impl Desktop {
                 "Import a contact card",
                 "Add a colleague or update their existing card.",
             ),
-            Screen::ExportCard => (
-                "Your public card",
-                "Give this card to colleagues who need to prepare files for you.",
-            ),
             _ => (
                 "Contacts",
                 "Exchange public cards and verify the people you share files with.",
             ),
         };
         let mut body = v_flex().gap_4();
-        let Some(profile) = self.profile() else {
-            let header = illustrated_header(title, help, art::ADDRESS_BOOK_ART, 0xd7e3ce);
-            if self.empty_profile_folder() {
-                return body.child(sheet().child(header).child(v_flex().p_5().gap_3()
-                    .child(ink("Start your address book").text_xl())
-                    .child(note("Create your identity to get a public card of your own and keep track of the people you’ve verified. If you already have recovery words, use them to restore your identity.").max_w(px(480.)))
-                    .child(self.enrollment_actions(cx))));
-            }
-            return body
-                .child(sheet().child(header))
-                .child(self.require_identity(cx));
-        };
-        if self.return_to == Some(Mode::Share) {
+        if self.return_to == Some(Screen::File(Mode::Share)) {
             body = body.child(
                 button("back-draft", "Return to sharing draft")
                     .icon(IconName::ArrowLeft)
@@ -415,7 +416,7 @@ impl Desktop {
                         v.selected_person = None;
                         v.public_details = false;
                         v.error = None;
-                        v.info = Some("Select any renewed contacts again and review the recipients before saving.".into());
+                        v.info = Some("Select new or renewed contacts, then review Include me and any required company access before saving.".into());
                         v.refresh();
                         w.focus(&v.focus, cx);
                         cx.notify();
@@ -423,24 +424,45 @@ impl Desktop {
             );
         }
         if self.screen != Screen::People {
-            let back = button("card-back", "Back to contacts")
+            let back = self
+                .nav_button("card-back", "Back to contacts", Screen::People, cx)
                 .ghost()
-                .icon(IconName::ArrowLeft)
-                .on_click(cx.listener(|v, _, _, cx| {
-                    v.screen = Screen::People;
-                    v.fields.remove("alias");
-                    v.fields.remove("card-pass");
-                    v.device_code = None;
-                    v.selected_person = None;
-                    v.error = None;
-                    v.info = None;
-                    cx.notify();
-                }));
+                .icon(IconName::ArrowLeft);
             body = body.child(h_flex().child(back));
         }
-        if matches!(self.screen, Screen::ImportCard | Screen::ExportCard) {
-            if self.screen == Screen::ImportCard {
-                let form = v_flex().p_5().gap_3()
+        if self.screen == Screen::ExportCard {
+            return body.child(self.receive_view(w, cx));
+        }
+        if self.profile().is_none() {
+            if self.return_to.is_some() {
+                return body.child(self.require_identity(cx));
+            }
+            let header = illustrated_header(title, help, art::ADDRESS_BOOK_ART, 0xd7e3ce);
+            let receive = v_flex()
+                .p_5()
+                .gap_3()
+                .child(ink("Expecting a file or folder?").text_xl())
+                .child(note(
+                    "Give the sender your public card before they encrypt a copy for you.",
+                ))
+                .child(h_flex().child(self.receive_action(cx).primary()));
+            body = body.child(sheet().child(header).child(receive));
+            if self.empty_profile_folder() {
+                return body.child(
+                    section()
+                        .child(ink("Start your address book"))
+                        .child(note(
+                            "Create your identity or restore one from your paper backup.",
+                        ))
+                        .child(self.enrollment_actions(cx)),
+                );
+            }
+            return body.child(self.require_identity(cx));
+        }
+        if self.screen == Screen::ImportCard {
+            let sharing_stdin =
+                self.return_to == Some(Screen::File(Mode::Share)) && self.draft.paths.is_empty();
+            let form = v_flex().p_5().gap_3()
                     .child(note("Choose the public card they sent you. After import, ask them for their device code over a separate, trusted channel."))
                     .child(field(
                         "Local name (optional)",
@@ -448,7 +470,7 @@ impl Desktop {
                     ))
                     .child(
                         actions()
-                            .when(self.has_piped_input(), |row| {
+                            .when(self.has_piped_input() && !sharing_stdin, |row| {
                                 row.child(
                                     button("import-pipe", "Read card from standard input")
                                         .on_click(
@@ -464,31 +486,11 @@ impl Desktop {
                                 }),
                             )),
                     );
-                return body.child(
-                    sheet()
-                        .child(illustrated_header(title, help, art::SHARE_ART, 0xd7e3ce))
-                        .child(form),
-                );
-            }
-            body = body.child(heading(title, help));
-            let form = v_flex()
-                .gap_4()
-                .child(self.identity_card(profile, cx))
-                .when(profile.is_vault(), |f| {
-                    f.child(secret_field(
-                        "Vault passphrase",
-                        &self.input("card-pass", "Unlock this identity", true, w, cx),
-                    ))
-                })
-                .child(
-                    actions().child(
-                        button("export", "Export my card…")
-                            .icon(art::EXPORT)
-                            .primary()
-                            .on_click(cx.listener(|v, _, w, cx| v.export_card(w, cx))),
-                    ),
-                );
-            return body.child(form);
+            return body.child(
+                sheet()
+                    .child(illustrated_header(title, help, art::SHARE_ART, 0xd7e3ce))
+                    .child(form),
+            );
         }
         if matches!(self.screen, Screen::Verify | Screen::RetireContact) {
             let Some(person) = self
@@ -678,31 +680,75 @@ impl Desktop {
         body.child(self.contact_directory(w, cx))
     }
 
-    fn contact_directory(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
-        let card_action = |id, label, icon, to| {
-            button(id, label)
-                .h(px(36.))
-                .icon(icon)
-                .when(to == Screen::ImportCard, |b| b.primary())
-                .on_click(cx.listener(move |v, _, _, cx| {
-                    v.screen = to;
-                    v.error = None;
-                    v.info = None;
-                    cx.notify();
-                }))
+    fn receive_action(&self, cx: &Context<Self>) -> ActionButton {
+        self.nav_button("receive-file", "Receive a file", Screen::ExportCard, cx)
+            .h(px(36.))
+            .icon(art::EXPORT)
+            .tooltip("Export your public card and confirm your device code")
+    }
+
+    fn receive_view(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        let mut body = v_flex().gap_3().child(heading(
+            "Receive a file",
+            "Before the sender encrypts a file or folder, give them the public card for the identity you’ll use to open it.",
+        ));
+        if self.return_to.is_none() {
+            body = body.child(section()
+                .child(ink("Already have a .moose file?"))
+                .child(note("Use the original identity or its recovery words. A new identity with the same name can’t open it. If the sender left you out, ask for a new copy."))
+                .child(actions().justify_start()
+                    .child(self.nav_button("receive-decrypt", "Decrypt", Screen::File(Mode::Open), cx))
+                    .child(button("receive-paper", "Use recovery words").on_click(cx.listener(|v, _, w, cx| {
+                        v.navigate(Screen::File(Mode::Open), w, cx);
+                        v.draft.key = KeySource::Paper;
+                    })))));
+        }
+        let Some(profile) = self.profile() else {
+            return body.child(self.require_identity(cx));
         };
-        let add = card_action(
-            "add-card",
-            "Add from card…",
-            art::IMPORT,
-            Screen::ImportCard,
-        );
-        let export = card_action(
-            "my-card",
-            "Export my card…",
-            art::EXPORT,
-            Screen::ExportCard,
-        );
+        let vault = profile.is_vault();
+        let code = crate::device_code::owner_code(profile.card.head(), w, cx);
+        let mut card = self.identity_card(profile, cx);
+        if self.profiles.available.len() > 1 && self.return_to.is_none() {
+            card = card.child(actions().px_4().pb_3().child(
+                button("change-receiver", "Choose another identity").on_click(cx.listener(
+                    |v, _, w, cx| {
+                        v.active = None;
+                        v.expected_paper_identity = None;
+                        v.navigate(Screen::ExportCard, w, cx);
+                    },
+                )),
+            ));
+        }
+        body.child(card)
+            .child(section()
+                .child(ink("1. Send your public card"))
+                .child(note("Send only the exported .contact file. Keep your recovery words, vault passphrase and profile private."))
+                .when(vault, |f| f.child(secret_field(
+                    "Vault passphrase",
+                    &self.input("card-pass", "Unlock this identity", true, w, cx),
+                )))
+                .child(actions().child(
+                    button("export", "Export my card…").icon(art::EXPORT).primary()
+                        .on_click(cx.listener(|v, _, w, cx| v.export_card(w, cx))),
+                )))
+            .child(sheet()
+                .child(v_flex().px_5().pt_3().gap_1()
+                    .child(ink("2. Confirm your device code separately"))
+                    .child(note("Compare all 16 groups in person or over a separate channel you both already trust. Never send the code with the card.")))
+                .child(code))
+            .child(section()
+                .child(ink("Recognize the sender’s signature"))
+                .child(note("You can also import the sender’s card in Contacts and verify their device code separately. Even a verified sender can send an unsafe file.")))
+    }
+
+    fn contact_directory(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        let add = self
+            .nav_button("add-card", "Add from card…", Screen::ImportCard, cx)
+            .h(px(36.))
+            .icon(art::IMPORT)
+            .primary();
+        let receive = self.receive_action(cx);
         if self.people.is_empty() {
             return sheet().child(illustrated_header("Contacts", "Exchange public cards with the people you share files with.", art::ADDRESS_BOOK_ART, 0xd7e3ce)).child(
                 v_flex().p_5().gap_3()
@@ -711,9 +757,9 @@ impl Desktop {
                     .child(h_flex().child(add))
             ).child(h_flex().p_4().gap_3().flex_wrap().border_t_1().border_color(rgb(LINE))
                 .child(v_flex().min_w(px(200.)).flex_1().gap_1()
-                    .child(ink("Share your own card"))
-                    .child(note("Give colleagues your public card so they can send files to you.")))
-                .child(export));
+                    .child(ink("Expecting a file or folder?"))
+                    .child(note("Export your public card so the sender can include you.")))
+                .child(receive));
         }
 
         let search_box = self.contact_search("contact-search", w, cx);
@@ -737,7 +783,7 @@ impl Desktop {
                     .gap_2()
                     .flex_wrap()
                     .child(div().min_w(px(180.)).flex_1().child(search_box))
-                    .child(h_flex().gap_2().flex_wrap().child(add).child(export)),
+                    .child(h_flex().gap_2().flex_wrap().child(add).child(receive)),
             );
         let matches: Vec<_> = self.people.iter().filter(|p| p.matches(&search)).collect();
         if matches.is_empty() {
