@@ -27,16 +27,17 @@ open "target/release/Mooseoft Encrypter.app"
 
 ## Try a round trip
 
-1. On first launch, choose **Create identity** and enter the name you want recipients to see. Write down the 24 numbered words and the public fingerprint, then confirm the two requested words. If an identity already exists, use the account control at the foot of the sidebar to select it.
-2. In **File desk**, drop a sample document onto **Encrypt**, or click **Encrypt** to use the file picker. The small sample file in the repository works for this. [Sample document](../../testdata/packages/message.txt)
-3. Check **Who can decrypt this copy?**, then choose **Save encrypted copy…** and give it a new filename such as `parcel.moose`. The source document stays in place.
-4. Drop `parcel.moose` onto **Decrypt** and choose **Check file and sender**. Read the sender report, then choose **Save unencrypted copy…** and save under a new name. Open the saved file and compare it with the original.
+1. Find a private place and have pen and paper ready. Choose **Create identity** and enter the name you want recipients to see. For everyday use, choose the system credential store or a **Passphrase vault**. The vault passphrase unlocks keys on this computer.
+2. Write down the 24 numbered recovery words and the public fingerprint. Confirm the two requested words. Anyone with the words can restore your identity and read files addressed to its recovery key. Keep the paper private and back up your encrypted files separately. The words can’t recreate a lost file. [Identities and storage](identities-and-contacts.md)
+3. Under **Encrypt your first file**, choose **Try Practice.txt** for a built-in offline example, **Choose my own file…** to select a document, or **Skip** to go to **File desk**. You can also go straight to **Contacts**. You don’t need any contacts to try the example.
+4. Under **Who can decrypt this copy?**, check your identity and any required company recovery contact. Everyone listed can open the copy. Choose **Save encrypted copy…** and give it a new filename such as `parcel.moose`. If you chose your own file, the original stays readable. Desktop reads the built-in example from memory.
+5. Choose **Done** and drop `parcel.moose` onto **Decrypt**. Choose **Check file and sender**, read the sender report, then choose **Save unencrypted copy…** and save under a new name. Compare it with the original. The practice file contains one line, `This is my practice file.`, followed by a newline.
+
+If you already have an identity, you can select it at the foot of the sidebar. In **File desk**, drop a [sample document](../../testdata/packages/message.txt) or your own file onto **Encrypt**, then follow steps 4 and 5. If you selected a file or folder before setup, Desktop takes you back to that selection automatically.
 
 Before **Check file and sender**, you can set a **Staging limit (bytes)** for this operation. Enter a whole number such as `1048576` for 1 MiB. Decrypt counts the file content or the entire collection stream. **Recover encrypted copy** also counts the original framing and signatures. Leaving the field blank keeps the usual free-space checks without an additional cap. The limit stays with the selected file through identity setup. A new operation starts with a blank limit.
 
 If the limit is too small, no sender review or save dialog opens. For a file, raise or clear the limit and check again. For piped input, restart the pipeline and set the new limit before checking. You can correct an invalid limit or vault passphrase in the same window because Desktop checks both before reading the pipe.
-
-Setup can use the operating system’s credential store or a **Passphrase vault**. Anyone with the 24 words can control the identity and read archives addressed to its recovery key. Store the paper privately and keep a separate copy of the ciphertext. [Identities and storage](identities-and-contacts.md)
 
 ## Share with a colleague
 

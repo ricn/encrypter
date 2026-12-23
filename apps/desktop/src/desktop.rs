@@ -1,4 +1,4 @@
-use crate::{Launch, contacts::Person, identity::Enrollment};
+use crate::{Launch, contacts::Person, files::Document, identity::Enrollment};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{prelude::*, *};
 use gpui_component::input::InputState;
@@ -54,7 +54,7 @@ pub enum KeySource {
 }
 pub struct Draft {
     pub paths: Vec<PathBuf>,
-    pub file: Option<std::fs::File>,
+    pub file: Option<Document>,
     pub collection: Option<std::sync::Arc<core::Collection>>,
     // Identity setup clears the form fields while keeping the selected file and its budget.
     pub staging_limit: Option<Entity<InputState>>,
@@ -66,6 +66,10 @@ pub struct Draft {
     pub details: bool,
 }
 impl Draft {
+    pub fn is_practice(&self) -> bool {
+        matches!(self.file, Some(Document::Practice))
+    }
+
     pub fn staging_limit_text(&self, cx: &App) -> SharedString {
         self.staging_limit
             .as_ref()
@@ -101,6 +105,7 @@ pub struct Desktop {
     pub profile_error: Option<String>,
     pub management: core::provision::Status,
     pub active: Option<String>,
+    pub offer_first_file: bool,
     pub people: Vec<Person>,
     pub recovery_device: Option<core::CompanyRecoveryDevice>,
     pub selected_person: Option<String>,
@@ -151,6 +156,7 @@ impl Desktop {
             home: home.ok(),
             expected_paper_identity: active.clone(),
             active,
+            offer_first_file: false,
             profiles: Default::default(),
             people: vec![],
             recovery_device: None,
@@ -251,6 +257,7 @@ impl Desktop {
             .retain(|issue| !issue.is_prototype());
         if self.active.is_some() && self.profile().is_none() {
             self.active = None;
+            self.offer_first_file = false;
             self.selected_person = None;
             self.device_code = None;
             self.public_details = false;
@@ -403,6 +410,7 @@ impl Desktop {
         if self.busy.is_some() {
             return;
         }
+        self.offer_first_file = false;
         self.enrollment = None;
         self.restored = None;
         self.staged = None;
@@ -760,15 +768,12 @@ impl Desktop {
 
     pub fn read_source(
         &mut self,
-        file: Option<std::fs::File>,
+        file: Option<Document>,
         can_cancel: bool,
         w: &Window,
         cx: &mut Context<Self>,
     ) -> Result<crate::files::Source> {
-        let total = file
-            .as_ref()
-            .and_then(|f| f.metadata().ok())
-            .map(|m| m.len());
+        let total = file.as_ref().and_then(Document::byte_length);
         let pipe = if file.is_none() {
             ensure!(self.has_piped_input(), "Choose a file first.");
             Some(self.piped_consumed.clone())
