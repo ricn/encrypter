@@ -48,6 +48,10 @@ If the limit is too small, no sender review or save dialog opens. For a file, ra
 4. In **File desk → Share**, choose the files and recipients. **Include me** keeps access for your own identity. If the work profile has a company policy, the required custodian appears in the recipient summary.
 5. Save the encrypted copy and deliver the resulting `.moose` file. The recipient can open it with either client. A valid signature from an unfamiliar sender requires a separate decision before saving. An integrity failure or a missing recipient role blocks export.
 
+**Share** shows the next deadline in UTC for each verified contact. If sharing is paused, use the action beside the person’s name and fingerprint. For a card update, ask the owner to export a new card and choose **Import a fresh card…**. For a device check, confirm all 16 groups over a separate trusted channel. If both are due, import the card first. A managed custodian’s renewal goes through IT.
+
+Choose **Return to sharing draft**. Your files, other recipients and **Include me** choice stay in place. Select the renewed contact again and check the recipient list before saving.
+
 For a folder or several selected items, Mooseoft creates a single collection. The recipient can choose **Show contents** before **Save unencrypted folder…**. Selecting one folder restores its children directly into the new destination. A mixed selection restores each selected item under its own name. Hidden files and empty folders are included. Links, special files, and conflicting names stop the operation.
 
 ## Launcher options

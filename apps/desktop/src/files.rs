@@ -208,6 +208,27 @@ impl Desktop {
         self.read_source(file, can_cancel, w, cx)
     }
 
+    fn check_share_selection(&mut self, previous_count: usize) -> Result<()> {
+        ensure!(
+            previous_count == self.draft.recipients.len(),
+            "The contact list changed. Review the recipients before sharing."
+        );
+        let required = self.profile().and_then(|p| p.company_policy());
+        if let Some(person) = self.people.iter().find(|p| {
+            !p.usable
+                && (self.draft.recipients.contains(&p.id)
+                    || required.is_some_and(|policy| policy.recipient == p.id))
+        }) {
+            self.fields.remove("recipient-search");
+            anyhow::bail!(
+                "Review {} before sharing. {}",
+                person.label(),
+                person.guidance()
+            );
+        }
+        Ok(())
+    }
+
     fn begin_file(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         ensure!(
             self.draft.file.is_some() || self.draft.collection.is_some() || self.has_piped_input(),
@@ -229,6 +250,9 @@ impl Desktop {
                     || self.profile().is_some_and(|p| p.company_policy().is_some()),
                 "Choose at least one verified contact."
             );
+            let selected = self.draft.recipients.len();
+            self.refresh_due_contacts()?;
+            self.check_share_selection(selected)?;
         }
         if matches!(mode, Mode::Open | Mode::Archive) {
             let limit = self.draft.staging_limit_text(cx);
@@ -319,6 +343,10 @@ impl Desktop {
                 .to_owned();
         }
         let recipients = if mode == Mode::Share {
+            // The profile watcher pauses while the native save dialog is open.
+            let selected = self.draft.recipients.len();
+            self.reload_people()?;
+            self.check_share_selection(selected)?;
             let mut selected: Vec<_> = self.draft.recipients.iter().cloned().collect();
             // The Share picker can contain just its locked company recipient.
             if let Some(policy) = profile.company_policy()

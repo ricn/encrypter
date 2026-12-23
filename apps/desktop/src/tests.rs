@@ -802,15 +802,39 @@ fn contact_retirement_shows_the_root_and_device_for_the_reused_alias(tcx: &mut T
             stdout: false,
         },
     );
-    cx.simulate_resize(size(px(900.), px(900.)));
-    cx.update(|w, cx| {
-        view.update(cx, |v, cx| {
-            v.navigate(Screen::Verify, w, cx);
-            v.selected_person = Some(active_contact);
-            assert!(!v.public_details);
-        })
-    });
+    cx.simulate_resize(size(px(900.), px(1050.)));
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::File(Mode::Share), w, cx)));
     cx.run_until_parked();
+    let retired = previous.card.fingerprint();
+    cx.update(|_, cx| {
+        let people = &view.read(cx).people;
+        assert_eq!(people[0].name, people[1].name);
+        assert_ne!(people[0].label(), people[1].label());
+    });
+    click(cx, format!("renew-{retired}"));
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert_eq!(v.selected_person.as_deref(), Some(retired));
+        assert_eq!(
+            v.people
+                .iter()
+                .find(|p| p.id == retired)
+                .unwrap()
+                .status
+                .readiness,
+            core::ContactReadiness::Retired
+        );
+    });
+    assert!(element_bounds(cx, "verify").is_none());
+    click(cx, "replacement-card");
+    cx.update(|_, cx| assert!(view.read(cx).screen == Screen::ImportCard));
+    click(cx, "back-draft");
+    click(cx, format!("renew-{active_contact}"));
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert_eq!(v.selected_person.as_ref(), Some(&active_contact));
+        assert!(!v.public_details);
+    });
     click(cx, "retire-contact");
     for (field, expected) in [
         ("Contact fingerprint", current.card.fingerprint()),
@@ -1138,8 +1162,18 @@ fn contact_device_code_supports_typing_correction_and_paste(cx: &mut TestAppCont
     assert!(element_bounds(cx, "device-code-retired").is_some());
     cx.update(|_, cx| {
         let v = view.read(cx);
+        assert_eq!(
+            v.people[0].status.readiness,
+            core::ContactReadiness::LostDevice
+        );
         assert!(v.screen == Screen::Verify && v.error.is_some());
     });
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::File(Mode::Share), w, cx)));
+    cx.run_until_parked();
+    click(cx, format!("renew-{}", owner.card.fingerprint()));
+    assert!(element_bounds(cx, "replacement-card").is_some());
+    paste_device_code(cx, code);
+    assert!(element_bounds(cx, "device-code-retired").is_some());
 }
 
 #[gpui::test]
@@ -1176,7 +1210,7 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
     cx.update(|w, cx| {
         view.update(cx, |v, cx| {
             v.navigate(Screen::People, w, cx);
-            v.import_card(Some(bob_card.clone()), w, cx);
+            v.import_card(Some(bob_card.clone()), None, w, cx);
         })
     });
     cx.run_until_parked();
@@ -1195,7 +1229,7 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
         assert!(v.people.iter().all(|p| !p.usable));
     });
     cx.update(|w, cx| {
-        view.update(cx, |v, cx| v.import_card(Some(bob_card), w, cx));
+        view.update(cx, |v, cx| v.import_card(Some(bob_card), None, w, cx));
     });
     cx.run_until_parked();
     click(cx, "verify");
@@ -1474,7 +1508,245 @@ fn restoring_during_protection_resumes_the_original_file(tcx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn a_blocked_recipient_can_only_be_removed(cx: &mut TestAppContext) {
+fn share_renews_both_checks_for_only_the_selected_contact(cx: &mut TestAppContext) {
+    use core::{ContactReadiness, Renewal, test_support::at_time};
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("sender");
+    let sender = fixture_profile(&home, "Sender");
+    let recipient = fixture_profile(&root.path().join("recipient"), "River");
+    let namesake = fixture_profile(&root.path().join("namesake"), "River");
+    let id = recipient.card.fingerprint();
+    let other = namesake.card.fingerprint();
+    let device = recipient.unlock(Some("synthetic".into())).unwrap();
+    let second = namesake.unlock(Some("synthetic".into())).unwrap();
+    let issued = 1_800_000_000;
+    let _start = at_time(issued);
+    sender
+        .import(&recipient.introduction(&device).unwrap(), None)
+        .unwrap();
+    sender.confirm_device(id, recipient.card.head()).unwrap();
+    let _later = at_time(issued + 60);
+    sender
+        .import(
+            &namesake.introduction(&second).unwrap(),
+            Some("River at work"),
+        )
+        .unwrap();
+    sender.confirm_device(other, namesake.card.head()).unwrap();
+    let source = root.path().join("agenda.txt");
+    fs::write(&source, b"meeting").unwrap();
+    let (view, cx) = desk(cx, first_launch(&home));
+    cx.simulate_resize(size(px(1000.), px(1100.)));
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(Screen::File(Mode::Share), w, cx);
+            v.selected_file(source.clone(), cx);
+        })
+    });
+    cx.run_until_parked();
+    click(cx, format!("to-{id}"));
+    click(cx, format!("to-{other}"));
+    click(cx, "include-me");
+    let _expiry = at_time(issued + 30 * 86400);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    assert!(element_bounds(cx, format!("renew-{id}")).is_some());
+    assert!(element_bounds(cx, format!("renew-before-{other}")).is_some());
+    let out = root.path().join("blocked.moose");
+    click(cx, "run-file");
+    assert!(!cx.did_prompt_for_new_path() && !out.exists());
+    click(cx, format!("renew-{id}"));
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::Verify);
+        assert_eq!(v.selected_person.as_deref(), Some(id));
+        let peer = v.people.iter().find(|p| p.id == id).unwrap();
+        assert_eq!(
+            peer.status.readiness,
+            ContactReadiness::Renew(Renewal::Both)
+        );
+    });
+    click(cx, "replacement-card");
+    cx.simulate_path_prompt_response(|_| None);
+    cx.run_until_parked();
+    click(cx, "back-draft");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.draft.recipients.contains(id) && v.draft.recipients.contains(other));
+        assert_eq!(v.draft.paths.first(), Some(&source));
+        assert!(!v.draft.retained);
+    });
+    click(cx, format!("renew-{id}"));
+    let card = root.path().join("fresh.contact");
+    let import = |cx: &mut VisualTestContext, bytes| {
+        fs::write(&card, bytes).unwrap();
+        click(cx, "replacement-card");
+        cx.simulate_path_prompt_response(|_| Some(vec![card.clone()]));
+        cx.run_until_parked();
+    };
+    let other_expiry = sender
+        .contacts()
+        .unwrap()
+        .by_root(other)
+        .unwrap()
+        .snapshot()
+        .unwrap()
+        .1;
+    import(cx, namesake.introduction(&second).unwrap());
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.error.is_some() && v.selected_person.as_deref() == Some(id));
+    });
+    assert_eq!(
+        sender
+            .contacts()
+            .unwrap()
+            .by_root(other)
+            .unwrap()
+            .snapshot()
+            .unwrap()
+            .1,
+        other_expiry
+    );
+    import(cx, recipient.introduction(&device).unwrap());
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        let peer = v.people.iter().find(|p| p.id == id).unwrap();
+        assert_eq!(
+            peer.status.readiness,
+            ContactReadiness::Renew(Renewal::Confirmation)
+        );
+        assert!(!v.draft.recipients.contains(id));
+    });
+    assert!(element_bounds(cx, "replacement-card").is_none());
+    click(cx, "back-draft");
+    assert!(element_bounds(cx, format!("renew-{id}")).is_some());
+    click(cx, format!("to-{id}"));
+    cx.update(|_, cx| assert!(!view.read(cx).draft.recipients.contains(id)));
+    click(cx, format!("renew-{id}"));
+    assert!(element_bounds(cx, "replacement-card").is_none());
+    paste_device_code(cx, recipient.card.head());
+    click(cx, "verify");
+    click(cx, "back-draft");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::File(Mode::Share));
+        assert_eq!(v.draft.paths, [source]);
+        assert!(v.draft.file.is_some() && !v.draft.retained);
+        assert!(!v.draft.recipients.contains(id) && v.draft.recipients.contains(other));
+    });
+    assert!(element_bounds(cx, format!("renew-before-{id}")).is_some());
+    click(cx, format!("to-{id}"));
+    set_field(&view, cx, "pass", "synthetic");
+    click(cx, "run-file");
+    save_to(cx, &out);
+    assert!(out.is_file());
+    assert!(element_bounds(cx, "test-recovery").is_none());
+}
+
+#[gpui::test]
+fn share_card_refresh_preserves_confirmation_and_rechecks_at_save(cx: &mut TestAppContext) {
+    use core::{ContactReadiness, Renewal, test_support::at_time};
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("sender");
+    let sender = fixture_profile(&home, "Sender");
+    let peer = fixture_profile(&root.path().join("peer"), "River");
+    let id = peer.card.fingerprint();
+    let device = peer.unlock(Some("synthetic".into())).unwrap();
+    let issued = 1_800_000_007;
+    let _start = at_time(issued);
+    sender
+        .import(&peer.introduction(&device).unwrap(), None)
+        .unwrap();
+    let _confirmed = at_time(issued + 120);
+    sender.confirm_device(id, peer.card.head()).unwrap();
+    let _before = at_time(issued + 30 * 86400 - 1);
+    let source = root.path().join("agenda.txt");
+    fs::write(&source, b"meeting").unwrap();
+    let (view, cx) = desk(cx, first_launch(&home));
+    cx.simulate_resize(size(px(570.), px(940.)));
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(Screen::File(Mode::Share), w, cx);
+            v.selected_file(source, cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).people[0].guidance(),
+            "Card expires first · 2027-02-14 08:00:07 UTC"
+        );
+    });
+    click(cx, format!("to-{id}"));
+    // The selection can expire between the timer tick and the save click.
+    let _expired = at_time(issued + 30 * 86400);
+    click(cx, "run-file");
+    assert!(!cx.did_prompt_for_new_path());
+    let action = element_bounds(cx, format!("renew-{id}")).unwrap();
+    assert!(action.right() <= px(570.));
+    click(cx, format!("renew-{id}"));
+    let path = root.path().join("fresh.contact");
+    fs::write(&path, peer.introduction(&device).unwrap()).unwrap();
+    click(cx, "replacement-card");
+    cx.simulate_path_prompt_response(|_| Some(vec![path]));
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(
+            v.info
+                .as_deref()
+                .is_some_and(|s| s.contains("confirmation is still valid"))
+        );
+    });
+    click(cx, "back-draft");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(matches!(
+            v.people[0].status.readiness,
+            ContactReadiness::Ready {
+                first: Renewal::Confirmation,
+                ..
+            }
+        ));
+        assert!(v.draft.recipients.is_empty());
+    });
+    click(cx, format!("to-{id}"));
+    set_field(&view, cx, "pass", "synthetic");
+    click(cx, "run-file");
+    let _confirmation_expired = at_time(issued + 120 + 30 * 86400);
+    let out = root.path().join("blocked.moose");
+    save_to(cx, &out);
+    assert!(!out.exists());
+    cx.update(|_, cx| assert!(view.read(cx).error.is_some()));
+    // A second client may complete the renewal while Contacts is open.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    click(cx, format!("renew-{id}"));
+    sender.confirm_device(id, peer.card.head()).unwrap();
+    click(cx, "back-draft");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.people[0].usable);
+        assert!(
+            !v.draft.recipients.contains(id),
+            "Renewal still requires selection in Share"
+        );
+    });
+
+    // A removed address book cannot silently turn sharing into a personal copy.
+    click(cx, format!("to-{id}"));
+    click(cx, "run-file");
+    fs::remove_file(sender.path().with_extension("contacts")).unwrap();
+    save_to(cx, &out);
+    assert!(!out.exists());
+    cx.update(|_, cx| assert!(view.read(cx).draft.recipients.is_empty()));
+}
+
+#[gpui::test]
+fn a_conflicting_recipient_needs_verification_and_reselection(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let other_home = tempfile::tempdir().unwrap();
     let pass = || Some("vault test".into());
@@ -1510,6 +1782,11 @@ fn a_blocked_recipient_can_only_be_removed(cx: &mut TestAppContext) {
             v.draft.recipients.extend([id.to_owned(), other.to_owned()]);
         })
     });
+    cx.run_until_parked();
+    assert!(
+        element_bounds(cx, format!("renew-before-{id}")).is_some(),
+        "Share should show the next deadline"
+    );
     let fork = Profile::create(other_home.path(), "Bob", &bob_owner, pass()).unwrap();
     alice
         .import(
@@ -1525,6 +1802,10 @@ fn a_blocked_recipient_can_only_be_removed(cx: &mut TestAppContext) {
         })
     });
     cx.run_until_parked();
+    assert!(
+        element_bounds(cx, format!("renew-{id}")).is_some(),
+        "Open the exact blocked contact from Share"
+    );
     click(cx, format!("to-{id}"));
     cx.update(|_, cx| assert!(!view.read(cx).draft.recipients.contains(id)));
     click(cx, format!("to-{id}"));
@@ -1532,6 +1813,58 @@ fn a_blocked_recipient_can_only_be_removed(cx: &mut TestAppContext) {
         let selected = &view.read(cx).draft.recipients;
         assert_eq!(selected.len(), 1);
         assert!(selected.contains(other));
+    });
+    cx.simulate_resize(size(px(1080.), px(1300.)));
+    cx.run_until_parked();
+    click(cx, format!("renew-{id}"));
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert_eq!(v.selected_person.as_deref(), Some(id));
+        assert_eq!(
+            v.people
+                .iter()
+                .find(|p| p.id == id)
+                .unwrap()
+                .status
+                .readiness,
+            core::ContactReadiness::Conflict
+        );
+    });
+    paste_device_code(cx, fork.card.head());
+    click(cx, "verify");
+    click(cx, "back-draft");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        let peer = v.people.iter().find(|p| p.id == id).unwrap();
+        assert!(peer.usable);
+        assert_eq!(peer.selected_head.as_deref(), Some(fork.card.head()));
+        assert!(!v.draft.recipients.contains(id) && v.draft.recipients.contains(other));
+    });
+
+    // Another client can resolve a newer device while the save dialog is open.
+    click(cx, format!("to-{id}"));
+    let source = dir.path().join("agenda.txt");
+    fs::write(&source, b"meeting").unwrap();
+    cx.update(|_, cx| view.update(cx, |v, cx| v.selected_file(source, cx)));
+    cx.run_until_parked();
+    set_field(&view, cx, "pass", "vault test");
+    click(cx, "run-file");
+    let new_home = tempfile::tempdir().unwrap();
+    let newer = Profile::create(new_home.path(), "Bob", &bob_owner, pass()).unwrap();
+    alice
+        .import(
+            &newer.introduction(&newer.unlock(pass()).unwrap()).unwrap(),
+            None,
+        )
+        .unwrap();
+    alice.confirm_device(id, newer.card.head()).unwrap();
+    let out = dir.path().join("changed-device.moose");
+    save_to(cx, &out);
+    assert!(!out.exists(), "A different device requires a new selection");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.error.is_some());
+        assert!(!v.draft.recipients.contains(id) && v.draft.recipients.contains(other));
     });
 }
 
@@ -2293,6 +2626,28 @@ fn policy_status_only_shows_the_locally_verified_recovery_device(tcx: &mut TestA
     tick(cx);
     assert!(element_bounds(cx, label).is_none());
     assert!(element_bounds(cx, "recovery-device-warning").is_some());
+    // A locally managed policy locks the check box even when renewal is due.
+    let source = dir.path().join("agenda.txt");
+    fs::write(&source, b"meeting").unwrap();
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(Screen::File(Mode::Share), w, cx);
+            v.selected_file(source, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert!(element_bounds(cx, format!("renew-{}", old.card.fingerprint())).is_some());
+    click(cx, "run-file");
+    assert!(!cx.did_prompt_for_new_path());
+    cx.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("Recovery"))
+        )
+    });
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::CompanyPolicy, w, cx)));
     work.confirm_device("Recovery", new.card.head()).unwrap();
     tick(cx);
     check(cx, new.card.head());

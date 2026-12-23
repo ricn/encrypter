@@ -35,16 +35,21 @@ fn detects_a_live_anonymous_stage() {
 
 pub use mooseoft_platform::machine::test_location;
 
-/// Configure one test thread with a public vector and synthetic installation.
-pub fn managed_machine(root: &std::path::Path) -> impl Drop {
-    let store = test_location(root);
+/// Override time for a single test thread until the returned guard is dropped.
+pub fn at_time(timestamp: u64) -> impl Drop {
     struct Clock(Option<u64>);
     impl Drop for Clock {
         fn drop(&mut self) {
             crate::CLOCK.set(self.0);
         }
     }
-    let clock = Clock(crate::CLOCK.replace(Some(1800000001)));
+    Clock(crate::CLOCK.replace(Some(timestamp)))
+}
+
+/// Configure one test thread with a public vector and synthetic installation.
+pub fn managed_machine(root: &std::path::Path) -> impl Drop {
+    let store = test_location(root);
+    let clock = at_time(1800000001);
     struct Scope<T>(T);
     impl<T> Drop for Scope<T> {
         fn drop(&mut self) {}

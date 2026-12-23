@@ -17,7 +17,7 @@ The **fingerprint** identifies the person's root identity and survives a device 
 
 Each person exports a public card. After importing the other person's card, ask the owner for the device code in **Identities** or `mooseoft identity show`. Meet in person or call a number you already trust. Enter the code in **Contacts** or at the `mooseoft contact verify NAME` prompt. You may give the contact a local name. The CLI also accepts full fingerprints when selecting recipients. Fingerprint-shaped names are reserved.
 
-Sharing requires both an in-date card and independent confirmation of the current device within the last 30 days. When the card expires, ask for a newly exported card. When confirmation expires, check the code with the owner again. If a changed or conflicting device pauses sharing, import the current card and confirm the owner’s current device code. [Lost devices and exposed words](recovery.md)
+Sharing requires both an in-date card and independent confirmation of the current device within the last 30 days. Desktop shows which deadline comes first in **Contacts** and **Share**. When the card expires, ask for a newly exported card. Importing it leaves the device confirmation deadline unchanged. When confirmation expires, check the full current code with the owner again. If a changed or conflicting device pauses sharing, import the current card and confirm the owner’s current device code. [Lost devices and exposed words](recovery.md)
 
 ## Choose a profile
 
