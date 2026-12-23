@@ -47,6 +47,14 @@ pub enum Screen {
     ProtectCopy,
     Done,
 }
+impl Screen {
+    pub(crate) fn is_contacts(self) -> bool {
+        matches!(
+            self,
+            Self::People | Self::Verify | Self::RetireContact | Self::ImportCard | Self::ExportCard
+        )
+    }
+}
 #[derive(Clone, PartialEq, Eq)]
 pub enum KeySource {
     Device,
@@ -152,7 +160,7 @@ pub struct Desktop {
     pub enrollment: Option<Enrollment>,
     pub restored: Option<(std::sync::Arc<Recovery>, Option<SecretString>)>,
     pub expected_paper_identity: Option<String>,
-    pub return_to: Option<Mode>,
+    pub return_to: Option<Screen>,
     pub stdin: bool,
     pub stdout: Option<std::sync::Arc<crate::output::StdoutExport>>,
     pub piped_consumed: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -500,13 +508,25 @@ impl Desktop {
         self.exposed_predecessor = None;
         self.receipt = None;
         self.vault = false;
-        self.clear_fields();
-        self.return_to = None;
+        // Entering Contacts from the sidebar should keep the same draft as Manage contacts.
+        let share = Screen::File(Mode::Share);
+        if to.is_contacts()
+            && (self.screen == share
+                || (self.screen.is_contacts() && self.return_to == Some(share)))
+        {
+            self.return_to = Some(share);
+            self.fields.remove("alias");
+            self.fields.remove("card-pass");
+            self.device_code = None;
+        } else {
+            self.clear_fields();
+            self.return_to = None;
+            self.draft = Draft::default();
+        }
         self.selected_person = None;
         self.public_details = false;
         self.error = None;
         self.info = None;
-        self.draft = Draft::default();
         if let Screen::File(mode) = to {
             self.mode = mode;
             if mode == Mode::Archive {
@@ -554,8 +574,8 @@ impl Desktop {
         let detail = e.to_string();
         let message = if matches!(e.downcast_ref(), Some(core::FileError::WrongKey)) {
             match self.draft.key {
-                KeySource::Device => "This device could not open the archive. If you replaced your device, try Recovery words for one-time access or Advanced → Recover encrypted copy for daily use.".into(),
-                KeySource::Paper | KeySource::TestPaper(_) => "These recovery words could not open the archive. Check which identity the sender used.".into(),
+                KeySource::Device => "This device could not open the archive. If you replaced your device, try Recovery words for one-time access or Advanced → Recover encrypted copy for daily use. If the sender left you out, ask for a new copy.".into(),
+                KeySource::Paper | KeySource::TestPaper(_) => "These recovery words could not open the archive. Check which identity the sender used. If they left you out, ask for a new copy.".into(),
             }
         } else if matches!(e.downcast_ref(), Some(core::FileError::WrongAudience)) {
             "The signed recipient list does not authorize this identity. Choose another identity or ask the sender for a new copy.".into()

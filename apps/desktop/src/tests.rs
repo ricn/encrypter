@@ -1361,6 +1361,285 @@ fn contact_device_code_supports_typing_correction_and_paste(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn receive_before_setup_keeps_existing_archives_accessible(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("profiles");
+    let (view, cx) = desk(cx, first_launch(&home));
+    cx.run_until_parked();
+    click(cx, "nav-people");
+    assert!(
+        element_bounds(cx, "receive-file").is_some(),
+        "Contacts should offer Receive a file before setup"
+    );
+    click(cx, "receive-file");
+    click(cx, "need-create");
+    click(cx, "cancel-setup");
+    cx.update(|_, cx| assert!(view.read(cx).screen == Screen::ExportCard));
+    click(cx, "receive-decrypt");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::File(Mode::Open));
+        assert!(v.draft.key == KeySource::Device);
+    });
+    click(cx, "nav-people");
+    click(cx, "receive-file");
+    click(cx, "receive-paper");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::File(Mode::Open));
+        assert!(v.draft.key == KeySource::Paper && v.paper.is_some());
+    });
+    assert!(!home.exists());
+}
+
+#[gpui::test]
+fn receive_uses_the_chosen_identity_and_reveals_the_code(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("profiles");
+    let other = fixture_profile(&home, "Other");
+    let owner = Recovery::derive(&core::new_phrase().unwrap()).unwrap();
+    let create = || Profile::create(&home, "Work", &owner, Some("synthetic".into())).unwrap();
+    let work = create();
+    let (view, cx) = desk(cx, first_launch(&home));
+    cx.simulate_resize(size(px(1100.), px(1300.)));
+    cx.run_until_parked();
+    click(cx, "nav-people");
+    click(cx, "receive-file");
+    click(cx, format!("choose-{}", other.card.fingerprint()));
+    set_field(&view, cx, "card-pass", "disposable");
+    click(cx, "change-receiver");
+    click(cx, format!("choose-{}", work.card.fingerprint()));
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.value("card-pass", cx).is_empty());
+        assert_eq!(v.profile().unwrap().card.head(), work.card.head());
+    });
+    click(cx, ("owner-device-group", 1usize));
+    cx.simulate_resize(size(px(570.), px(440.)));
+    cx.simulate_keystrokes("right");
+    next_frame(cx);
+    let group = element_bounds(cx, ("owner-device-group", 2usize)).unwrap();
+    assert!(
+        group.bottom() <= px(440.) && group.right() <= px(570.),
+        "Device code must follow keyboard focus"
+    );
+
+    // Another client replaces the device under the same paper identity.
+    cx.simulate_resize(size(px(1100.), px(1300.)));
+    cx.run_until_parked();
+    fs::rename(work.path(), dir.path().join("previous")).unwrap();
+    let replacement = create();
+    set_field(&view, cx, "card-pass", "synthetic");
+    click(cx, "export");
+    assert!(
+        !cx.did_prompt_for_new_path(),
+        "Never export a different code from the one shown"
+    );
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.error.as_deref().unwrap().contains("device code changed"));
+        assert!(v.value("card-pass", cx).is_empty());
+        assert_eq!(v.profile().unwrap().card.head(), replacement.card.head());
+    });
+}
+
+#[gpui::test]
+fn share_visits_contacts_without_consuming_the_draft_input(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let sender = fixture_profile(dir.path(), "Sender");
+    fixture_profile(dir.path(), "Other");
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            file: Some("-".into()),
+            identity: Some(sender.card.fingerprint().into()),
+            ..first_launch(dir.path())
+        },
+    );
+    cx.simulate_resize(size(px(1100.), px(1300.)));
+    cx.run_until_parked();
+    click(cx, "nav-home");
+    click(cx, "desk-share");
+    click(cx, "include-me");
+    click(cx, "nav-people");
+    assert!(
+        element_bounds(cx, "back-draft").is_some(),
+        "The sidebar must also keep the draft"
+    );
+    click(cx, "receive-file");
+    assert!(element_bounds(cx, "change-receiver").is_none());
+    assert!(element_bounds(cx, "receive-decrypt").is_none());
+    click(cx, "nav-people");
+    click(cx, "add-card");
+    assert!(element_bounds(cx, "import-pipe").is_none());
+    click(cx, "back-draft");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.screen == Screen::File(Mode::Share));
+        assert!(v.has_piped_input() && !v.draft.retained);
+    });
+}
+
+#[gpui::test]
+fn first_share_checks_both_directions_independently(tcx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let recipient_home = dir.path().join("recipient");
+    let sender_home = dir.path().join("sender");
+    let card = dir.path().join("river.contact");
+    let (view, cx) = desk(tcx, first_launch(&recipient_home));
+    cx.simulate_resize(size(px(1100.), px(1300.)));
+    cx.run_until_parked();
+    click(cx, "nav-people");
+    click(cx, "receive-file");
+    click(cx, "need-create");
+    finish_identity_setup(&view, cx, &recipient_home);
+    cx.update(|_, cx| assert!(view.read(cx).screen == Screen::ExportCard));
+    set_field(&view, cx, "card-pass", "temporary test vault");
+    click(cx, "export");
+    save_to(cx, &card);
+    assert!(element_bounds(cx, ("owner-device-group", 16usize)).is_some());
+    let recipient = cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.value("card-pass", cx).is_empty());
+        v.active_profile().unwrap()
+    });
+    let id = recipient.card.fingerprint();
+
+    let sender = fixture_profile(&sender_home, "Alex");
+    let input = dir.path().join("letters");
+    fs::create_dir(&input).unwrap();
+    fs::write(input.join("letter.txt"), b"hello").unwrap();
+    let archive = dir.path().join("letters.moose");
+    let (view, cx) = desk(tcx, first_launch(&sender_home));
+    cx.simulate_resize(size(px(1100.), px(1300.)));
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(Screen::File(Mode::Share), w, cx);
+            v.drop_paths(std::slice::from_ref(&input), w, cx);
+            assert!(v.people.is_empty());
+        })
+    });
+    cx.run_until_parked();
+    click(cx, "include-me");
+    click(cx, "import-recipient");
+    click(cx, "import");
+    cx.simulate_path_prompt_response(|_| None);
+    cx.run_until_parked();
+    click(cx, "back-draft");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert_eq!(v.draft.paths.first(), Some(&input));
+        assert!(!v.draft.retained && v.people.is_empty());
+    });
+    click(cx, "import-recipient");
+    click(cx, "import");
+    cx.simulate_path_prompt_response(|_| Some(vec![card]));
+    cx.run_until_parked();
+    paste_device_code(cx, sender.card.head());
+    assert!(element_bounds(cx, "fingerprints-differ").is_some());
+    click(cx, "verify");
+    cx.update(|_, cx| assert!(view.read(cx).people.iter().all(|p| !p.usable)));
+    click(cx, "back-draft");
+    assert!(element_bounds(cx, "import-recipient").is_some());
+    click(cx, format!("renew-{id}"));
+    paste_device_code(cx, recipient.card.head());
+    click(cx, "verify");
+    click(cx, "back-draft");
+    assert!(element_bounds(cx, "import-recipient").is_none());
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert_eq!(v.draft.paths.first(), Some(&input));
+        assert!(v.draft.recipients.is_empty() && !v.draft.retained);
+    });
+    set_field(&view, cx, "pass", "synthetic");
+    click(cx, "run-file");
+    assert!(!cx.did_prompt_for_new_path() && !archive.exists());
+    click(cx, format!("to-{id}"));
+    click(cx, "run-file");
+    save_to(cx, &archive);
+
+    let (view, cx) = desk(
+        tcx,
+        Launch {
+            file: Some(archive.clone()),
+            ..first_launch(&recipient_home)
+        },
+    );
+    cx.simulate_resize(size(px(1100.), px(1300.)));
+    cx.run_until_parked();
+    set_field(&view, cx, "pass", "temporary test vault");
+    click(cx, "run-file");
+    cx.update(|_, cx| {
+        assert!(
+            view.read(cx)
+                .staged
+                .as_ref()
+                .unwrap()
+                .report()
+                .requires_review()
+        )
+    });
+    let out = dir.path().join("received");
+    assert!(element_bounds(cx, "show-contents").is_some());
+    click(cx, "decline");
+    assert!(!cx.did_prompt_for_new_path() && !out.exists());
+    cx.update(|_, cx| assert!(view.read(cx).staged.is_none()));
+
+    let sender_card = dir.path().join("alex.contact");
+    let signer = sender.unlock(Some("synthetic".into())).unwrap();
+    fs::write(&sender_card, sender.introduction(&signer).unwrap()).unwrap();
+    click(cx, "nav-people");
+    click(cx, "add-card");
+    click(cx, "import");
+    cx.simulate_path_prompt_response(|_| Some(vec![sender_card]));
+    cx.run_until_parked();
+    paste_device_code(cx, sender.card.head());
+    click(cx, "verify");
+    click(cx, "receive-file");
+    click(cx, "receive-decrypt");
+    cx.update(|_, cx| view.update(cx, |v, cx| v.selected_file(archive, cx)));
+    cx.run_until_parked();
+    set_field(&view, cx, "pass", "temporary test vault");
+    click(cx, "run-file");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        let report = v.staged.as_ref().unwrap().report();
+        assert_eq!(report.trusted_name.as_deref(), Some("Alex"));
+        assert!(!report.requires_review());
+    });
+    click(cx, "approve");
+    save_to(cx, &out);
+    assert!(fs::read(out.join("letter.txt")).unwrap() == b"hello");
+
+    let omitted = dir.path().join("private.moose");
+    sender
+        .encrypt(
+            &signer,
+            b"personal".as_slice(),
+            core::Destination::File(&omitted),
+            "private.txt",
+            &[],
+            true,
+        )
+        .unwrap();
+    let (view, cx) = desk(
+        tcx,
+        Launch {
+            file: Some(omitted),
+            ..first_launch(&recipient_home)
+        },
+    );
+    set_field(&view, cx, "pass", "temporary test vault");
+    click(cx, "run-file");
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.staged.is_none() && v.error.as_deref().unwrap().contains("new copy"));
+    });
+    assert!(element_bounds(cx, "approve").is_none());
+    assert!(!cx.did_prompt_for_new_path() && !dir.path().join("private.txt").exists());
+}
+
+#[gpui::test]
 fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let pass = || Some("temporary fixture vault".into());
@@ -1538,7 +1817,7 @@ fn sharing_uses_the_selected_contacts_name_and_retention_policy(cx: &mut TestApp
             .fingerprint(),
         alice_id
     );
-    cx.update(|_, cx| assert!(view.read(cx).screen == Screen::People));
+    cx.update(|_, cx| assert!(view.read(cx).screen == Screen::ExportCard));
 }
 
 #[gpui::test]
@@ -2785,6 +3064,10 @@ fn policy_status_only_shows_the_locally_verified_recovery_device(tcx: &mut TestA
         },
     );
     cx.simulate_resize(size(px(900.), px(900.)));
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::File(Mode::Share), w, cx)));
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "company-audience").is_some());
+    assert!(element_bounds(cx, "import-recipient").is_some());
     cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::CompanyPolicy, w, cx)));
     let tick = |cx: &mut VisualTestContext| {
         cx.executor()
@@ -3354,6 +3637,13 @@ fn first_identity_preserves_pending_encryption_and_sharing(tcx: &mut TestAppCont
             })
         });
         cx.run_until_parked();
+        if mode == Mode::Share {
+            click(cx, "nav-people");
+            assert!(
+                element_bounds(cx, "need-create").is_some(),
+                "Identity setup from Contacts must resume the folder draft"
+            );
+        }
         click(cx, "need-create");
         finish_identity_setup(&view, cx, &home);
         cx.update(|_, cx| {

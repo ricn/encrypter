@@ -110,14 +110,7 @@ impl Desktop {
                 "Contacts",
                 Icon::new(art::CONTACTS),
                 Screen::People,
-                matches!(
-                    self.screen,
-                    Screen::People
-                        | Screen::Verify
-                        | Screen::RetireContact
-                        | Screen::ImportCard
-                        | Screen::ExportCard
-                ),
+                self.screen.is_contacts(),
             ),
             (
                 "nav-advanced",

@@ -44,17 +44,33 @@ If the entry is invalid or the archive exceeds the cap, Desktop opens **File opt
 
 ## Share with a colleague
 
-1. In **Contacts**, each person chooses **Export my card…** and sends the public card to the other.
-2. Choose **Add from card…**. Meet in person or call a number you already trust. Ask the owner to open **Identities** and read the **Device code**. Both screens number the groups from 01 to 16. The owner can click a group to keep their place, then use **Left Arrow** and **Right Arrow** to move the highlight in number order across rows. Clicking the highlighted group clears it.
-3. Type four digits per box. The cursor moves ahead automatically. You can also use **Paste code** if you received the code through a separate trusted channel. If a box is highlighted, ask the owner to repeat that group and click the box to replace it. Once all 64 digits match, choose **Verify contact**. Have the other person verify your card so they can recognize your signature.
-4. In **File desk → Share**, choose the files and recipients. **Include me** keeps access for your own identity. If the work profile has a company policy, the required custodian appears in the recipient summary.
-5. Save the encrypted copy and deliver the resulting `.moose` file. The recipient can open it with either client. A valid signature from an unfamiliar sender requires a separate decision before saving. An integrity failure or a missing recipient role blocks export.
+### If you’re receiving a file or folder
+
+1. Before the sender encrypts it, open **Contacts → Receive a file**. Create your identity if you’re new, or choose the identity you’ll use to decrypt the copy.
+2. Check the name and fingerprint, then choose **Export my card…**. Send the public `.contact` file to the sender. Keep your recovery words, vault passphrase and profile private.
+3. Confirm your full **Device code** separately, in person or on a call to a number you both already trust. Never send the code alongside the card. Read all 16 numbered groups in order. Click a group to keep your place and use **Left Arrow** and **Right Arrow** to move the highlight. Click the highlighted group to clear it.
+
+**Already have a `.moose` file?** Open it directly in **Decrypt** with the identity the sender included. You can also choose **Recovery words** for one-time access with that identity’s paper backup. Creating another identity with the same name cannot give it access. If the sender left you out, send your card, confirm the code separately and ask for a new copy.
+
+### If you’re sending
+
+1. In **File desk → Share**, choose the files or folders. Ask the recipient to follow **Receive a file** above. Use **Import recipient card…** or **Manage contacts… → Add from card…** to choose their public card.
+2. Ask the recipient for the current device code over the independent channel. Type four digits per box or use **Paste code** if you received the code that way. If a box is highlighted, ask them to repeat that group and click the box to replace it. Stop if the codes differ. When all 64 digits match, choose **Verify contact**.
+3. Choose **Return to sharing draft** and select the verified recipient. Review **Include me** to decide whether you can decrypt this copy later. Check any required company access. Choose **Save encrypted copy…** and deliver the resulting `.moose` file.
+
+For a folder or several selected items, Mooseoft creates a single collection. The recipient can choose **Show contents** before **Save unencrypted folder…**. Selecting one folder restores its children directly into the new destination. A mixed selection restores each selected item under its own name. Hidden files and empty folders are included. Links, special files, and conflicting names stop the operation.
+
+### Recognizing the sender
+
+The sender can share their own card through **Contacts → Receive a file → Export my card…**. The recipient can then import it in **Contacts → Add from card…** and verify the sender’s current device code separately. This helps recognize the signature. Even a verified sender can send a file that’s unsafe to open.
+
+**Decrypt** asks for a decision before saving a valid copy from an unfamiliar sender. Choose **Go back** to leave without saving, then verify the sender and check the archive again. Failed integrity checks or a missing signed recipient role always block export.
+
+### Renewing a contact
 
 **Share** shows the next deadline in UTC for each verified contact. If sharing is paused, use the action beside the person’s name and fingerprint. For a card update, ask the owner to export a new card and choose **Import a fresh card…**. For a device check, confirm all 16 groups over a separate trusted channel. If both are due, import the card first. A managed custodian’s renewal goes through IT.
 
 Choose **Return to sharing draft**. Your files, other recipients and **Include me** choice stay in place. Select the renewed contact again and check the recipient list before saving.
-
-For a folder or several selected items, Mooseoft creates a single collection. The recipient can choose **Show contents** before **Save unencrypted folder…**. Selecting one folder restores its children directly into the new destination. A mixed selection restores each selected item under its own name. Hidden files and empty folders are included. Links, special files, and conflicting names stop the operation.
 
 ## Launcher options
 

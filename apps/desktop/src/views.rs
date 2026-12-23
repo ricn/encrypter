@@ -89,11 +89,10 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> ActionButton {
         button(id, label).on_click(cx.listener(move |v, _, _, cx| {
-            v.return_to = if let Screen::File(m) = v.screen {
-                Some(m)
-            } else {
-                None
-            };
+            // Setup in Contacts can already be part of a sharing draft.
+            if matches!(v.screen, Screen::File(_) | Screen::ExportCard) {
+                v.return_to.get_or_insert(v.screen);
+            }
             v.clear_fields();
             v.error = None;
             v.screen = to;
@@ -243,11 +242,7 @@ impl Render for Desktop {
                 Screen::Review => self.review_view(cx),
                 Screen::ProtectCopy => self.protect_copy_view(w, cx),
                 Screen::Done => self.done_view(cx),
-                Screen::People
-                | Screen::RetireContact
-                | Screen::Verify
-                | Screen::ImportCard
-                | Screen::ExportCard => self.people_view(w, cx),
+                screen if screen.is_contacts() => self.people_view(w, cx),
                 Screen::Identity | Screen::Exposed => self.identity_view(w, cx),
                 Screen::Advanced => self.advanced_view(narrow_workspace, cx),
                 Screen::CompanyPolicy | Screen::IssuePolicy => self.policy_view(w, cx),
@@ -361,7 +356,10 @@ impl Render for Desktop {
         let page = page.child(content);
         let scrollable = if matches!(
             self.screen,
-            Screen::Identity | Screen::Verify | Screen::File(Mode::Open | Mode::Archive)
+            Screen::Identity
+                | Screen::ExportCard
+                | Screen::Verify
+                | Screen::File(Mode::Open | Mode::Archive)
         ) {
             self.page_with_focus_scroll(page, w, cx).into_any_element()
         } else {

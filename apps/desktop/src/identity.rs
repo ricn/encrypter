@@ -178,10 +178,12 @@ impl Desktop {
             };
             v.active = Some(profile.card.fingerprint().to_string());
             v.expected_paper_identity = None;
-            let draft = v.return_to.take();
+            let resume = v.return_to.take();
             v.clear_fields();
             let recovered = enrollment.words.is_none();
-            if let Some(mode) = draft.or(recovered.then_some(Mode::Archive)) {
+            if resume == Some(Screen::ExportCard) {
+                v.navigate(Screen::ExportCard, w, cx);
+            } else if let Some(Screen::File(mode)) = resume.or(recovered.then_some(Screen::File(Mode::Archive))) {
                 v.mode = mode;
                 v.screen = Screen::File(mode);
                 if recovered && matches!(mode, Mode::Open | Mode::Archive) {
@@ -189,7 +191,7 @@ impl Desktop {
                     v.restored = Some((std::sync::Arc::new(enrollment.owner), enrollment.pass));
                 }
                 if recovered {
-                    v.info = Some(if draft.is_some() {
+                    v.info = Some(if resume.is_some() {
                         "Identity restored. Continue with your selected file."
                     } else {
                         "Replacement ready. Send your new contact card and confirm its device code independently. You can also recover an archive here."
@@ -210,12 +212,12 @@ impl Desktop {
         button("cancel-setup", "Cancel")
             .ghost()
             .on_click(cx.listener(|v, _, w, cx| {
-                if let Some(mode) = v.return_to.take() {
+                if let Some(screen) = v.return_to.take() {
                     v.clear_fields();
                     v.enrollment = None;
                     v.vault = false;
                     v.error = None;
-                    v.screen = Screen::File(mode);
+                    v.screen = screen;
                     w.focus(&v.focus, cx);
                     cx.notify();
                 } else {

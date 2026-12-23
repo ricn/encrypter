@@ -28,7 +28,7 @@ fn source_path(id: impl Into<ElementId>, path: String) -> Stateful<Div> {
 fn sender_warning(reason: &str) -> &str {
     match reason {
         mooseoft_app::WARN_UNVERIFIED => {
-            "The signature is valid. You haven’t verified who it belongs to. Confirm the sender’s current device code on a channel you already trust."
+            "The signature is valid. You haven’t verified the sender. To recognize their signature, import their card in Contacts, confirm their current device code over a separate trusted channel and check this file again."
         }
         mooseoft_app::WARN_HISTORICAL => {
             "The signature is valid, but the available records can’t confirm whether the signing device is still current."
@@ -61,6 +61,7 @@ impl Desktop {
                 Mode::Share if company_required => "Choose who else can decrypt this copy.",
                 Mode::Share => "Choose who can decrypt the copy you’ll deliver.",
                 Mode::Open if testing => "Enter all 24 words from your paper in private. This checks the saved archive without changing your identity or saving an unencrypted copy.",
+                Mode::Open if self.profile().is_none() => "Use an identity the sender included or its recovery words. A new identity with the same name can’t open an existing copy.",
                 Mode::Open => "Check the file and its sender before saving an unencrypted copy.",
                 Mode::Archive => {
                     "Prepare an existing signed archive for decryption with this device’s daily credentials."
@@ -330,15 +331,9 @@ impl Desktop {
                     .justify_between()
                     .child(ink("Who can decrypt this copy?").text_lg())
                     .child(
-                        button("add-contact", "Manage contacts…")
+                        self.nav_button("add-contact", "Manage contacts…", Screen::People, cx)
                             .ghost()
-                            .icon(art::CONTACTS)
-                            .on_click(cx.listener(|v, _, _, cx| {
-                                v.return_to = Some(Mode::Share);
-                                v.screen = Screen::People;
-                                v.refresh();
-                                cx.notify();
-                            })),
+                            .icon(art::CONTACTS),
                     ),
             );
             if let Some(custodian) = &self.management.custodian {
@@ -351,8 +346,18 @@ impl Desktop {
                         .disabled(true),
                 );
             }
-            if self.people.is_empty() && !self.management.managed {
-                people = people.child(note("Add a colleague’s public contact card and confirm their device code to share with them."));
+            let is_required = |id: &str| {
+                company
+                    .as_ref()
+                    .is_some_and(|policy| policy.recipient == id)
+            };
+            if !self.people.iter().any(|p| p.usable && !is_required(&p.id)) {
+                people = people
+                    .child(note("Ask the recipient to open Contacts → Receive a file and send you their public card. Import it here, then confirm their full current device code in person or over a separate channel you already trust."))
+                    .child(h_flex().child(
+                        self.nav_button("import-recipient", "Import recipient card…", Screen::ImportCard, cx)
+                            .icon(art::IMPORT),
+                    ));
             }
             if self.people.len() > 1 {
                 people = people.child(self.contact_search("recipient-search", w, cx));
@@ -370,9 +375,7 @@ impl Desktop {
             let mut list = v_flex().px_2().pb_2().gap_px();
             for p in self.people.iter().filter(|p| p.matches(&search)) {
                 let id = p.id.clone();
-                let required = company
-                    .as_ref()
-                    .is_some_and(|policy| policy.recipient == id);
+                let required = is_required(&id);
                 let selected = required || self.draft.recipients.contains(&id);
                 let row = div();
                 list = list.child(
@@ -948,6 +951,11 @@ impl Desktop {
         }
         if r.retained_copy {
             verdict = verdict.child(note("Your retained copy"));
+        } else {
+            verdict = verdict.child(
+                note("A valid signature doesn’t guarantee the contents are safe to open.")
+                    .text_xs(),
+            );
         }
         let mut panel = v_flex().px_4().py_3().gap_2().child(verdict);
         if let Some(index) = collection {
