@@ -4,7 +4,7 @@ Mooseoft Encrypter is a pre-release application for offline file encryption. Kee
 
 ## Release recovery evidence
 
-The [packaged recovery workflow](.github/workflows/packaged-recovery.yml) verifies downloaded CLI and Desktop ZIPs against the release workflow, tag, source revision and attested manifest before running them. Each passing [run](https://github.com/ricn/encrypter/actions/workflows/packaged-recovery.yml) records the release commit, ZIP digests, operating systems, credential stores and client coverage. Check the release tag in the summary. Pull request and manual runs use the v0.1.3 baseline on x86-64 Linux and Windows. Publication runs test the new release on all five targets.
+The [packaged recovery workflow](.github/workflows/packaged-recovery.yml) verifies downloaded CLI and Desktop ZIPs against the release workflow, tag, source revision and attested manifest before running them. Each passing [run](https://github.com/ricn/encrypter/actions/workflows/packaged-recovery.yml) records the release commit, ZIP digests, operating systems, credential stores and client coverage. Check the release tag in the summary. Pull request and manual runs use the v0.1.6 baseline on x86-64 and ARM64 Linux and Windows. Manual runs can also include Apple Silicon. Publication runs test the new release on all five targets.
 
 The CLI exercises the portable vault and each native store on a disposable hosted account. The test removes the original profiles and starts a fresh credential session before recovering files and collections with employee and company paper. It also checks denial, cancellation, an occupied destination, interruption after enrollment and reconciliation of the replacement device.
 

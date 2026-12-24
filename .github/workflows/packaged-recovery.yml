@@ -13,6 +13,11 @@ on:
       - 'docs/guides/recovery.md'
       - 'docs/guides/company-recovery.md'
   workflow_dispatch:
+    inputs:
+      include_macos:
+        description: Include Apple Silicon when replaying the published baseline
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,8 +29,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # v0.1.3 predates Linux and Windows ARM64. Reserve macOS for publication (#143).
-        os: ${{ fromJSON(github.event_name == 'release' && '["ubuntu-24.04","ubuntu-24.04-arm","macos-latest","windows-latest","windows-11-arm"]' || '["ubuntu-24.04","windows-latest"]') }}
+        # Reserve Apple Silicon for publication or an explicit release replay (#143).
+        os: ${{ fromJSON((github.event_name == 'release' || inputs.include_macos) && '["ubuntu-24.04","ubuntu-24.04-arm","macos-latest","windows-latest","windows-11-arm"]' || '["ubuntu-24.04","ubuntu-24.04-arm","windows-latest","windows-11-arm"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 18
     steps:
@@ -43,8 +48,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || 'v0.1.3' }}
-          RELEASE_SHA: ${{ github.event_name == 'release' && github.sha || 'd3a1a79835c8ecfb1ac382adb7e4899924fd483d' }}
+          RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || 'v0.1.6' }}
+          RELEASE_SHA: ${{ github.event_name == 'release' && github.sha || '0a3ff5e6a064ab656e9df47ead1071882218a91f' }}
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
             /usr/bin/python3 -B tests/packaged_recovery.py
