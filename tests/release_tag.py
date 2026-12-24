@@ -184,6 +184,16 @@ def verify_published(release_id, tag, sha):
                      tag, sha, number)
 
 
+def native_builds():
+    # The Mac creates the draft. Only Linux and Windows run in the matrix.
+    builds = json.loads(os.environ["BUILDS"])
+    mac = "aarch64-apple-darwin"
+    if not isinstance(builds, dict) or set(builds) != set(proof.TARGETS) - {mac}:
+        raise ValueError("Unexpected package matrix outputs")
+    builds[mac] = os.environ["MACOS_BUILD"]
+    return builds
+
+
 def main(command):
     tag = os.environ["GITHUB_REF_NAME"]
     sha = os.environ["GITHUB_SHA"]
@@ -207,11 +217,11 @@ def main(command):
                 print(f"{target}={json.dumps(hashes)}", file=outputs)
         elif command == "subjects":
             folder = Path.cwd()
-            hashes = proof.build_manifest(folder, tag, sha, number, json.loads(os.environ["BUILDS"]))
+            hashes = proof.build_manifest(folder, tag, sha, number, native_builds())
             (folder / "subjects.sha256").write_text(
                 "".join(f"{d}  {n}\n" for n, d in sorted(hashes.items())), encoding="ascii")
         else:
-            review(int(os.environ["DRAFT_ID"]), tag, sha, number, json.loads(os.environ["BUILDS"]))
+            review(int(os.environ["DRAFT_ID"]), tag, sha, number, native_builds())
     else:
         raise ValueError("Unknown draft operation")
 
