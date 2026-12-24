@@ -75,12 +75,26 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libfontconfig1-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libvulkan1
       - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        id: init
         with:
           languages: rust
           build-mode: none
           queries: security-extended
+      - name: Restore Rust extractor dependencies
+        id: codeql-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: >-
+            codeql-cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.init.outputs.codeql-version }}-${{ hashFiles(
+            '**/Cargo.lock', '**/Cargo.toml', 'rust-toolchain.toml', '.cargo/config*', '.github/workflows/security.yml') }}
+          path: &codeql-dependencies |
+            ${{ runner.temp }}/codeql-cargo/debug/build
+            ${{ runner.temp }}/codeql-cargo/debug/deps
+            ${{ runner.temp }}/codeql-cargo/debug/.fingerprint
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         id: analyze
+        env:
+          CODEQL_EXTRACTOR_RUST_OPTION_CARGO_TARGET_DIR: &codeql-target ${{ runner.temp }}/codeql-cargo
       - name: Report Rust extraction counts
         env:
           RESULTS: ${{ steps.analyze.outputs.sarif-output }}
@@ -96,6 +110,28 @@ jobs:
               "### Rust extraction\n\n\($ok) files without errors and \($partial) files with errors."
             else error("Missing CodeQL Rust extraction counts") end
           ' "$RESULTS/rust.sarif" >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove local crates from the Rust extractor cache
+        id: clean-codeql
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          steps.codeql-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        env:
+          CARGO_TARGET_DIR: *codeql-target
+        shell: bash
+        run: |
+          # CodeQL can use an older Cargo with a different build directory layout.
+          toolchain=$(jq -er '
+            .outputs[].stdout | capture("^rustc (?<version>[0-9]+[.][0-9]+[.][0-9]+) ").version
+          ' "$CARGO_TARGET_DIR/.rustc_info.json")
+          cargo "+$toolchain" clean --frozen --workspace -p gpui-pre -p rpassword
+          cargo "+$toolchain" clean --frozen --workspace --manifest-path fuzz/Cargo.toml
+      - name: Save Rust extractor dependencies
+        if: steps.clean-codeql.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.codeql-cache.outputs.cache-primary-key }}
+          path: *codeql-dependencies
 
   actions-codeql:
     name: CodeQL (Actions)
