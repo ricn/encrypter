@@ -1,8 +1,6 @@
 name: Rust
 on:
   pull_request:
-  # The release workflow calls this after validating the version tag.
-  workflow_call:
   push:
     branches: [main]
 
@@ -14,14 +12,14 @@ env:
 
 jobs:
   workspace:
-    if: github.ref_type != 'tag'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    steps: &workspace-steps
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install Linux desktop build dependencies
@@ -48,14 +46,6 @@ jobs:
         env:
           MOOSEOFT_TEST_CLI: ${{ github.workspace }}/target/release/mooseoft
       - run: ./target/release/mooseoft --help
-      - name: Verify the macOS bundle and license notices
-        if: runner.os == 'macOS'
-        run: |
-          bundle=$(apps/desktop/bundle-macos.sh)
-          for notice in LICENSE apps/desktop/assets/DM-Sans-LICENSE.txt apps/desktop/assets/Lucide-LICENSE.txt; do
-            cmp "$notice" "$bundle/Contents/Resources/${notice##*/}"
-          done
-          codesign --verify --strict "$bundle"
       - name: Verify terminal approval with redirected output
         if: runner.os != 'Windows'
         run: python3 tests/review_terminal.py target/release/mooseoft
@@ -92,15 +82,14 @@ jobs:
           path: target/coverage/html/
           if-no-files-found: error
           retention-days: 7
-      - name: Verify enrollment and recovery with a disposable Keychain
-        if: runner.os == 'macOS'
-        run: python3 -B tests/native_recovery.py
       - name: Verify administrator provisioning in the native machine store
         run: python3 -B tests/managed_installation.py
 
   # Keep the required check visible as skipped on PRs until runner capacity recovers (#143).
   macos:
     name: workspace (macos-latest)
-    if: github.ref_type == 'tag'
+    if: vars.MOOSEOFT_MACOS_CI == 'true'
     runs-on: macos-latest
-    steps: *workspace-steps
+    steps:
+      - *checkout
+      - run: bash tests/check-macos-workspace.sh

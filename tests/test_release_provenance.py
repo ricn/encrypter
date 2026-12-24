@@ -81,7 +81,7 @@ class ProvenanceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.manifest()
 
-    def test_matrix_outputs_feed_only_verified_filename_digest_pairs_to_attest(self):
+    def test_mac_and_matrix_outputs_feed_the_same_five_builds_to_attestation_and_review(self):
         outputs = {}
         output_file = self.folder / "job-output"
         env = dict(GITHUB_REF_NAME=TAG, GITHUB_SHA=SHA, MOOSEOFT_BUILD_NUMBER=NUMBER,
@@ -90,19 +90,37 @@ class ProvenanceTests(unittest.TestCase):
              patch.object(release_tag, "upload") as upload:
             for target in proof.TARGETS:
                 upload.return_value = json.loads(self.outputs[target])
-                with patch.object(release_tag.sys, "platform", proof.TARGETS[target][0]), \
+                with patch.dict(os.environ, MOOSEOFT_RELEASE_TARGET=target), \
+                     patch.object(release_tag.sys, "platform", proof.TARGETS[target][0]), \
                      patch.object(subprocess, "check_output", return_value=target):
                     release_tag.main("upload")
             for line in output_file.read_text().splitlines():
                 key, value = line.split("=", 1)
                 outputs[key] = value
             self.assertEqual(outputs, self.outputs)
+            os.environ["MACOS_BUILD"] = outputs.pop("aarch64-apple-darwin")
             os.environ["BUILDS"] = json.dumps(outputs)
+            with patch.object(release_tag, "review") as review:
+                release_tag.main("finish")
+                review.assert_called_once_with(42, TAG, SHA, NUMBER, self.outputs)
             with patch.object(Path, "cwd", return_value=self.folder):
                 release_tag.main("subjects")
         lines = (self.folder / "subjects.sha256").read_text().splitlines()
         self.assertEqual(lines, [f"{digest(self.folder / name)}  {name}"
                                  for name in sorted([*self.hashes, proof.MANIFEST])])
+
+    def test_matrix_cannot_supply_or_replace_the_mac_build(self):
+        matrix = dict(self.outputs)
+        mac = matrix.pop("aarch64-apple-darwin")
+        env = dict(GITHUB_REF_NAME=TAG, GITHUB_SHA=SHA, MOOSEOFT_BUILD_NUMBER=NUMBER)
+        with patch.dict(os.environ, env), patch.object(Path, "cwd", return_value=self.folder):
+            for builds, mac_output in ((self.outputs, mac), (self.outputs, ""), (matrix, ""),
+                                       (matrix, "{}"), (matrix, matrix["x86_64-pc-windows-msvc"])):
+                with self.subTest(targets=list(builds), mac_present=bool(mac_output)), \
+                     patch.dict(os.environ, BUILDS=json.dumps(builds), MACOS_BUILD=mac_output):
+                    with self.assertRaises(ValueError):
+                        release_tag.main("subjects")
+                    self.assertFalse((self.folder / "subjects.sha256").exists())
 
     def test_matching_inventory_cannot_substitute_for_the_expected_executable(self):
         target = "aarch64-unknown-linux-gnu"

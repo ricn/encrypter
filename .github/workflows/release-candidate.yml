@@ -18,6 +18,8 @@ on:
       - 'tests/native_recovery.py'
       - 'tests/review_terminal.py'
       - 'testdata/identity/recovery-v1.json'
+      - 'tests/check-macos-workspace.sh'
+      - 'tests/managed_installation.py'
       - 'tests/install-release-tools.sh'
       - 'tests/launch-linux.sh'
       - 'tests/release_exchange.py'
@@ -89,7 +91,7 @@ jobs:
         shell: bash
         env:
           MOOSEOFT_RELEASE_TARGET: ${{ matrix.target }}
-        run: |
+        run: &build-candidate |
           export PATH="$PWD/target/release-tools/bin:$PATH"
           python3 -B tests/release_candidate.py
 
@@ -108,24 +110,42 @@ jobs:
       - name: Require a matching version tag on a commit from main
         run: python3 -B tests/release_tag.py check
 
-  macos-workspace:
-    needs: validate
-    uses: $/.github/workflows/rust.yml
-
+  # Keep the first Mac we acquire through the installer audit (#143).
   draft:
-    needs: macos-workspace
-    runs-on: ubuntu-latest
+    name: Check workspace and package aarch64-apple-darwin
+    needs: validate
+    runs-on: macos-latest
+    timeout-minutes: 120
     permissions:
       contents: write
     outputs:
       id: ${{ steps.create.outputs.release_id }}
+      macos: ${{ steps.upload.outputs['aarch64-apple-darwin'] }}
     steps:
       - *checkout
+      - name: Check the Mac workspace, Keychain and machine policy
+        run: bash tests/check-macos-workspace.sh
+      - name: Free workspace build space before the separate audited build
+        run: cargo clean
+      - *tests
+      - *tools
+      - name: Audit both Mac clients and test the disk image
+        shell: bash
+        env:
+          MOOSEOFT_RELEASE_TARGET: aarch64-apple-darwin
+        run: *build-candidate
       - id: create
         name: Create a new unpublished draft marked incomplete
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B tests/release_tag.py create >> "$GITHUB_OUTPUT"
+      - id: upload
+        name: Upload the verified Mac files to the new draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_ID: ${{ steps.create.outputs.release_id }}
+          MOOSEOFT_RELEASE_TARGET: aarch64-apple-darwin
+        run: python3 -B tests/release_tag.py upload
 
   package:
     name: Package ${{ matrix.target }}
@@ -136,8 +156,6 @@ jobs:
         include:
           - *linux-x64
           - *linux-arm64
-          - os: macos-latest
-            target: aarch64-apple-darwin
           - *windows-x64
           - *windows-arm64
     runs-on: ${{ matrix.os }}
@@ -148,7 +166,6 @@ jobs:
     outputs:
       x86_64-unknown-linux-gnu: ${{ steps.upload.outputs['x86_64-unknown-linux-gnu'] }}
       aarch64-unknown-linux-gnu: ${{ steps.upload.outputs['aarch64-unknown-linux-gnu'] }}
-      aarch64-apple-darwin: ${{ steps.upload.outputs['aarch64-apple-darwin'] }}
       x86_64-pc-windows-msvc: ${{ steps.upload.outputs['x86_64-pc-windows-msvc'] }}
       aarch64-pc-windows-msvc: ${{ steps.upload.outputs['aarch64-pc-windows-msvc'] }}
     steps:
@@ -169,7 +186,7 @@ jobs:
         run: python3 -B tests/release_tag.py upload
 
   attest:
-    needs: [validate, package]
+    needs: [validate, draft, package]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -181,6 +198,7 @@ jobs:
       - name: Collect final ZIP, installer, SBOM, checksum and manifest digests
         env:
           BUILDS: ${{ toJSON(needs.package.outputs) }}
+          MACOS_BUILD: ${{ needs.draft.outputs.macos }}
         run: python3 -B tests/release_tag.py subjects
       - name: Record build provenance for all five targets
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -200,6 +218,7 @@ jobs:
       - name: Verify the downloads on a fresh runner and leave the release in draft
         env:
           BUILDS: ${{ toJSON(needs.package.outputs) }}
+          MACOS_BUILD: ${{ needs.draft.outputs.macos }}
           GH_TOKEN: ${{ github.token }}
           DRAFT_ID: ${{ needs.draft.outputs.id }}
         run: python3 -B tests/release_tag.py finish
