@@ -22,6 +22,22 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Hash the build steps too. Linux instruments the release profile for coverage.
+      - &restore-cargo
+        name: Restore Cargo dependencies
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: >-
+            cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(
+            'Cargo.lock', 'Cargo.toml', 'apps/*/Cargo.toml', 'crates/*/Cargo.toml',
+            'compat/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config*',
+            '.github/workflows/rust.yml', 'tests/check-macos-workspace.sh') }}
+          path: &cargo-paths |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target/debug/build
+            target/release/build
       - name: Install Linux desktop build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -84,6 +100,24 @@ jobs:
           retention-days: 7
       - name: Verify administrator provisioning in the native machine store
         run: python3 -B tests/managed_installation.py
+      # Cargo 1.100 keeps compiled crates in each profile's build directory.
+      # The two local compatibility patches are outside the workspace.
+      - &clean-cargo
+        name: Remove local crates before caching
+        if: &save-miss >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          steps.cargo-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          cargo clean --frozen --workspace -p gpui-pre -p rpassword
+          cargo clean --frozen --release --workspace -p gpui-pre -p rpassword
+      - &save-cargo
+        name: Save Cargo dependencies
+        if: *save-miss
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+          path: *cargo-paths
 
   # Keep the required check visible as skipped on PRs until runner capacity recovers (#143).
   macos:
@@ -92,4 +126,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - *checkout
+      - *restore-cargo
       - run: bash tests/check-macos-workspace.sh
+      - *clean-cargo
+      - *save-cargo

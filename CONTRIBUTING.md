@@ -74,6 +74,14 @@ On Windows, run `cargo test --locked --release --workspace` after the build. The
 
 For changes to signed records, encrypted streams or recovery derivation, also run the independent Python interoperability check. It verifies signatures and exchanges encrypted streams with Tink. The script uses Unix terminal APIs. Windows contributors can use the Linux CI job or build and test the Linux CLI inside WSL. [Interoperability check](tests/signature_interop.py) · [CI setup and pinned Python dependencies](.github/workflows/rust.yml)
 
+### Check the CI dependency cache
+
+The [Rust workflow](.github/workflows/rust.yml) restores Cargo's registry index, downloaded crates and compiled dependencies. Only a successful push to `main` saves a missing entry. Before saving, Cargo removes the workspace and both local compatibility patches from the debug and release builds. Keep the patch list in sync with `[patch.crates-io]`. Release jobs never use this cache.
+
+1. Find a successful `main` run where **Restore Cargo dependencies** reports a miss. Re-run the same workflow on the same commit after the save finishes. Check for an exact hit and a skipped save. Compare each OS separately. Repeat on macOS only once routine CI resumes under [#143](https://github.com/ricn/encrypter/issues/143).
+2. Record the cache size, restore, cleanup and save durations, and total job time for each run. Include cache overhead when comparing with an uncached run. Check that the tests run again and that Linux generates fresh coverage.
+3. A source-only PR should reuse the cache and compile the changed workspace crate. Changing `Cargo.lock`, the pinned toolchain, a workspace manifest or the workflow's build flags should change the key. PRs must skip cleanup and saving even on a miss.
+
 ### Check CodeQL extraction
 
 Open the [Security workflow](.github/workflows/security.yml) run summary and compare the Rust file counts with the previous run. For partial extraction, check the CodeQL analysis log for the affected manifest, macro or target. Both compatibility packages remain local patches in the root build. CI also loads each manifest independently, as the extractor does.
