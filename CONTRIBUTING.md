@@ -88,6 +88,14 @@ Open the [Security workflow](.github/workflows/security.yml) run summary and com
 
 The Ubuntu analysis can skip macro expansion in Windows-only modules and inactive branches. Check the native Windows build and publication tests, the desktop GPUI tests for controls and actions, and the offline profile tests for platform-specific credential records. A successful scan does not establish that every input is modeled. Keep explicit tests for untrusted archive and contact files, redirected stdin and stdout, CLI paths and arguments, and the review decision in both clients. [CodeQL threat models](https://docs.github.com/en/code-security/reference/code-scanning/workflow-configuration-options#extending-codeql-coverage-with-threat-models)
 
+#### Verify the Rust extractor cache
+
+CodeQL uses a separate Cargo target directory for build scripts and procedural macros. Its bundled extractor can select a different Rust version from the project's, so cleanup uses the Cargo version recorded in that directory. Only a successful push to `main` can save a missing entry, and only after removing the workspace, compatibility patches and fuzz package. If cleanup fails, the scan still counts and the save is skipped. Every scan builds a fresh CodeQL database and runs the queries.
+
+1. Compare a cache miss on `main` with repeat runs on the same commit after **Save Rust extractor dependencies** succeeds. Check for an exact hit and a skipped save. Record archive size, restore, cleanup and save time, **Extracting rust** duration, total job time and time until all checks finish. Repeat across commits and compare PRs separately from pushes.
+2. Compare extraction counts, macro warnings and findings for identical source. Check both compatibility patches. Keep the cache only if repeat runs consistently save time including transfers without reducing coverage.
+3. On a source-only PR, verify a hit, fresh analysis of the edit and skipped cleanup and save steps. A change to a manifest, lockfile, toolchain, CodeQL version or the Security workflow should cause a miss.
+
 #### Review CodeQL results for workflows
 
 [CodeQL (Actions)](.github/workflows/security.yml) uses the [extended workflow queries](https://docs.github.com/en/code-security/reference/code-scanning/codeql/codeql-queries/actions-built-in-queries). It shares the weekly Rust schedule and uploads under `/language:actions`. Check the analysis category in the code scanning tool status when comparing runs. The Rust extraction counts above apply only to Rust.
