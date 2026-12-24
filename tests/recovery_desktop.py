@@ -81,7 +81,8 @@ def encrypt(desktop, home, source, archive):
 def decrypt(desktop, home, archive, dest, words):
     with desktop_process([desktop, "--home", home, archive], stdout=subprocess.DEVNULL):
         window = focus("Mooseoft Encrypter")
-        click(window, 548, 225)  # Recovery words
+        # The no-identity instructions wrap to two lines at the default width.
+        click(window, 548, 249)  # Recovery words
         time.sleep(0.5)
         click(window, 330, 465)  # First word
         # The public fixture stays on this isolated X server. No secret in argv.
