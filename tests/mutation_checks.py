@@ -46,6 +46,11 @@ def main():
             "--cargo-test-arg=--no-fail-fast", "--baseline", "run", "--no-shuffle",
             "--jobs", "1", "--build-timeout", "600", "--timeout", "180",
             "--output", work, "--re", pattern,
+            # cargo-mutants 27.1.0 bypasses --re for struct field deletions.
+            # Limit mutation discovery to the files that own the six decisions.
+            "--file", "crates/mooseoft-app/src/files.rs",
+            "--file", "crates/mooseoft-app/src/profile.rs",
+            "--file", "crates/mooseoft-file/src/package.rs",
         ]
         for package in ("mooseoft-app", "mooseoft-file"):
             command.extend(["-p", package, "--test-package", package])
