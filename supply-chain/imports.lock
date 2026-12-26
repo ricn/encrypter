@@ -696,6 +696,21 @@ criteria = "safe-to-deploy"
 delta = "0.1.0 -> 0.1.1"
 aggregated-from = "https://chromium.googlesource.com/chromiumos/third_party/rust_crates/+/refs/heads/main/cargo-vet/audits.toml?format=TEXT"
 
+[[audits.google.audits.qr_code]]
+who = "Lukasz Anforowicz <lukasza@chromium.org>"
+criteria = "safe-to-deploy"
+version = "2.0.0"
+notes = """
+* This crate was imported into Chromium back in May 2023:
+    - CL: https://crrev.com/c/4497329
+    - Google-internal audit notes: go/qr-code-chromium-security-review
+* Certification today is mostly based on the old audit.
+  The only checks performed today are:
+    - `grep`ped for `unsafe` and verified that the only hit comes
+      from `#![forbid(unsafe_code)]`
+"""
+aggregated-from = "https://chromium.googlesource.com/chromium/src/+/main/third_party/rust/chromium_crates_io/supply-chain/audits.toml?format=TEXT"
+
 [[audits.google.audits.quote]]
 who = "Lukasz Anforowicz <lukasza@chromium.org>"
 criteria = "safe-to-deploy"

@@ -14,8 +14,10 @@ fn element_bounds(cx: &mut VisualTestContext, id: impl Into<ElementId>) -> Optio
     })
 }
 
+#[track_caller]
 fn click(cx: &mut VisualTestContext, id: impl Into<ElementId>) {
-    let area = element_bounds(cx, id).expect("control rendered");
+    let id = id.into();
+    let area = element_bounds(cx, id.clone()).unwrap_or_else(|| panic!("control {id:?}"));
     cx.simulate_click(area.center(), Modifiers::none());
     cx.run_until_parked();
 }
@@ -1050,6 +1052,12 @@ fn check_reader(cx: &mut VisualTestContext, label: &'static str, expected: &str)
     cx.update(|w, _| {
         let copy = gpui_base::test_support::find(w, &[], &label.into()).unwrap();
         assert_eq!(copy.description(), Some(label));
+        let action = if label == "Device code" {
+            "Copy device code"
+        } else {
+            "Copy fingerprint"
+        };
+        assert_eq!(copy.label(), Some(action));
         let columns = if w.viewport_size().width < px(980.) {
             4
         } else {
@@ -2458,6 +2466,32 @@ fn a_conflicting_recipient_needs_verification_and_reselection(cx: &mut TestAppCo
             core::ContactReadiness::Conflict
         );
     });
+    // A partial comparison of the replacement cannot resolve the conflict.
+    let prefix = ui::grouped(&fork.card.head()[..12]);
+    let branch = cx.update(|w, _| {
+        [
+            ElementId::from("compare-call"),
+            ("compare-call", 1usize).into(),
+        ]
+        .into_iter()
+        .find(|id| {
+            gpui_base::test_support::find(w, &[], id)
+                .unwrap()
+                .label()
+                .unwrap()
+                .contains(&prefix)
+        })
+        .unwrap()
+    });
+    click(cx, branch);
+    cx.simulate_input(&fork.card.head()[12..16]);
+    click(cx, "confirm-set");
+    assert!(element_bounds(cx, ("call-group", 5usize)).is_some());
+    click(cx, "stop-call");
+    let book = alice.contacts().unwrap();
+    let unresolved = book.by_root(id).unwrap();
+    assert!(unresolved.conflicted());
+    assert_eq!(unresolved.selected_head(), Some(bob.card.head()));
     paste_device_code(cx, fork.card.head());
     click(cx, "verify");
     click(cx, "back-draft");
@@ -4533,4 +4567,356 @@ fn managed_pause_during_restore_discards_cached_credentials(cx: &mut TestAppCont
 #[gpui::test]
 fn managed_pause_after_restore_discards_cached_credentials(cx: &mut TestAppContext) {
     check_paused_restore(cx, false);
+}
+
+fn open_verification(view: &Entity<Desktop>, cx: &mut VisualTestContext, id: &str) {
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(Screen::Verify, w, cx);
+            v.selected_person = Some(id.to_owned());
+        })
+    });
+    cx.run_until_parked();
+}
+
+fn import_owner(reader: &Profile, owner: &Profile) {
+    reader
+        .import(
+            &owner
+                .introduction(&owner.unlock(Some("synthetic".into())).unwrap())
+                .unwrap(),
+            None,
+        )
+        .unwrap();
+}
+
+#[gpui::test]
+fn guided_call_requires_the_owner_and_a_separate_final_decision(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("reader");
+    let reader = fixture_profile(&home, "Reader");
+    let owner = fixture_profile(&dir.path().join("owner"), "Owner");
+    import_owner(&reader, &owner);
+    let id = owner.card.fingerprint();
+    let code = owner.card.head();
+    let (view, cx) = desk(cx, first_launch(&home));
+    open_verification(&view, cx, id);
+    cx.simulate_resize(size(px(570.), px(440.)));
+    next_frame(cx);
+    let unconfirmed = || {
+        let book = reader.contacts().unwrap();
+        let contact = book.by_root(id).unwrap();
+        assert!(!contact.pinned());
+        assert_eq!(contact.last_confirmation(), None);
+    };
+    assert!(
+        element_bounds(cx, "compare-call").is_some(),
+        "offer guided comparison"
+    );
+    click(cx, "compare-call");
+    click(cx, "confirm-set");
+    assert!(element_bounds(cx, ("call-group", 1usize)).is_some());
+    assert!(element_bounds(cx, "verify").is_none());
+    cx.simulate_input(&code[12..16]);
+    click(cx, "repeat-set");
+    click(cx, "confirm-set");
+    assert!(element_bounds(cx, ("call-group", 1usize)).is_some());
+    click(cx, "stop-call");
+    assert!(element_bounds(cx, "device-code-empty").is_some());
+    unconfirmed();
+
+    for wrong in [true, false] {
+        click(cx, "compare-call");
+        for set in 0..4usize {
+            next_frame(cx);
+            let area = element_bounds(cx, "confirm-set").unwrap();
+            assert!(area.bottom() <= px(440.) && area.right() <= px(570.));
+            assert!(element_bounds(cx, "verify").is_none());
+            assert!(element_bounds(cx, "device-code-empty").is_none());
+            for offset in 1..=3 {
+                let i = set * 4 + offset;
+                cx.update(|w, _| {
+                    let group =
+                        gpui_base::test_support::find(w, &[], &("call-group", i).into()).unwrap();
+                    assert!(group.label().unwrap().contains(&code[i * 4 - 4..i * 4]));
+                });
+            }
+            let end = (set + 1) * 16;
+            let challenge = &code[end - 4..end];
+            let answer = if wrong && set == 3 {
+                if challenge == "0000" { "1111" } else { "0000" }
+            } else {
+                challenge
+            };
+            cx.simulate_input(answer);
+            click(cx, "confirm-set");
+            if set < 3 {
+                click(cx, "confirm-set");
+                assert!(element_bounds(cx, ("call-group", set * 4 + 5)).is_some());
+            } else if !wrong {
+                next_frame(cx);
+                let verify = element_bounds(cx, "verify").unwrap();
+                assert!(
+                    !verify.contains(&area.center()),
+                    "a second click must not verify"
+                );
+            }
+            unconfirmed();
+        }
+        if wrong {
+            next_frame(cx);
+            assert!(element_bounds(cx, "call-mismatch").is_some());
+            assert!(element_bounds(cx, "verify").is_none());
+            click(cx, "stop-call");
+        }
+    }
+    assert!(element_bounds(cx, "fingerprints-match").is_some());
+    unconfirmed();
+    let position = element_bounds(cx, "verify").unwrap().center();
+    cx.simulate_event(gpui::MouseDownEvent {
+        position,
+        button: gpui::MouseButton::Left,
+        click_count: 2,
+        first_mouse: false,
+        modifiers: Modifiers::none(),
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        position,
+        button: gpui::MouseButton::Left,
+        click_count: 2,
+        modifiers: Modifiers::none(),
+    });
+    cx.run_until_parked();
+    unconfirmed();
+    click(cx, "verify");
+    let book = reader.contacts().unwrap();
+    let contact = book.by_root(id).unwrap();
+    assert!(contact.pinned() && contact.last_confirmation().is_some());
+    assert_eq!(contact.selected_head(), Some(code));
+}
+
+#[gpui::test]
+fn active_identity_offers_qr_and_guides_the_owner_through_all_sets(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = fixture_profile(dir.path(), "Owner");
+    let (view, cx) = desk(cx, first_launch(dir.path()));
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::Identity, w, cx)));
+    cx.simulate_resize(size(px(570.), px(440.)));
+    next_frame(cx);
+    check_reader(cx, "Public fingerprint", owner.card.fingerprint());
+    check_reader(cx, "Device code", owner.card.head());
+    tab_to(cx, "show-device-qr", 18);
+    next_frame(cx);
+    let show = element_bounds(cx, "show-device-qr").unwrap();
+    assert!(
+        show.bottom() <= px(440.),
+        "keyboard focus on Show QR must be visible at minimum size, {show:?}"
+    );
+    press_enter(cx);
+    next_frame(cx);
+    let qr = element_bounds(cx, "device-qr").unwrap();
+    assert!(qr.top() > px(0.) && qr.bottom() <= px(440.));
+    click(cx, "show-device-qr");
+    assert!(element_bounds(cx, "device-qr").is_none());
+    next_frame(cx);
+    click(cx, "id-details");
+    cx.update(|_, cx| assert!(view.read(cx).public_details));
+    click(cx, "id-details");
+    click(cx, "read-aloud");
+    for i in 1..=4usize {
+        next_frame(cx);
+        assert!(element_bounds(cx, ("call-group", i * 4)).is_some());
+        if i == 2 {
+            click(cx, "previous-set");
+            next_frame(cx);
+            assert!(element_bounds(cx, ("call-group", 4usize)).is_some());
+            click(cx, "next-set");
+            next_frame(cx);
+        }
+        click(cx, "next-set");
+    }
+    assert!(element_bounds(cx, ("call-group", 16usize)).is_none());
+}
+
+#[gpui::test]
+fn qr_scan_is_bound_to_one_contact_and_never_grants_trust(cx: &mut TestAppContext) {
+    use crate::device_code::camera::{Error, TestCamera};
+    let (send, receive) = async_channel::unbounded();
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("reader");
+    let reader = fixture_profile(&home, "Reader");
+    let owner = fixture_profile(&dir.path().join("owner"), "Owner");
+    let other = fixture_profile(&dir.path().join("other"), "Other");
+    for p in [&owner, &other] {
+        import_owner(&reader, p);
+    }
+    let id = owner.card.fingerprint();
+    let code = owner.card.head();
+    let (view, cx) = desk(cx, first_launch(&home));
+    open_verification(&view, cx, id);
+    let unchanged = || {
+        let book = reader.contacts().unwrap();
+        for p in [&owner, &other] {
+            let contact = book.by_root(p.card.fingerprint()).unwrap();
+            assert!(!contact.pinned());
+            assert!(contact.last_confirmation().is_none());
+        }
+    };
+    paste_device_code(cx, code);
+    assert!(element_bounds(cx, "fingerprints-match").is_some());
+    assert!(
+        element_bounds(cx, "scan-qr").is_some(),
+        "offer a camera scan"
+    );
+    // No camera can be opened. Even the previous good entry is gone.
+    click(cx, "scan-qr");
+    assert!(element_bounds(cx, "device-code-error").is_some());
+    assert!(element_bounds(cx, "fingerprints-match").is_none());
+    unchanged();
+    cx.update(|_, cx| cx.set_global(TestCamera(receive)));
+    click(cx, "scan-qr");
+    assert!(element_bounds(cx, "verify").is_none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    click(cx, "cancel-scan");
+    assert!(element_bounds(cx, "device-code-empty").is_some());
+    unchanged();
+
+    click(cx, "scan-qr");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(31));
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "device-code-error").is_some());
+    unchanged();
+
+    let scan = |cx: &mut VisualTestContext, result| {
+        click(cx, "scan-qr");
+        send.try_send(result).unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(150));
+        cx.run_until_parked();
+        next_frame(cx);
+    };
+    for result in [
+        Err(Error::Unavailable),
+        Ok(vec![0xff; 64]),
+        Ok(vec![b'a'; 63]),
+        Ok(format!("{code}\n").into_bytes()),
+        Ok(vec![b'0'; 65]),
+    ] {
+        scan(cx, result);
+        assert!(element_bounds(cx, "device-code-error").is_some());
+        assert!(element_bounds(cx, "fingerprints-match").is_none());
+        click(cx, "verify");
+        unchanged();
+    }
+    scan(cx, Ok(id.as_bytes().to_vec()));
+    assert!(element_bounds(cx, "device-code-is-fingerprint").is_some());
+    scan(cx, Ok(other.card.head().as_bytes().to_vec()));
+    assert!(element_bounds(cx, "fingerprints-differ").is_some());
+    let mut wrong = code.as_bytes().to_vec();
+    wrong[63] = if wrong[63] == b'a' { b'b' } else { b'a' };
+    scan(cx, Ok(wrong));
+    assert!(element_bounds(cx, ("device-group-error", 16usize)).is_some());
+    unchanged();
+    click(cx, "scan-qr");
+    open_verification(&view, cx, other.card.fingerprint());
+    send.try_send(Ok(other.card.head().as_bytes().to_vec()))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "device-code-empty").is_some());
+    unchanged();
+    open_verification(&view, cx, id);
+    let (send, receive) = async_channel::unbounded();
+    cx.update(|_, cx| cx.set_global(TestCamera(receive)));
+    click(cx, "scan-qr");
+    send.try_send(Ok(code.to_ascii_uppercase().into_bytes()))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(150));
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "fingerprints-match").is_some());
+    unchanged();
+    click(cx, "verify");
+    let book = reader.contacts().unwrap();
+    assert!(book.by_root(id).unwrap().pinned());
+    assert!(
+        book.by_root(other.card.fingerprint())
+            .unwrap()
+            .last_confirmation()
+            .is_none()
+    );
+}
+
+#[gpui::test]
+fn guided_renewal_uses_the_same_checkpoint_and_both_deadlines(cx: &mut TestAppContext) {
+    use core::{ContactReadiness, Renewal, test_support::at_time};
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("reader");
+    let reader = fixture_profile(&home, "Reader");
+    let owner = fixture_profile(&dir.path().join("owner"), "Owner");
+    let id = owner.card.fingerprint();
+    let code = owner.card.head();
+    let start = 1_800_000_000;
+    let _issued = at_time(start);
+    import_owner(&reader, &owner);
+    reader.confirm_device(id, code).unwrap();
+    let expiry = start + 30 * 86_400;
+    let _later = at_time(expiry);
+    let (view, cx) = desk(cx, first_launch(&home));
+    let state = || {
+        let book = reader.contacts().unwrap();
+        let contact = book.by_root(id).unwrap();
+        (
+            contact.last_confirmation(),
+            contact.sending_status_at(expiry).unwrap().readiness,
+        )
+    };
+    let compare = |cx: &mut VisualTestContext| {
+        open_verification(&view, cx, id);
+        click(cx, "compare-call");
+        for end in (16..=64).step_by(16) {
+            cx.simulate_input(&code[end - 4..end]);
+            cx.run_until_parked();
+            tab_to(cx, "confirm-set", 5);
+            press_enter(cx);
+        }
+        assert!(element_bounds(cx, "fingerprints-match").is_some());
+        cx.update(|w, _| {
+            assert_eq!(
+                gpui_base::test_support::find(w, &[], &"verify".into())
+                    .unwrap()
+                    .label(),
+                Some("Reconfirm device")
+            )
+        });
+    };
+    compare(cx);
+    click(cx, "stop-call");
+    assert_eq!(
+        state(),
+        (Some(start), ContactReadiness::Renew(Renewal::Both))
+    );
+    compare(cx);
+    assert_eq!(
+        state(),
+        (Some(start), ContactReadiness::Renew(Renewal::Both))
+    );
+    click(cx, "verify");
+    assert_eq!(
+        state(),
+        (Some(expiry), ContactReadiness::Renew(Renewal::Card))
+    );
+    import_owner(&reader, &owner);
+    assert!(matches!(state(),(Some(t),ContactReadiness::Ready{..}) if t==expiry));
+    compare(cx);
+    reader
+        .retire_checked(id, code, core::Retirement::LostDevice)
+        .unwrap();
+    click(cx, "verify");
+    assert_eq!(state(), (None, ContactReadiness::LostDevice));
+    assert!(element_bounds(cx, "device-code-retired").is_some());
 }

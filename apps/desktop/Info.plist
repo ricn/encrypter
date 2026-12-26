@@ -6,6 +6,7 @@
   <key>CFBundleName</key><string>Mooseoft Encrypter</string>
   <key>CFBundleIconFile</key><string>Mooseoft.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>NSCameraUsageDescription</key><string>Scan a contact’s public device code in person. Frames stay on this Mac.</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>CFBundleDocumentTypes</key><array><dict>
     <key>CFBundleTypeName</key><string>Encrypted file</string>

@@ -4645,6 +4645,7 @@ dependencies = [
  "anyhow",
  "async-channel",
  "bip39",
+ "cc",
  "clap",
  "embed-resource",
  "gpui",
@@ -4655,6 +4656,7 @@ dependencies = [
  "libc",
  "mooseoft-app",
  "object",
+ "qr_code",
  "rand 0.10.4",
  "sha2 0.11.3",
  "tempfile",
@@ -6073,6 +6075,12 @@ checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
 dependencies = [
  "bytemuck",
 ]
+
+[[package]]
+name = "qr_code"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "43d2564aae5faaf3acb512b35b8bcb9a298d9d8c72d181c598691d800ee78a00"
 
 [[package]]
 name = "quick-error"

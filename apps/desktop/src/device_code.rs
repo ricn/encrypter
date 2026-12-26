@@ -9,6 +9,12 @@ use gpui_component::{
 };
 use std::cell::Cell;
 
+mod call;
+pub(crate) mod camera;
+mod owner;
+
+pub(crate) use owner::owner_code;
+
 const GROUPS: usize = 16;
 const WIDTH: usize = 4;
 const DIGITS: usize = GROUPS * WIDTH;
@@ -87,10 +93,6 @@ impl ReadingPosition {
     }
 }
 
-pub(crate) fn owner_code(code: &str, w: &mut Window, cx: &mut Context<Desktop>) -> Div {
-    reader("Device code", code, None, w, cx).px_5().pb_3()
-}
-
 /// Display a full public fingerprint or device code without touching verification input.
 pub(crate) fn reader(
     label: &'static str,
@@ -159,6 +161,24 @@ pub(crate) fn reader(
                 })),
         );
     }
+    let action = if label == "Device code" {
+        "Copy device code"
+    } else {
+        "Copy fingerprint"
+    };
+    let help = match (label, current) {
+        (_, Some(i)) => format!("{} of {GROUPS} · ← →", i + 1),
+        ("Device code", _) if w.viewport_size().width >= px(980.) => {
+            "Share separately over a trusted channel.".into()
+        }
+        ("Device code", _) => "Share separately".into(),
+        ("Public fingerprint", _) if icon.is_none() && w.viewport_size().width >= px(980.) => {
+            "Stays the same when you restore from paper.".into()
+        }
+        ("Public fingerprint", _) if icon.is_none() => "Paper restore".into(),
+        _ if w.viewport_size().width >= px(740.) => "Click to mark a group.".into(),
+        _ => String::new(),
+    };
     v_flex()
         .gap_1()
         .when(reveal == Some(ReadingTarget::Copy), |reader| {
@@ -171,29 +191,29 @@ pub(crate) fn reader(
                 .track_focus(&state.header)
                 .gap_2()
                 .children(icon)
-                .child(ink(label).text_sm())
-                .child(
-                    note(match current {
-                        Some(i) => format!("Group {} of {GROUPS} · Move with ← →", i + 1),
-                        None => "Click to mark a group.".into(),
-                    })
-                    .text_xs()
-                    .min_w_0()
-                    .flex_1(),
-                )
-                .child(Desktop::copy_public_value(label, code, cx).tooltip(label)),
+                .child(ink(label).text_sm().flex_none())
+                .child(note(help).text_xs().min_w_0().flex_1())
+                .child(Desktop::copy_public_value(label, action, code, cx).tooltip(label)),
         )
         .child(groups)
 }
 
+enum Method {
+    Entry,
+    Call(call::Call),
+    Scanning(camera::Scan),
+}
+
 pub(crate) struct DeviceCode {
+    pub(crate) contact: String,
+    method: Method,
     inputs: [Entity<InputState>; GROUPS],
-    paste_error: Option<&'static str>,
+    input_error: Option<&'static str>,
     reveal_feedback: bool,
 }
 
 impl DeviceCode {
-    pub(crate) fn new(w: &mut Window, cx: &mut Context<Desktop>) -> Self {
+    pub(crate) fn new(contact: &str, w: &mut Window, cx: &mut Context<Desktop>) -> Self {
         let inputs = std::array::from_fn(|i| {
             let input = cx.new(|cx| {
                 InputState::new(w, cx)
@@ -205,7 +225,7 @@ impl DeviceCode {
                 if let InputEvent::Change = event
                     && let Some(entry) = &mut v.device_code
                 {
-                    entry.paste_error = None;
+                    entry.input_error = None;
                     entry.reveal_feedback = true;
                     let group = input.read(cx);
                     if group.focus_handle(cx).is_focused(w)
@@ -224,16 +244,34 @@ impl DeviceCode {
         });
         inputs[0].read(cx).focus_handle(cx).focus(w, cx);
         Self {
+            contact: contact.to_owned(),
+            method: Method::Entry,
             inputs,
-            paste_error: None,
+            input_error: None,
             reveal_feedback: false,
         }
     }
 
+    pub(crate) fn comparing(&self) -> bool {
+        !matches!(self.method, Method::Entry)
+    }
+
     fn check(&self, person: &Person, cx: &App) -> CodeStatus {
-        // A rejected paste must not leave the previous code ready to submit.
-        if let Some(error) = self.paste_error {
-            return CodeStatus::PasteError(error);
+        if matches!(self.method, Method::Scanning(_)) {
+            return CodeStatus::Incomplete(0);
+        }
+        if self.contact != person.id || person.retired {
+            return CodeStatus::Retired;
+        }
+        if let Method::Call(call) = &self.method {
+            return match call.completed() {
+                Some(code) => Self::compare(person, code.to_owned()),
+                None => CodeStatus::Incomplete(0),
+            };
+        }
+        // A rejected paste or scan must not leave an old match ready to submit.
+        if let Some(error) = self.input_error {
+            return CodeStatus::InputError(error);
         }
         let mut digits = String::with_capacity(DIGITS);
         for (i, input) in self.inputs.iter().enumerate() {
@@ -246,6 +284,10 @@ impl DeviceCode {
         let Ok(code) = mooseoft_app::parse_fingerprint(&digits) else {
             return CodeStatus::Incomplete(digits.len());
         };
+        Self::compare(person, code)
+    }
+
+    fn compare(person: &Person, code: String) -> CodeStatus {
         if let Some((_, _, retired)) = person.branches.iter().find(|(_, head, _)| *head == code) {
             return if *retired {
                 CodeStatus::Retired
@@ -277,13 +319,13 @@ impl DeviceCode {
     ) {
         let start = slot.unwrap_or(0);
         if digits.len() > (GROUPS - start) * WIDTH {
-            self.paste_error = Some(
+            self.input_error = Some(
                 "Those digits won’t fit here. Paste the full code or choose an earlier group.",
             );
             cx.notify();
             return;
         }
-        self.paste_error = None;
+        self.input_error = None;
         let mut last = start;
         for (offset, input) in self.inputs[start..].iter().enumerate() {
             let rest = digits.get(offset * WIDTH..).unwrap_or_default();
@@ -322,9 +364,9 @@ impl DeviceCode {
             .take(DIGITS + 1)
             .collect();
         if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-            self.paste_error = Some("Paste the owner’s device code using only 0–9 and A–F.");
+            self.input_error = Some("Paste the owner’s device code using only 0–9 and A–F.");
         } else if digits.len() > DIGITS {
-            self.paste_error = Some("That’s more than 64 digits. Copy just the device code.");
+            self.input_error = Some("That’s more than 64 digits. Copy just the device code.");
         } else {
             let slot = slot.filter(|_| digits.len() < DIGITS);
             return self.fill(slot, &digits, w, cx);
@@ -390,8 +432,64 @@ impl DeviceCode {
 
     pub(crate) fn form(&mut self, person: &Person, w: &Window, cx: &Context<Desktop>) -> Div {
         let status = self.check(person, cx);
+        let content = sheet().when(std::mem::take(&mut self.reveal_feedback), |form| {
+            form.on_children_prepainted(|bounds, w, _| {
+                if let Some(target) = bounds.iter().copied().reduce(|a, b| a.union(&b)) {
+                    w.request_autoscroll(target);
+                }
+            })
+        });
+        if matches!(self.method, Method::Scanning(_)) {
+            let cancel =
+                button("cancel-scan", "Cancel scan").on_click(cx.listener(|v, _, _, cx| {
+                    v.device_code = None;
+                    cx.notify();
+                }));
+            return content.child(v_flex().p_4().gap_3()
+                .child(ink("Scanning for a device code…"))
+                .child(note("Point your camera at the QR on the owner’s screen. Scanning stops after 30 seconds. Review the match before confirming."))
+                .child(actions().child(cancel)));
+        }
+        let content = if let Method::Call(call) = &self.method {
+            let form = content.child(call.view(cx).p_4());
+            if call.completed().is_none() {
+                return form;
+            }
+            form
+        } else {
+            content.child(self.entry(person, &status, w, cx))
+        };
+        let label = if person.previously_confirmed && !person.conflict {
+            "Reconfirm device"
+        } else {
+            "Verify contact"
+        };
+        content.child(
+            sheet_footer()
+                .child(div().min_w_0().flex_1().child(status.feedback()))
+                .child(
+                    button("verify", label)
+                        .primary()
+                        .icon(IconName::Check)
+                        .disabled(!matches!(status, CodeStatus::Matches(_)))
+                        .on_click(cx.listener(|v, event: &ClickEvent, w, cx| {
+                            if event.click_count() == 1 {
+                                v.verify(w, cx);
+                            }
+                        })),
+                ),
+        )
+    }
+
+    fn entry(
+        &self,
+        person: &Person,
+        status: &CodeStatus,
+        w: &Window,
+        cx: &Context<Desktop>,
+    ) -> Div {
         let invalid = match status {
-            CodeStatus::InvalidGroup(i) | CodeStatus::Different(Some(i)) => Some(i),
+            CodeStatus::InvalidGroup(i) | CodeStatus::Different(Some(i)) => Some(*i),
             _ => None,
         };
         let mut grid = group_grid(w);
@@ -401,7 +499,7 @@ impl DeviceCode {
         let controls = h_flex()
             .gap_2()
             .flex_wrap()
-            .child(ink("Confirm the device code").text_lg().flex_1())
+            .child(ink("Device code").text_lg().flex_1())
             .child(
                 button("clear-device-code", "Clear")
                     .ghost()
@@ -419,31 +517,38 @@ impl DeviceCode {
                     }
                 })),
             );
-        let label = if person.usable {
-            "Reconfirm device"
-        } else {
-            "Verify contact"
-        };
-        // Keep the result and Verify button in view after an edit, including a rejected paste.
-        sheet()
-            .when(std::mem::take(&mut self.reveal_feedback), |form| {
-                form.on_children_prepainted(|bounds, w, _| {
-                    if let [fields, footer] = bounds.as_slice() {
-                        w.request_autoscroll(fields.union(footer));
-                    }
-                })
-            })
-            .child(v_flex().p_5().gap_3()
-                .child(controls)
-                .child(note("Ask the owner to read the code from Identities in person or on a trusted call. Check it every 30 days and after a device change."))
-                .child(grid))
-            .child(sheet_footer()
-                .child(div().min_w_0().flex_1().child(status.feedback()))
-                .child(button("verify", label)
-                    .primary()
-                    .icon(IconName::Check)
-                    .disabled(!matches!(status, CodeStatus::Matches(_)))
-                    .on_click(cx.listener(|v, _, w, cx| v.verify(w, cx)))))
+        let mut methods = actions().justify_start().child(
+            button("scan-qr", "Scan QR")
+                .on_click(cx.listener(|v, _, w, cx| camera::start(v, w, cx))),
+        );
+        let eligible = person.branches.iter().filter(|(_, _, retired)| !retired);
+        let multiple = eligible.clone().nth(1).is_some();
+        for (i, (_, head, _)) in eligible.enumerate() {
+            let head = head.clone();
+            let label = if multiple {
+                format!("Compare {}… on a call", grouped(&head[..12]))
+            } else {
+                "Compare on a call".into()
+            };
+            let id = if i == 0 {
+                ElementId::from("compare-call")
+            } else {
+                ("compare-call", i).into()
+            };
+            methods = methods.child(button(id, label).on_click(cx.listener(move |v, _, w, cx| {
+                if let Some(entry) = &mut v.device_code {
+                    v.public_details = false;
+                    entry.method = Method::Call(call::Call::new(head.clone(), w, cx));
+                    entry.reveal_feedback = true;
+                    cx.notify();
+                }
+            })));
+        }
+        v_flex().p_4().gap_2()
+            .child(controls)
+            .child(note("Get the device code from the owner’s active identity over a separate, trusted channel. Enter it below or use Paste code."))
+            .child(methods)
+            .child(grid)
     }
 }
 
@@ -467,7 +572,7 @@ fn differing_group(person: &Person, code: &str) -> Option<usize> {
 
 enum CodeStatus {
     Incomplete(usize),
-    PasteError(&'static str),
+    InputError(&'static str),
     InvalidGroup(usize),
     Fingerprint,
     Retired,
@@ -485,7 +590,7 @@ impl CodeStatus {
             Self::Incomplete(count) => {
                 note(format!("{count} of {DIGITS} digits · Use 0–9 and A–F")).into_any_element()
             }
-            Self::PasteError(error) => warning("device-code-error", *error),
+            Self::InputError(error) => warning("device-code-error", *error),
             Self::InvalidGroup(i) => warning(
                 "device-code-error",
                 format!("Use only 0–9 and A–F in group {}.", i + 1),

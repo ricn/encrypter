@@ -46,9 +46,9 @@ If the entry is invalid or the archive exceeds the cap, Desktop opens **File opt
 
 When you make a paper backup, write down the **Public fingerprint** in order from group 1 through 16. During recovery, compare each group of the **Recovered fingerprint** with your paper before you confirm. Stop if any group differs.
 
-Click a group to mark your place, or press **Tab** to reach the grid and **Enter** to mark the focused group. Use **Left Arrow** and **Right Arrow** to move across rows. Click the marked group again or press **Enter** to clear it. **Copy** copies all 64 digits without group numbers or spaces.
+Click a group to mark your place, or press **Tab** to reach the grid and **Enter** to mark the focused group. Use **Left Arrow** and **Right Arrow** to move across rows. Click the marked group again or press **Enter** to clear it. **Copy fingerprint** copies all 64 digits without group numbers or spaces.
 
-The fingerprint stays the same when you replace a device. To verify a contact, compare the full current **Device code** with the owner. The two grids keep separate highlights.
+The fingerprint stays the same when you replace a device. For a contact, you need only the current **Device code**. It identifies both the identity and its signed device record. The two grids keep separate highlights.
 
 ## Share with a colleague
 
@@ -56,17 +56,34 @@ The fingerprint stays the same when you replace a device. To verify a contact, c
 
 1. Before the sender encrypts it, open **Contacts → Receive a file**. Create your identity if you’re new, or choose the identity you’ll use to decrypt the copy.
 2. Check the name and fingerprint, then choose **Export my card…**. Send the public `.contact` file to the sender. Keep your recovery words, vault passphrase and profile private.
-3. Confirm your full **Device code** separately, in person or on a call to a number you both already trust. Never send the code alongside the card. Read all 16 numbered groups in order. Click a group to keep your place and use **Left Arrow** and **Right Arrow** to move the highlight. Click the highlighted group to clear it.
+3. [Confirm your device code](#confirm-a-device-code) separately with the sender. You can also find it under the active identity in **Identities**. Never send it alongside the card.
 
 **Already have a `.moose` file?** Open it directly in **Decrypt** with the identity the sender included. You can also choose **Recovery words** for one-time access with that identity’s paper backup. Creating another identity with the same name cannot give it access. If the sender left you out, send your card, confirm the code separately and ask for a new copy.
 
 ### If you’re sending
 
 1. In **File desk → Share**, choose the files or folders. Ask the recipient to follow **Receive a file** above. Use **Import recipient card…** or **Manage contacts… → Add from card…** to choose their public card.
-2. Ask the recipient for the current device code over the independent channel. Type four digits per box or use **Paste code** if you received the code that way. If a box is highlighted, ask them to repeat that group and click the box to replace it. Stop if the codes differ. When all 64 digits match, choose **Verify contact**.
+2. Check the selected contact and [confirm their device code](#confirm-a-device-code). Choose **Verify contact** only after all 16 groups match.
 3. Choose **Return to sharing draft** and select the verified recipient. Review **Include me** to decide whether you can decrypt this copy later. Check any required company access. Choose **Save encrypted copy…** and deliver the resulting `.moose` file.
 
 For a folder or several selected items, Mooseoft creates a single collection. The recipient can choose **Show contents** before **Save unencrypted folder…**. Selecting one folder restores its children directly into the new destination. A mixed selection restores each selected item under its own name. Hidden files and empty folders are included. Links, special files, and conflicting names stop the operation.
+
+### Confirm a device code
+
+The **owner** opens the active identity they used for the card. The person **verifying** opens that contact in **Contacts**. Check the name and identity, especially when two contacts share a name. Get the code directly from the owner over a separate channel you already trust. Anyone who can replace a card could also replace a code sent with it.
+
+| Method | Owner | Person verifying |
+| --- | --- | --- |
+| In person | Choose **Show QR**. | Choose **Scan QR** and point the camera at the owner’s screen. Ignore any QR sent with the card. |
+| Trusted message | Choose **Copy device code** and send it separately. | Choose **Paste code**. The fingerprint is for checking a paper restore. |
+| Trusted call | Choose **Read aloud**. Read four groups at a time and wait for confirmation. | Choose **Compare on a call**. Follow the steps below. |
+| Manual entry | Read all 16 numbered groups in order. Click a group to keep your place or move with the arrow keys. | Enter four digits per box. Use **Tab** and **Shift+Tab** to move between controls. |
+
+**On a call**, compare groups 1–4, 5–8, 9–12 and 13–16 in order. For each set, check the first three groups as the owner reads them. Type the fourth group from the call. Choose **All four match** only if you compared every digit. Use **Repeat set** to clear the answer and ask the owner to read the set again. If any group differs, choose **Stop** and check the owner’s current card. When several devices appear, use the opening groups to choose which one to compare. You still need all four sets.
+
+**Finish the check** with **Verify contact** or **Reconfirm device**. Scanning, pasting and comparing leave trust unchanged until you take this step. If a device was lost, check its replacement with the owner before continuing.
+
+**Camera access** is optional. The QR contains only the 64 public device digits. Scanning runs locally and stops after a result, **Cancel scan** or 30 seconds. On macOS, launch the bundled app and allow camera access. Linux and Windows use an optional local ZBar installation with one-shot raw QR support at `/usr/bin/zbarcam` or `C:\Program Files\ZBar\bin\zbarcam.exe`. If the scanner is missing or permission is denied, use any other method above.
 
 ### Recognizing the sender
 
@@ -76,7 +93,7 @@ The sender can share their own card through **Contacts → Receive a file → Ex
 
 ### Renewing a contact
 
-**Share** shows the next deadline in UTC for each verified contact. If sharing is paused, use the action beside the person’s name and fingerprint. For a card update, ask the owner to export a new card and choose **Import a fresh card…**. For a device check, confirm all 16 groups over a separate trusted channel. If both are due, import the card first. A managed custodian’s renewal goes through IT.
+**Share** shows the next deadline in UTC for each verified contact. If sharing is paused, use the action beside the person’s name and fingerprint. For a card update, ask the owner to export a new card and choose **Import a fresh card…**. For a device check, [compare all 16 groups](#confirm-a-device-code) and choose **Reconfirm device**. Importing a fresh card alone cannot renew the 30-day device confirmation. Confirming the device cannot extend the signed card’s 30-day lifetime. If both are due, import the card first. A managed custodian’s renewal goes through IT.
 
 Choose **Return to sharing draft**. Your files, other recipients and **Include me** choice stay in place. Select the renewed contact again and check the recipient list before saving.
 
