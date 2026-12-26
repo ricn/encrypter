@@ -16,15 +16,23 @@ url = "https://raw.githubusercontent.com/mozilla/supply-chain/ee2a3a7b011cb841ce
 [imports.zcash]
 url = "https://raw.githubusercontent.com/zcash/rust-ecosystem/3e4ddf58c4a2396e9ef893c01ab7429f294b410c/supply-chain/audits.toml"
 
-[policy.gpui-pre]
-audit-as-crates-io = false
-
 [policy.rpassword]
 audit-as-crates-io = false
 
 [[exemptions.accesskit]]
 version = "0.24.1"
 criteria = "safe-to-deploy"
+
+[[exemptions.accesskit]]
+version = "0.25.2"
+criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "Kit locks this accessibility API through the optional gpui-fast engine."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "src/lib.rs defines the Node and action types. All five native release and test trees use 0.24.1 and omit 0.25.2."
+"""
 
 [[exemptions.accesskit_atspi_common]]
 version = "0.19.1"
@@ -305,10 +313,6 @@ criteria = "safe-to-deploy"
 version = "4.10.0"
 criteria = "safe-to-deploy"
 
-[[exemptions.block]]
-version = "0.1.6"
-criteria = "safe-to-deploy"
-
 [[exemptions.block-buffer]]
 version = "0.10.4"
 criteria = "safe-to-deploy"
@@ -480,14 +484,6 @@ criteria = "safe-to-deploy"
 version = "0.5.4"
 criteria = "safe-to-deploy"
 
-[[exemptions.cocoa]]
-version = "0.25.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.cocoa-foundation]]
-version = "0.1.2"
-criteria = "safe-to-deploy"
-
 [[exemptions.colorchoice]]
 version = "1.0.5"
 criteria = "safe-to-deploy"
@@ -519,14 +515,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.convert_case]]
 version = "0.11.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.core-graphics]]
-version = "0.23.2"
-criteria = "safe-to-deploy"
-
-[[exemptions.core-graphics-helmer-fork]]
-version = "0.24.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.coset]]
@@ -657,10 +645,6 @@ criteria = "safe-to-deploy"
 version = "0.5.0"
 criteria = "safe-to-deploy"
 
-[[exemptions.dispatch]]
-version = "0.2.0"
-criteria = "safe-to-deploy"
-
 [[exemptions.dispatch2]]
 version = "0.3.1"
 criteria = "safe-to-deploy"
@@ -725,6 +709,28 @@ version = "0.1.14"
 criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
 
+[[exemptions.env_filter]]
+version = "2.1.0"
+criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "The optional engine locks this filter parser through env_logger."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "src/filter.rs parses log directives and reports invalid ones to stderr. Neither logger nor filter appears in the five native release or test trees."
+"""
+
+[[exemptions.env_logger]]
+version = "0.11.13"
+criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "The gpui-fast test-support feature brings this logger into the lockfile."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "Builder::parse_env in src/logger.rs reads filter and style settings. Desktop tests enable standalone GPUI test support and omit this logger on all five targets."
+"""
+
 [[exemptions.equator]]
 version = "0.4.2"
 criteria = "safe-to-deploy"
@@ -737,6 +743,17 @@ notes = "Pre-existing at 2790bf6, review build-time execution, file and network 
 [[exemptions.equivalent]]
 version = "1.0.3"
 criteria = "safe-to-deploy"
+
+[[exemptions.etagere]]
+version = "0.3.1"
+criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "The optional gpui-fast engine depends on this atlas allocator. The existing publisher decision covers only 0.2.15."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "src/allocator.rs checks allocation dimensions and item limits. All five native release and test trees still select 0.2.15."
+"""
 
 [[exemptions.event-listener]]
 version = "5.4.2"
@@ -928,80 +945,101 @@ criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
 
 [[exemptions.gpui-base]]
-version = "0.13.0"
+version = "1.1.0"
 criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "Use the standalone GPUI runtime for Desktop controls and text input while peer coverage is missing."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "Reviewed copy, cut and paste in src/input/base/state.rs and capture handlers in apps/desktop/src/ui.rs. The macOS release tests passed for vault fields, recovery words and keyboard focus."
+"""
 
 [[exemptions.gpui-component]]
-version = "0.13.0"
+version = "1.1.0"
 criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
+notes = """
+reviewer = "ricn"
+reason = "Keep Desktop widgets and themes on the same standalone runtime as gpui-base."
+mitigation = "Keep Kit pinned. Recheck the build inputs, clipboard and theme tests on upgrades and reassess peer coverage before expiry."
+expires = 2027-03-20
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "build.rs forwards the icon directory and tracks locale changes. Reviewed Theme::edit in src/theme/mod.rs. All 63 macOS Desktop tests passed including checkbox color and keyboard navigation."
+"""
 
 [[exemptions.gpui-component-macros]]
-version = "0.13.0"
+version = "1.1.0"
 criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
+notes = """
+reviewer = "ricn"
+reason = "Kit requires this procedural macro for its component API."
+mitigation = "Keep the version locked and icon inputs under build control. Review expansion and filesystem access on changes and revisit peer coverage before expiry."
+expires = 2027-03-20
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "Reviewed src/crate_path.rs and src/lib.rs. IntoPlot resolves the GPUI dependency and icon_named reads an SVG directory from a literal or environment setting. The macOS release build passed."
+"""
 
 [[exemptions.gpui-fast]]
-version = "0.1.22"
+version = "0.1.24"
 criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
+notes = """
+reviewer = "ricn"
+reason = "Kit resolves this alternative runtime through optional engine features."
+mitigation = "Keep gpui-fast disabled. Review build and runtime code before enabling it and reassess coverage before expiry."
+expires = 2027-03-20
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "build.rs publishes the source directory and sets leak detection and hot reload flags. All five native release and test trees select gpui 0.3.0 and exclude gpui-fast."
+"""
 
 [[exemptions.gpui-fast-macros]]
-version = "0.1.22"
+version = "0.1.24"
 criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
+notes = """
+reviewer = "ricn"
+reason = "The optional gpui-fast runtime locks its own procedural macros."
+mitigation = "Keep the alternative engine disabled. Recheck generated code before enabling it and reassess coverage before expiry."
+expires = 2027-03-20
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "src/test.rs generates setup and teardown for tests. The macro crate is absent from all five native release and test trees."
+"""
 
 [[exemptions.gpui-fast-scheduler]]
-version = "0.1.22"
+version = "0.1.24"
 criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "The optional gpui-fast engine locks this scheduler."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "src/gpui_scheduler.rs launches dedicated threads and drains runnable tasks. Native release and test trees use gpui_scheduler 0.3.0 instead."
+"""
 
 [[exemptions.gpui-kit-assets]]
-version = "0.13.0"
+version = "1.1.0"
 criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
+notes = """
+reviewer = "ricn"
+reason = "Desktop uses the Kit icon bundle with the standalone GPUI runtime."
+mitigation = "Keep the bundled native assets pinned. Check generated files, asset provenance and peer coverage before expiry."
+expires = 2027-03-20
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "Reviewed build.rs input checks and generation of icon_name.rs and default_assets.rs under OUT_DIR. src/native_assets.rs uses RustEmbed. The macOS release build and launch passed."
+"""
 
 [[exemptions.gpui-macros]]
 version = "0.3.0"
 criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
 
-[[exemptions.gpui-pre-bench-metrics]]
-version = "0.3.16"
-criteria = "safe-to-deploy"
-
-[[exemptions.gpui-pre-derive-refineable]]
-version = "0.3.16"
-criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
-
-[[exemptions.gpui-pre-http-client]]
-version = "0.3.16"
-criteria = "safe-to-deploy"
-
 [[exemptions.gpui-pre-macros]]
 version = "0.3.16"
 criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
-
-[[exemptions.gpui-pre-refineable]]
-version = "0.3.16"
-criteria = "safe-to-deploy"
-
-[[exemptions.gpui-pre-reqwest]]
-version = "0.12.15"
-criteria = "safe-to-deploy"
-
-[[exemptions.gpui-pre-shared-string]]
-version = "0.3.16"
-criteria = "safe-to-deploy"
-
-[[exemptions.gpui-pre-sum-tree]]
-version = "0.3.16"
-criteria = "safe-to-deploy"
-
-[[exemptions.gpui-pre-util]]
-version = "0.3.16"
-criteria = "safe-to-deploy"
 
 [[exemptions.gpui_bench_metrics]]
 version = "0.3.0"
@@ -1685,14 +1723,6 @@ criteria = "safe-to-deploy"
 version = "1.17.0"
 criteria = "safe-to-deploy"
 
-[[exemptions.objc]]
-version = "0.2.7"
-criteria = "safe-to-deploy"
-
-[[exemptions.objc-foundation]]
-version = "0.1.1"
-criteria = "safe-to-deploy"
-
 [[exemptions.objc-sys]]
 version = "0.3.5"
 criteria = "safe-to-deploy"
@@ -1768,15 +1798,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.objc2-user-notifications]]
 version = "0.3.2"
-criteria = "safe-to-deploy"
-
-[[exemptions.objc_exception]]
-version = "0.1.2"
-criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
-
-[[exemptions.objc_id]]
-version = "0.1.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.object]]
@@ -1958,6 +1979,17 @@ criteria = "safe-to-deploy"
 [[exemptions.pollster]]
 version = "0.4.0"
 criteria = "safe-to-deploy"
+
+[[exemptions.pollster]]
+version = "1.0.3"
+criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "The optional gpui-fast engine resolves this executor on non-WebAssembly targets."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "src/lib.rs uses unsafe thread storage and atomic wakeups in block_on. The five native release and test trees omit 1.0.3."
+"""
 
 [[exemptions.polycool]]
 version = "0.4.0"
@@ -2165,6 +2197,17 @@ criteria = "safe-to-deploy"
 version = "1.1.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.reqwest]]
+version = "0.12.28"
+criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "Kit assets resolve this HTTP client for the WebAssembly asset loader."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "src/wasm/client.rs uses browser fetch. Kit gates src/wasm_assets.rs on the wasm target family. All five native release and test trees omit reqwest."
+"""
+
 [[exemptions.resvg]]
 version = "0.49.0"
 criteria = "safe-to-deploy"
@@ -2243,10 +2286,6 @@ notes = "Pre-existing at 2790bf6, review build-time execution, file and network 
 version = "0.8.5"
 criteria = "safe-to-deploy"
 
-[[exemptions.rustls-pemfile]]
-version = "2.2.0"
-criteria = "safe-to-deploy"
-
 [[exemptions.rustls-pki-types]]
 version = "1.16.0"
 criteria = "safe-to-deploy"
@@ -2296,15 +2335,6 @@ criteria = "safe-to-deploy"
 [[exemptions.scopeguard]]
 version = "1.2.0"
 criteria = "safe-to-deploy"
-
-[[exemptions.screencapturekit]]
-version = "0.2.8"
-criteria = "safe-to-deploy"
-
-[[exemptions.screencapturekit-sys]]
-version = "0.2.8"
-criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
 
 [[exemptions.scrypt]]
 version = "0.12.0"
@@ -2567,8 +2597,15 @@ version = "0.31.4"
 criteria = "safe-to-deploy"
 
 [[exemptions.system-configuration]]
-version = "0.6.1"
+version = "0.7.0"
 criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "The all-target graph resolves this proxy binding via the web asset client and hyper-util."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "src/dynamic_store.rs wraps SCDynamicStoreCopyProxies. The Apple Silicon release and test trees omit this binding because Kit enables reqwest only for WebAssembly."
+"""
 
 [[exemptions.system-configuration-sys]]
 version = "0.6.0"
@@ -2577,10 +2614,6 @@ notes = "Pre-existing at 2790bf6, review build-time execution, file and network 
 
 [[exemptions.taffy]]
 version = "0.16.1"
-criteria = "safe-to-deploy"
-
-[[exemptions.tao-core-video-sys]]
-version = "0.2.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.tar]]
@@ -2667,10 +2700,6 @@ criteria = "safe-to-deploy"
 version = "0.26.6"
 criteria = "safe-to-deploy"
 
-[[exemptions.tokio-socks]]
-version = "0.5.3"
-criteria = "safe-to-deploy"
-
 [[exemptions.tokio-util]]
 version = "0.7.20"
 criteria = "safe-to-deploy"
@@ -2714,6 +2743,17 @@ criteria = "safe-to-deploy"
 [[exemptions.tower]]
 version = "0.5.3"
 criteria = "safe-to-deploy"
+
+[[exemptions.tower-http]]
+version = "0.6.11"
+criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "The all-target graph includes redirect middleware through the Kit web asset client."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "reqwest selects follow-redirect outside wasm32. src/follow_redirect/policy/limited.rs bounds redirects. All five native release and test trees omit this client path."
+"""
 
 [[exemptions.tower-layer]]
 version = "0.3.3"
@@ -3054,10 +3094,6 @@ version = "0.3.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.windows-registry]]
-version = "0.4.0"
-criteria = "safe-to-deploy"
-
-[[exemptions.windows-registry]]
 version = "0.6.1"
 criteria = "safe-to-deploy"
 
@@ -3071,10 +3107,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.windows-result]]
 version = "0.4.1"
-criteria = "safe-to-deploy"
-
-[[exemptions.windows-strings]]
-version = "0.3.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.windows-strings]]
@@ -3104,10 +3136,6 @@ notes = "Pre-existing at 2790bf6, review native access, credential lifetime and 
 version = "0.52.6"
 criteria = "safe-to-deploy"
 
-[[exemptions.windows-targets]]
-version = "0.53.5"
-criteria = "safe-to-deploy"
-
 [[exemptions.windows-threading]]
 version = "0.1.0"
 criteria = "safe-to-deploy"
@@ -3125,18 +3153,8 @@ version = "0.52.6"
 criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
 
-[[exemptions.windows_aarch64_gnullvm]]
-version = "0.53.1"
-criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
-
 [[exemptions.windows_aarch64_msvc]]
 version = "0.52.6"
-criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
-
-[[exemptions.windows_aarch64_msvc]]
-version = "0.53.1"
 criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
 
@@ -3145,18 +3163,8 @@ version = "0.52.6"
 criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
 
-[[exemptions.windows_i686_gnu]]
-version = "0.53.1"
-criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
-
 [[exemptions.windows_i686_gnullvm]]
 version = "0.52.6"
-criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
-
-[[exemptions.windows_i686_gnullvm]]
-version = "0.53.1"
 criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
 
@@ -3165,18 +3173,8 @@ version = "0.52.6"
 criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
 
-[[exemptions.windows_i686_msvc]]
-version = "0.53.1"
-criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
-
 [[exemptions.windows_x86_64_gnu]]
 version = "0.52.6"
-criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
-
-[[exemptions.windows_x86_64_gnu]]
-version = "0.53.1"
 criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
 
@@ -3185,18 +3183,8 @@ version = "0.52.6"
 criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
 
-[[exemptions.windows_x86_64_gnullvm]]
-version = "0.53.1"
-criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
-
 [[exemptions.windows_x86_64_msvc]]
 version = "0.52.6"
-criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
-
-[[exemptions.windows_x86_64_msvc]]
-version = "0.53.1"
 criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
 
@@ -3374,10 +3362,6 @@ criteria = "safe-to-deploy"
 version = "0.3.0"
 criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
-
-[[exemptions.zed-scap]]
-version = "0.0.8-zed"
-criteria = "safe-to-deploy"
 
 [[exemptions.zed-scap]]
 version = "0.3.0"

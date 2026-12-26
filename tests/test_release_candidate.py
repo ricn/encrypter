@@ -34,12 +34,15 @@ def package(name, version="1", local=False):
 
 class InventoryTests(unittest.TestCase):
     def setUp(self):
-        packages = [package("mooseoft", local=True), package("rpassword", local=True),
-                    package("real"), package("optional"), package("test-only")]
+        self.setup_client("mooseoft", package("rpassword", local=True), package("real"))
+
+    def setup_client(self, client, *compiled):
+        self.client = client
+        packages = [package(client, local=True), *compiled, package("optional"), package("test-only")]
         self.metadata = {
             "packages": packages,
-            "workspace_members": ["mooseoft"],
-            "resolve": {"root": "mooseoft", "nodes": [
+            "workspace_members": [client],
+            "resolve": {"root": client, "nodes": [
                 {"id": p["id"], "deps": []} for p in packages
             ]},
         }
@@ -47,15 +50,16 @@ class InventoryTests(unittest.TestCase):
             {"pkg": p["id"], "dep_kinds": [{"kind": "dev" if p["id"] == "test-only" else None}]}
             for p in packages[1:]
         ]
-        self.actual = {"mooseoft", "rpassword", "real"}
+        self.actual = {client} | {p["id"] for p in compiled}
         self.embedded = {"packages": [
-            {"name": p["name"], "version": "1", "source": "local" if not p["source"] else "crates.io"}
+            {"name": p["name"], "version": p["version"],
+             "source": "crates.io" if p["source"] else "local"}
             for p in packages[:-1]
         ]}
         self.embedded["packages"][0]["root"] = True
 
     def inventory(self):
-        return rc.check_inventory("mooseoft", self.metadata, self.actual, self.embedded)
+        return rc.check_inventory(self.client, self.metadata, self.actual, self.embedded)
 
     def test_only_compiled_packages_enter_sbom_and_local_patches_are_distinct(self):
         components = {p["name"]: p for p in self.inventory()}
@@ -107,11 +111,20 @@ class InventoryTests(unittest.TestCase):
                 names = {item["name"] for item in rc.desktop_assets({})}
                 self.assertEqual("Mooseoft.ico" in names, platform == "win32")
 
-    def test_desktop_requires_its_own_patch(self):
-        self.metadata["packages"][0]["name"] = "mooseoft-desktop"
-        self.embedded["packages"][0]["name"] = "mooseoft-desktop"
-        with self.assertRaises(ValueError):
-            rc.check_inventory("mooseoft-desktop", self.metadata, self.actual, self.embedded)
+    def test_desktop_inventories_registry_kit_and_gpui_pre_macros_without_a_patch(self):
+        dependencies = [package("gpui", "0.3.0"), package("gpui-pre-macros", "0.3.16"),
+                        package("gpui-kit-assets", "1.1.0")]
+        self.setup_client(rc.DESKTOP, *dependencies)
+        components = {p["name"]: p for p in self.inventory()}
+        self.assertEqual(set(components), self.actual)
+        for p in dependencies:
+            self.assertEqual(components[p["name"]]["purl"], f"pkg:cargo/{p['name']}@{p['version']}")
+
+    def test_desktop_rejects_local_patches_including_the_retired_shim(self):
+        for name in ("gpui-pre", "rpassword"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Unrecognized local package"):
+                self.setup_client(rc.DESKTOP, package(name, local=True))
+                self.inventory()
 
     def test_only_linux_embeds_the_desktop_png(self):
         for platform in ("linux", "darwin", "win32"):
