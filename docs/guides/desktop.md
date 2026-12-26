@@ -42,6 +42,14 @@ To cap temporary storage, open **File options** and enter a whole number in **St
 
 If the entry is invalid or the archive exceeds the cap, Desktop opens **File options** for correction. No sender review or save dialog opens. For a file, raise or clear the limit and check again. If Desktop already read from a pipe, restart the pipeline with a higher or blank limit. You can correct an invalid number or vault passphrase in the same window before Desktop reads the pipe.
 
+## Compare a fingerprint
+
+When you make a paper backup, write down the **Public fingerprint** in order from group 1 through 16. During recovery, compare each group of the **Recovered fingerprint** with your paper before you confirm. Stop if any group differs.
+
+Click a group to mark your place, or press **Tab** to reach the grid and **Enter** to mark the focused group. Use **Left Arrow** and **Right Arrow** to move across rows. Click the marked group again or press **Enter** to clear it. **Copy** copies all 64 digits without group numbers or spaces.
+
+The fingerprint stays the same when you replace a device. To verify a contact, compare the full current **Device code** with the owner. The two grids keep separate highlights.
+
 ## Share with a colleague
 
 ### If you’re receiving a file or folder

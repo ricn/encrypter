@@ -23,10 +23,13 @@ pub struct Enrollment {
 }
 #[cfg(test)]
 impl Enrollment {
+    pub(crate) fn backup_words(&self) -> &bip39::Mnemonic {
+        self.words.as_ref().unwrap()
+    }
+
     pub(crate) fn confirmation_words(&self) -> [String; 2] {
-        let phrase = self.words.as_ref().unwrap();
         self.positions
-            .map(|i| phrase.words().nth(i).unwrap().to_owned())
+            .map(|i| self.backup_words().words().nth(i).unwrap().to_owned())
     }
 }
 
@@ -338,7 +341,7 @@ impl Desktop {
                 return body;
             };
             let words: Vec<_> = words.words().collect();
-            let mut grid = v_flex().gap_1();
+            let mut grid = v_flex().gap_0p5();
             let columns = if w.viewport_size().width < px(740.) {
                 3
             } else {
@@ -361,7 +364,7 @@ impl Desktop {
             }
             let backup = heading(
                 "Write down your recovery words",
-                "Write the fingerprint with the 24 numbered words. Anyone with these words controls the identity and can decrypt its files. Keep the paper private.",
+                "Record all 24 words and the fingerprint. Keep the paper private. Anyone with the words can use your identity and read your files.",
             );
             let next = button("recorded", "I’ve written them down")
                 .primary()
@@ -371,6 +374,7 @@ impl Desktop {
                     cx.notify();
                 }));
             return body
+                .gap_2()
                 .child(backup)
                 .child(
                     section()
@@ -379,7 +383,7 @@ impl Desktop {
                             core::CURRENT_PAPER_VERSION
                         )))
                         .child(grid)
-                        .child(self.fingerprint_value("Public fingerprint", &fingerprint, cx)),
+                        .child(self.fingerprint_reader("Public fingerprint", &fingerprint, w, cx)),
                 )
                 .child(actions().child(self.cancel_setup(cx)).child(next));
         }
@@ -394,7 +398,8 @@ impl Desktop {
                 ));
             }
         } else {
-            form = form.child(self.fingerprint_value("Recovered fingerprint", &fingerprint, cx));
+            form =
+                form.child(self.fingerprint_reader("Recovered fingerprint", &fingerprint, w, cx));
         }
         let (title, help, action) = if create {
             (
@@ -574,7 +579,12 @@ impl Desktop {
                 .child(self.nav_button("skip-first-file", "Skip", Screen::Home, cx).ghost()))
     }
 
-    pub(crate) fn identity_card(&self, profile: &Profile, cx: &Context<Self>) -> Div {
+    pub(crate) fn identity_card(
+        &self,
+        profile: &Profile,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let id = profile.card.fingerprint();
         let storage = if profile.is_vault() {
             "Passphrase vault"
@@ -612,12 +622,13 @@ impl Desktop {
             .rounded_xl()
             .overflow_hidden()
             .child(header)
-            .child(
-                div()
-                    .px_5()
-                    .py_3()
-                    .child(self.public_value("Public fingerprint", id, cx)),
-            )
+            .child(div().px_5().py_3().child(crate::device_code::reader(
+                "Public fingerprint",
+                id,
+                None,
+                w,
+                cx,
+            )))
     }
 
     fn active_identity_panel(
@@ -627,7 +638,7 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let mut card = self
-            .identity_card(profile, cx)
+            .identity_card(profile, w, cx)
             .id("active-identity")
             .test_support()
             .child(crate::device_code::owner_code(profile.card.head(), w, cx))
@@ -725,7 +736,8 @@ impl Desktop {
                 "Retire identity and set up fresh words"
             };
             return body.child(section().child(ink("Replace exposed recovery words"))
-                .child(note(format!("{} · {}", p.card.state().name, grouped(&old))))
+                .child(ink(p.card.state().name.clone()))
+                .child(self.fingerprint_reader("Public fingerprint", &old, w, cx))
                 .child(note("Retire this identity on this computer, then record fresh words. Keep the old profile to decrypt archives. Tell contacts to retire the old fingerprint and verify your new device code. Anyone who kept the old words and ciphertext can still decrypt that copy."))
                 .child(button("confirm-exposure", action).destructive().icon(IconName::TriangleAlert).on_click(cx.listener(move |v, _, w, cx| {
                     let result = v.active_profile().and_then(|p| {

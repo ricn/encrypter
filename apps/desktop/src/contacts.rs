@@ -509,7 +509,7 @@ impl Desktop {
                 let id = person.id.clone();
                 let mut options = section()
                     .child(ink(person.name.clone()))
-                    .child(self.fingerprint_value("Contact fingerprint", &id, cx))
+                    .child(self.fingerprint_reader("Contact fingerprint", &id, w, cx))
                     .child(self.public_value("Selected device code", &head, cx))
                     .child(note("A lost device can be replaced under the same paper identity. If the words were exposed, retire the entire fingerprint and ask for a new identity. Retirement on this computer is permanent."));
                 for (key, label, scope) in [
@@ -592,8 +592,16 @@ impl Desktop {
             })));
             if self.public_details {
                 panel = panel
-                    .child(ink("Fingerprint on the imported card"))
-                    .child(note(grouped(&person.id)));
+                    .child(crate::device_code::reader(
+                        "Contact fingerprint",
+                        &person.id,
+                        None,
+                        w,
+                        cx,
+                    ))
+                    .child(note(
+                        "To verify this contact, ask the owner for the full device code.",
+                    ));
             }
             for (g, h, retired) in person
                 .branches
@@ -708,7 +716,7 @@ impl Desktop {
         };
         let vault = profile.is_vault();
         let code = crate::device_code::owner_code(profile.card.head(), w, cx);
-        let mut card = self.identity_card(profile, cx);
+        let mut card = self.identity_card(profile, w, cx);
         if self.profiles.available.len() > 1 && self.return_to.is_none() {
             card = card.child(actions().px_4().pb_3().child(
                 button("change-receiver", "Choose another identity").on_click(cx.listener(

@@ -67,7 +67,7 @@ impl Desktop {
         let mut body = v_flex().gap_4();
         if self.screen == Screen::IssuePolicy {
             let authority =
-                self.fingerprint_value("Signing authority", profile.card.fingerprint(), cx);
+                self.fingerprint_reader("Signing authority", profile.card.fingerprint(), w, cx);
             let name = &profile.card.state().name;
             let instructions = format!(
                 "Enter the 24 words for the signing authority, {name}. The recovery contact can be someone else."
@@ -136,7 +136,7 @@ impl Desktop {
                     None => status,
                 };
                 status
-                    .child(self.fingerprint_value("Signing authority", &p.issuer, cx))
+                    .child(self.fingerprint_reader("Signing authority", &p.issuer, w, cx))
                     .child(note(format!("Installed revision {}", p.revision)))
             }
             None => v_flex()
@@ -160,6 +160,9 @@ impl Desktop {
                         "{} will be able to decrypt new archives created by this profile.",
                         p.name
                     )))
+                    .when(profile.company_policy().is_none(), |review| {
+                        review.child(self.fingerprint_reader("Signing authority", &p.issuer, w, cx))
+                    })
                     .child(self.fingerprint_value("Recovery identity", &p.recipient, cx))
                     .child(
                         div().child(
