@@ -163,7 +163,7 @@ def policy(base, today, verify_pins, upstream):
             raise ValueError("Both workspaces must pin the same peer snapshots")
         revisions = pins
         expected = ({"mooseoft-fuzz": {"criteria": "safe-to-run"}} if workspace == Path("fuzz") else
-                    {name: {"audit-as-crates-io": False} for name in ("gpui-pre", "rpassword")})
+                    {"rpassword": {"audit-as-crates-io": False}})
         if config.get("policy") != expected:
             raise ValueError(f"{path} changed the trust policy for local crates")
         imports = read_toml(store / "imports.lock")

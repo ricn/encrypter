@@ -92,7 +92,7 @@ def check_inventory(client, metadata, actual, embedded):
     if root not in actual or not actual <= resolved or packages[root]["name"] != client:
         raise ValueError("Compiler output inconsistent with target resolution")
 
-    patches = {"gpui-pre"} if client == DESKTOP else {"rpassword"}
+    patches = set() if client == DESKTOP else {"rpassword"}
     expected = set()
     components = []
     for package_id in sorted(resolved):
