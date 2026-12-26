@@ -1020,6 +1020,7 @@ fn contact_retirement_shows_the_root_and_device_for_the_reused_alias(tcx: &mut T
         assert!(!v.public_details);
     });
     click(cx, "retire-contact");
+    check_reader(cx, "Contact fingerprint", current.card.fingerprint());
     for (field, expected) in [
         ("Contact fingerprint", current.card.fingerprint()),
         ("Selected device code", current.card.head()),
@@ -1045,20 +1046,164 @@ fn contact_retirement_shows_the_root_and_device_for_the_reused_alias(tcx: &mut T
     );
 }
 
+fn check_reader(cx: &mut VisualTestContext, label: &'static str, expected: &str) {
+    cx.update(|w, _| {
+        let copy = gpui_base::test_support::find(w, &[], &label.into()).unwrap();
+        assert_eq!(copy.description(), Some(label));
+        let columns = if w.viewport_size().width < px(980.) {
+            4
+        } else {
+            8
+        };
+        let mut previous: Option<Bounds<Pixels>> = None;
+        for i in 1..=16usize {
+            let group = gpui_base::test_support::find(w, &[], &(label, i).into())
+                .unwrap_or_else(|| panic!("missing {label} group {i}"));
+            let digits = &expected[4 * (i - 1)..4 * i];
+            assert_eq!(
+                group.label().unwrap(),
+                format!("{label} group {i} of 16, {digits}")
+            );
+            assert_eq!(group.checked(), Some(false));
+            let bounds = group.bounds();
+            assert!(bounds.right() <= w.viewport_size().width);
+            if let Some(prev) = previous {
+                if (i - 1).is_multiple_of(columns) {
+                    assert!(bounds.top() >= prev.bottom());
+                } else {
+                    assert_eq!(bounds.top(), prev.top());
+                    assert!(bounds.left() >= prev.right());
+                }
+            }
+            previous = Some(bounds);
+        }
+    });
+}
+
 #[gpui::test]
-fn owner_can_highlight_a_group_and_copy_the_full_device_code(cx: &mut TestAppContext) {
+fn paper_backup_and_recovery_show_the_same_fingerprint(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    let create = |name| {
-        Profile::create(
-            dir.path(),
-            name,
-            &Recovery::derive(&core::new_phrase().unwrap()).unwrap(),
-            Some("fixture vault".into()),
-        )
-        .unwrap()
+    let home = dir.path().join("profiles");
+    let (view, cx) = desk(cx, first_launch(&home));
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::Create, w, cx)));
+    cx.run_until_parked();
+    set_field(&view, cx, "name", "River");
+    click(cx, "setup-next");
+    cx.simulate_resize(size(px(570.), px(440.)));
+    cx.run_until_parked();
+    let words = cx.update(|_, cx| {
+        view.read(cx)
+            .enrollment
+            .as_ref()
+            .unwrap()
+            .backup_words()
+            .clone()
+    });
+    let fingerprint = Recovery::derive(&words).unwrap().fingerprint();
+    let label = "Public fingerprint";
+    check_reader(cx, label, &fingerprint);
+    let last = (label, 16usize);
+    assert!(element_bounds(cx, last).unwrap().bottom() > px(440.));
+    tab_to(cx, label, 16);
+    next_frame(cx);
+    let copy = element_bounds(cx, label).unwrap();
+    assert!(
+        copy.bottom() <= px(440.) && copy.right() <= px(570.),
+        "Copy is offscreen at {copy:?}"
+    );
+    // Scrolling back to the paper words must work while Copy still has focus.
+    cx.simulate_event(gpui::ScrollEvent {
+        position: copy.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(260.))),
+        ..Default::default()
+    });
+    next_frame(cx);
+    assert!(element_bounds(cx, label).unwrap().bottom() > px(440.));
+    cx.simulate_keystrokes("tab");
+    for _ in 1..16 {
+        cx.simulate_keystrokes("right");
+    }
+    next_frame(cx);
+    let bounds = element_bounds(cx, last).unwrap();
+    assert!(bounds.bottom() <= px(440.) && bounds.right() <= px(570.));
+    assert!(bounds.top() >= px(0.));
+    cx.simulate_keystrokes("shift-tab");
+    press_enter(cx);
+    cx.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(fingerprint.as_str())
+        );
+    });
+    cx.simulate_resize(size(px(1010.), px(1050.)));
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::Restore, w, cx)));
+    cx.run_until_parked();
+    set_field(&view, cx, "name", "River");
+    paste_words(&view, cx, 0, &words.to_string());
+    click(cx, "setup-next");
+    check_reader(cx, "Recovered fingerprint", &fingerprint);
+    assert!(!home.exists());
+}
+
+#[gpui::test]
+fn fingerprint_groups_follow_keyboard_focus_and_resize(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = fixture_profile(dir.path(), "Owner");
+    let (view, cx) = desk(cx, first_launch(dir.path()));
+    cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::Identity, w, cx)));
+    cx.simulate_resize(size(px(1010.), px(730.)));
+    cx.run_until_parked();
+    let label = "Public fingerprint";
+    check_reader(cx, label, owner.card.fingerprint());
+    check_reader(cx, "Device code", owner.card.head());
+    tab_to(cx, label, 16);
+    cx.simulate_keystrokes("tab");
+    press_enter(cx);
+    let check_position = |cx: &mut VisualTestContext, i: usize| {
+        next_frame(cx);
+        cx.update(|w, _| {
+            let group = gpui_base::test_support::find(w, &[], &(label, i).into()).unwrap();
+            assert_eq!(group.focused(), Some(true));
+            assert_eq!(group.checked(), Some(true));
+            assert!(group.bounds().top() >= px(0.));
+            assert!(group.bounds().bottom() <= w.viewport_size().height);
+        });
     };
-    let owner = create("Owner");
-    let other = create("Other identity");
+    check_position(cx, 1);
+    cx.simulate_keystrokes("tab");
+    cx.update(|w, _| {
+        let copy = gpui_base::test_support::find(w, &[], &"Device code".into()).unwrap();
+        assert_eq!(copy.focused(), Some(true));
+    });
+    cx.simulate_keystrokes("shift-tab");
+    check_position(cx, 1);
+    for i in 2..=9 {
+        cx.simulate_keystrokes("right");
+        check_position(cx, i);
+    }
+    cx.simulate_resize(size(px(570.), px(440.)));
+    check_position(cx, 9);
+    cx.simulate_keystrokes("left");
+    check_position(cx, 8);
+    for i in 9..=16 {
+        cx.simulate_keystrokes("right");
+        check_position(cx, i);
+    }
+    cx.simulate_keystrokes("tab shift-tab");
+    check_position(cx, 16);
+    press_enter(cx);
+    check_reader(cx, label, owner.card.fingerprint());
+}
+
+#[gpui::test]
+fn fingerprint_and_device_code_have_independent_highlights_and_copy_actions(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = fixture_profile(dir.path(), "Owner");
+    let other = fixture_profile(dir.path(), "Other identity");
     let (view, cx) = desk(
         cx,
         Launch {
@@ -1069,9 +1214,9 @@ fn owner_can_highlight_a_group_and_copy_the_full_device_code(cx: &mut TestAppCon
         },
     );
     cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::Identity, w, cx)));
-    let highlighted = |cx: &mut VisualTestContext, group: usize| {
+    let highlighted = |cx: &mut VisualTestContext, label: &'static str, group: usize| {
         cx.update(|w, _| {
-            gpui_base::test_support::find(w, &[], &("owner-device-group", group).into())
+            gpui_base::test_support::find(w, &[], &(label, group).into())
                 .unwrap()
                 .checked()
                 == Some(true)
@@ -1080,40 +1225,52 @@ fn owner_can_highlight_a_group_and_copy_the_full_device_code(cx: &mut TestAppCon
     for (width, columns) in [(570., 4usize), (1010., 8)] {
         cx.simulate_resize(size(px(width), px(730.)));
         cx.run_until_parked();
-        let first = element_bounds(cx, ("owner-device-group", 1usize)).expect("group 1");
-        let next = element_bounds(cx, ("owner-device-group", columns + 1)).unwrap();
-        let last = element_bounds(cx, ("owner-device-group", 16usize)).unwrap();
+        let first = element_bounds(cx, ("Device code", 1usize)).expect("group 1");
+        let next = element_bounds(cx, ("Device code", columns + 1)).unwrap();
+        let last = element_bounds(cx, ("Device code", 16usize)).unwrap();
         assert_eq!(first.left(), next.left());
         assert!(next.top() >= first.bottom() && last.right() <= px(width));
         if columns == 4 {
-            assert!(!highlighted(cx, 6));
-            click(cx, ("owner-device-group", 6usize));
+            assert!(!highlighted(cx, "Device code", 6));
+            click(cx, ("Device code", 6usize));
         }
         assert!(
-            highlighted(cx, 6),
+            highlighted(cx, "Device code", 6),
             "keep the reading position across resizes"
         );
     }
-    click(cx, ("owner-device-group", 7usize));
-    assert!(!highlighted(cx, 6) && highlighted(cx, 7));
-    click(cx, ("owner-device-group", 7usize));
-    assert!(!highlighted(cx, 7));
-    click(cx, ("owner-device-group", 16usize));
-    click(cx, "Device code");
-    assert!(highlighted(cx, 16));
-    cx.update(|_, cx| {
-        assert_eq!(
-            cx.read_from_clipboard()
-                .and_then(|item| item.text())
-                .as_deref(),
-            Some(owner.card.head())
-        );
-    });
+    click(cx, ("Device code", 7usize));
+    assert!(!highlighted(cx, "Device code", 6) && highlighted(cx, "Device code", 7));
+    click(cx, ("Device code", 7usize));
+    assert!(!highlighted(cx, "Device code", 7));
+    click(cx, ("Device code", 16usize));
+    let label = "Public fingerprint";
+    click(cx, (label, 3usize));
+    assert!(highlighted(cx, label, 3));
+    click(cx, (label, 3usize));
+    assert!(!highlighted(cx, label, 3));
+    click(cx, (label, 4usize));
+    for (field, expected) in [
+        (label, owner.card.fingerprint()),
+        ("Device code", owner.card.head()),
+    ] {
+        click(cx, field);
+        assert!(highlighted(cx, label, 4) && highlighted(cx, "Device code", 16));
+        cx.update(|_, cx| {
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some(expected)
+            );
+        });
+    }
     click(
         cx,
         gpui::SharedString::from(format!("use-{}", other.card.fingerprint())),
     );
-    assert!(!highlighted(cx, 16));
+    assert!(!highlighted(cx, "Device code", 16));
+    check_reader(cx, label, other.card.fingerprint());
 }
 
 #[gpui::test]
@@ -1140,8 +1297,7 @@ fn arrow_keys_move_the_owner_highlight_only_inside_the_code(cx: &mut TestAppCont
         cx.update(|w, _| {
             for i in 1..=16usize {
                 let button =
-                    gpui_base::test_support::find(w, &[], &("owner-device-group", i).into())
-                        .unwrap();
+                    gpui_base::test_support::find(w, &[], &("Device code", i).into()).unwrap();
                 assert_eq!(
                     button.checked(),
                     Some(i == expected),
@@ -1158,7 +1314,7 @@ fn arrow_keys_move_the_owner_highlight_only_inside_the_code(cx: &mut TestAppCont
     for (width, columns) in [(570., 4usize), (1010., 8)] {
         cx.simulate_resize(size(px(width), px(730.)));
         cx.run_until_parked();
-        click(cx, ("owner-device-group", columns));
+        click(cx, ("Device code", columns));
         cx.simulate_keystrokes("right");
         check_position(cx, columns + 1, true);
         cx.simulate_keystrokes("left");
@@ -1173,18 +1329,18 @@ fn arrow_keys_move_the_owner_highlight_only_inside_the_code(cx: &mut TestAppCont
     cx.simulate_keystrokes("shift-tab left left");
     check_position(cx, 6, true);
     // Clearing the mark should leave a single tab stop at the reading position.
-    click(cx, ("owner-device-group", 6usize));
+    click(cx, ("Device code", 6usize));
     cx.simulate_keystrokes("tab shift-tab right");
     check_position(cx, 7, true);
-    click(cx, ("owner-device-group", 1usize));
+    click(cx, ("Device code", 1usize));
     cx.simulate_keystrokes("left");
     check_position(cx, 1, true);
-    click(cx, ("owner-device-group", 16usize));
+    click(cx, ("Device code", 16usize));
     cx.simulate_keystrokes("right");
     check_position(cx, 16, true);
 
-    let first = ("owner-device-group", 1usize);
-    let last_row = ("owner-device-group", 13usize);
+    let first = ("Device code", 1usize);
+    let last_row = ("Device code", 13usize);
     click(cx, first);
     check_position(cx, 1, true);
     cx.simulate_resize(size(px(570.), px(440.)));
@@ -1255,6 +1411,14 @@ fn contact_device_code_supports_typing_correction_and_paste(cx: &mut TestAppCont
         });
         cx.run_until_parked();
     };
+    open_contact(cx);
+    cx.simulate_resize(size(px(1000.), px(1100.)));
+    click(cx, "contact-details");
+    check_reader(cx, "Contact fingerprint", owner.card.fingerprint());
+    click(cx, ("Contact fingerprint", 16usize));
+    click(cx, "verify");
+    assert!(element_bounds(cx, "device-code-empty").is_some());
+    cx.update(|_, cx| assert!(view.read(cx).people.iter().all(|p| !p.usable)));
     open_contact(cx);
     cx.simulate_resize(size(px(570.), px(440.)));
     cx.run_until_parked();
@@ -1409,16 +1573,17 @@ fn receive_uses_the_chosen_identity_and_reveals_the_code(cx: &mut TestAppContext
     set_field(&view, cx, "card-pass", "disposable");
     click(cx, "change-receiver");
     click(cx, format!("choose-{}", work.card.fingerprint()));
+    check_reader(cx, "Public fingerprint", work.card.fingerprint());
     cx.update(|_, cx| {
         let v = view.read(cx);
         assert!(v.value("card-pass", cx).is_empty());
         assert_eq!(v.profile().unwrap().card.head(), work.card.head());
     });
-    click(cx, ("owner-device-group", 1usize));
+    click(cx, ("Device code", 1usize));
     cx.simulate_resize(size(px(570.), px(440.)));
     cx.simulate_keystrokes("right");
     next_frame(cx);
-    let group = element_bounds(cx, ("owner-device-group", 2usize)).unwrap();
+    let group = element_bounds(cx, ("Device code", 2usize)).unwrap();
     assert!(
         group.bottom() <= px(440.) && group.right() <= px(570.),
         "Device code must follow keyboard focus"
@@ -1497,7 +1662,7 @@ fn first_share_checks_both_directions_independently(tcx: &mut TestAppContext) {
     set_field(&view, cx, "card-pass", "temporary test vault");
     click(cx, "export");
     save_to(cx, &card);
-    assert!(element_bounds(cx, ("owner-device-group", 16usize)).is_some());
+    assert!(element_bounds(cx, ("Device code", 16usize)).is_some());
     let recipient = cx.update(|_, cx| {
         let v = view.read(cx);
         assert!(v.value("card-pass", cx).is_empty());
@@ -3088,6 +3253,7 @@ fn policy_status_only_shows_the_locally_verified_recovery_device(tcx: &mut TestA
         });
     };
     tick(cx);
+    check_reader(cx, "Signing authority", &owner.fingerprint());
     check(cx, old.card.head());
     work.import(&card(&new), None).unwrap();
     tick(cx);
@@ -3164,6 +3330,7 @@ fn policy_signing_validates_authority_words_before_saving(tcx: &mut TestAppConte
     cx.simulate_resize(size(px(1000.), px(1000.)));
     cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::IssuePolicy, w, cx)));
     cx.run_until_parked();
+    check_reader(cx, "Signing authority", &owner.fingerprint());
     set_field(&view, cx, "policy-recipient", "Custodian");
     set_field(&view, cx, "revision", "2");
     let incomplete = words.words().take(23).collect::<Vec<_>>().join(" ");
@@ -3309,6 +3476,7 @@ fn offline_company_policy_cross_client_recovery(tcx: &mut TestAppContext) {
         })
     });
     cx.run_until_parked();
+    check_reader(cx, "Signing authority", &company.fingerprint());
     click(cx, "install-policy");
     let project = dir.path().join("Project");
     fs::create_dir(&project).unwrap();
@@ -3406,6 +3574,7 @@ fn protect_for_a_fresh_identity_after_retiring_the_policy_issuer(tcx: &mut TestA
     cx.simulate_resize(size(px(1100.), px(1300.)));
     cx.update(|w, cx| view.update(cx, |v, cx| v.navigate(Screen::Exposed, w, cx)));
     cx.run_until_parked();
+    check_reader(cx, "Public fingerprint", &original.fingerprint());
     click(cx, "confirm-exposure");
     cx.update(|_, cx| {
         let desktop = view.read(cx);
@@ -3499,6 +3668,13 @@ fn finish_identity_setup(view: &Entity<Desktop>, cx: &mut VisualTestContext, hom
             .as_ref()
             .unwrap()
             .confirmation_words()
+    });
+    let recorded = element_bounds(cx, "recorded").unwrap();
+    cx.update(|w, _| {
+        assert!(
+            recorded.bottom() <= w.viewport_size().height,
+            "Backup confirmation at {recorded:?}"
+        )
     });
     click(cx, "recorded");
     set_field(view, cx, "word1", &answers[0]);

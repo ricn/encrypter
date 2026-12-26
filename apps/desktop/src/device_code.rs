@@ -34,15 +34,38 @@ fn group_number(i: usize, invalid: bool, cx: &App) -> Div {
         .text_color(rgb(if invalid { RED } else { MUTED }))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ReadingTarget {
+    Copy,
+    Group(usize),
+}
+
 struct ReadingPosition {
     // Keep a single tab stop even when the owner clears the highlight.
     group: usize,
     highlighted: bool,
+    header: FocusHandle,
     focus: [FocusHandle; GROUPS],
-    revealed: Cell<Option<(usize, Size<Pixels>)>>,
+    revealed: Cell<Option<(ReadingTarget, Size<Pixels>)>>,
 }
 
 impl ReadingPosition {
+    // Reveal once per focus change or resize, so manual scrolling still works.
+    fn reveal_target(&self, w: &Window, cx: &App) -> Option<ReadingTarget> {
+        let focused = if self.focus[self.group].is_focused(w) {
+            Some(ReadingTarget::Group(self.group))
+        } else if self.header.contains_focused(w, cx) {
+            Some(ReadingTarget::Copy)
+        } else {
+            None
+        };
+        let target = focused.map(|control| (control, w.viewport_size()));
+        if self.revealed.replace(target) == target {
+            return None;
+        }
+        focused
+    }
+
     fn focus_group(&mut self, group: usize, w: &mut Window, cx: &mut Context<Self>) {
         self.group = group;
         self.focus[group].focus(w, cx);
@@ -64,29 +87,37 @@ impl ReadingPosition {
     }
 }
 
-/// Use the same positions on both sides of a call. Only the digits go on the clipboard.
 pub(crate) fn owner_code(code: &str, w: &mut Window, cx: &mut Context<Desktop>) -> Div {
-    // Keep the reading position only while this particular device code is on screen.
+    reader("Device code", code, None, w, cx).px_5().pb_3()
+}
+
+/// Display a full public fingerprint or device code without touching verification input.
+pub(crate) fn reader(
+    label: &'static str,
+    code: &str,
+    icon: Option<Div>,
+    w: &mut Window,
+    cx: &mut Context<Desktop>,
+) -> Div {
+    // Each value keeps its own reading position until it changes or leaves the screen.
     let position = w.use_keyed_state(
-        SharedString::from(format!("owner-code-{code}")),
+        SharedString::from(format!("reader-{label}-{code}")),
         cx,
         |_, cx| ReadingPosition {
             group: 0,
             highlighted: false,
+            header: cx.focus_handle(),
             focus: std::array::from_fn(|_| cx.focus_handle()),
             revealed: Cell::default(),
         },
     );
     let state = position.read(cx);
     let current = state.highlighted.then_some(state.group);
-    let mut groups =
-        group_grid(w).on_key_down(w.listener_for(&position, ReadingPosition::on_key_down));
-    // Reveal a keyboard target once, so scrolling by hand can still move it out of view.
-    let target = (state.focus[state.group].is_focused(w) && w.last_input_was_keyboard())
-        .then_some((state.group, w.viewport_size()));
-    if state.revealed.replace(target) != target
-        && let Some((i, _)) = target
-    {
+    let mut groups = group_grid(w)
+        .gap_y_1()
+        .on_key_down(w.listener_for(&position, ReadingPosition::on_key_down));
+    let reveal = state.reveal_target(w, cx);
+    if let Some(ReadingTarget::Group(i)) = reveal {
         groups = groups.on_children_prepainted(move |bounds, w, _| {
             w.request_autoscroll(bounds[i].dilate(px(8.)));
         });
@@ -110,7 +141,7 @@ pub(crate) fn owner_code(code: &str, w: &mut Window, cx: &mut Context<Desktop>) 
                     .child(digits.to_owned()),
             );
         groups = groups.child(
-            Button::new(("owner-device-group", i + 1))
+            Button::new((label, i + 1))
                 .track_focus(&state.focus[i])
                 .tab_stop(i == state.group)
                 .ghost()
@@ -118,7 +149,7 @@ pub(crate) fn owner_code(code: &str, w: &mut Window, cx: &mut Context<Desktop>) 
                 .px_1()
                 .selected(highlighted)
                 .toggled(highlighted)
-                .accessibility_label(format!("Device code group {} of {GROUPS}, {digits}", i + 1))
+                .accessibility_label(format!("{label} group {} of {GROUPS}, {digits}", i + 1))
                 .when(highlighted, |b| b.bg(rgb(PINE)))
                 .focus(|style| crate::controls::focus_outline(style, 0x1b64b0))
                 .child(content)
@@ -129,22 +160,28 @@ pub(crate) fn owner_code(code: &str, w: &mut Window, cx: &mut Context<Desktop>) 
         );
     }
     v_flex()
-        .px_5()
-        .pb_3()
         .gap_1()
+        .when(reveal == Some(ReadingTarget::Copy), |reader| {
+            reader.on_children_prepainted(|bounds, w, _| {
+                w.request_autoscroll(bounds[0].dilate(px(8.)));
+            })
+        })
         .child(
             h_flex()
+                .track_focus(&state.header)
                 .gap_2()
-                .child(ink("Device code").text_sm())
+                .children(icon)
+                .child(ink(label).text_sm())
                 .child(
                     note(match current {
                         Some(i) => format!("Group {} of {GROUPS} · Move with ← →", i + 1),
-                        None => "Click a group to keep your place.".into(),
+                        None => "Click to mark a group.".into(),
                     })
                     .text_xs()
+                    .min_w_0()
                     .flex_1(),
                 )
-                .child(Desktop::copy_public_value("Device code", code, cx)),
+                .child(Desktop::copy_public_value(label, code, cx).tooltip(label)),
         )
         .child(groups)
 }

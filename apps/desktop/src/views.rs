@@ -99,6 +99,15 @@ impl Desktop {
             cx.notify();
         }))
     }
+    pub(crate) fn fingerprint_reader(
+        &self,
+        label: &'static str,
+        fingerprint: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        crate::device_code::reader(label, fingerprint, Some(identicon(fingerprint)), w, cx)
+    }
     pub(crate) fn fingerprint_value(
         &self,
         label: &'static str,
@@ -357,8 +366,14 @@ impl Render for Desktop {
         let scrollable = if matches!(
             self.screen,
             Screen::Identity
+                | Screen::Exposed
                 | Screen::ExportCard
                 | Screen::Verify
+                | Screen::RetireContact
+                | Screen::Backup
+                | Screen::Confirm
+                | Screen::CompanyPolicy
+                | Screen::IssuePolicy
                 | Screen::File(Mode::Open | Mode::Archive)
         ) {
             self.page_with_focus_scroll(page, w, cx).into_any_element()
