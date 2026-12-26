@@ -144,20 +144,26 @@ impl Desktop {
                             .text_xs(),
                     ),
             )
-            .child(Self::copy_public_value(label, value, cx))
+            .child(Self::copy_public_value(label, "Copy", value, cx))
     }
     pub(crate) fn copy_public_value(
         label: &'static str,
+        action: &'static str,
         value: &str,
         cx: &Context<Self>,
     ) -> ActionButton {
         let raw = value.to_owned();
-        button(label, "Copy")
+        button(label, action)
             .ghost()
             .icon(IconName::Copy)
             .on_click(cx.listener(move |v, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(raw.clone()));
-                v.info = Some(format!("{label} copied."));
+                v.info = Some(if label == "Device code" {
+                    "Device code copied. Send it separately over a channel you already trust."
+                        .into()
+                } else {
+                    format!("{label} copied.")
+                });
                 cx.notify();
             }))
     }

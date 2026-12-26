@@ -637,38 +637,27 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let details = button("id-details", "Device record")
+            .ghost()
+            .icon(if self.public_details {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            })
+            .on_click(cx.listener(|v, _, _, cx| {
+                v.public_details = !v.public_details;
+                cx.notify();
+            }));
         let mut card = self
             .identity_card(profile, w, cx)
             .id("active-identity")
             .test_support()
-            .child(crate::device_code::owner_code(profile.card.head(), w, cx))
-            .child(
-                h_flex()
-                    .border_t_1()
-                    .border_color(rgb(LINE))
-                    .px_3()
-                    .py_1()
-                    .child(
-                        button(
-                            "id-details",
-                            if self.public_details {
-                                "Hide device record"
-                            } else {
-                                "Device record"
-                            },
-                        )
-                        .ghost()
-                        .icon(if self.public_details {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .on_click(cx.listener(|v, _, _, cx| {
-                            v.public_details = !v.public_details;
-                            cx.notify();
-                        })),
-                    ),
-            );
+            .child(crate::device_code::owner_code(
+                profile.card.head(),
+                Some(details),
+                w,
+                cx,
+            ));
         if self.public_details {
             let state = profile.card.state();
             let details = v_flex()

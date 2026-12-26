@@ -25,6 +25,7 @@ pub struct Person {
     pub status: core::ContactStatus,
     pub usable: bool,
     pub conflict: bool,
+    pub previously_confirmed: bool,
     pub selected_head: Option<String>,
     pub retired: bool,
     pub branches: Vec<(String, String, bool)>,
@@ -153,6 +154,7 @@ impl Person {
                 status,
                 usable,
                 conflict: c.conflicted(),
+                previously_confirmed: c.last_confirmation().is_some(),
                 selected_head: c.selected_head().map(str::to_owned),
                 retired: c.retired(),
                 branches: c
@@ -498,9 +500,19 @@ impl Desktop {
                 .iter()
                 .find(|p| Some(&p.id) == self.selected_person.as_ref())
             else {
+                self.device_code = None;
                 return body
                     .child(section().child(ink("This contact is no longer in the address book.")));
             };
+            if person.retired
+                || self.screen == Screen::RetireContact
+                || self
+                    .device_code
+                    .as_ref()
+                    .is_some_and(|entry| entry.contact != person.id)
+            {
+                self.device_code = None;
+            }
             if self.screen == Screen::RetireContact {
                 body = body.child(heading(title, help));
                 let Some(head) = person.selected_head.clone() else {
@@ -554,6 +566,10 @@ impl Desktop {
                 )));
             }
             let conflict = person.conflict;
+            let comparing = self
+                .device_code
+                .as_ref()
+                .is_some_and(|entry| entry.comparing());
             let person_header = h_flex()
                 .gap_3()
                 .px_5()
@@ -585,12 +601,14 @@ impl Desktop {
                 v.public_details = !v.public_details;
                 cx.notify();
             }));
-            panel = panel.child(h_flex().child(details.icon(if self.public_details {
-                IconName::ChevronUp
-            } else {
-                IconName::ChevronDown
-            })));
-            if self.public_details {
+            panel = panel.when(!comparing, |p| {
+                p.child(h_flex().child(details.icon(if self.public_details {
+                    IconName::ChevronUp
+                } else {
+                    IconName::ChevronDown
+                })))
+            });
+            if self.public_details && !comparing {
                 panel = panel
                     .child(crate::device_code::reader(
                         "Contact fingerprint",
@@ -606,7 +624,7 @@ impl Desktop {
             for (g, h, retired) in person
                 .branches
                 .iter()
-                .filter(|_| self.public_details || conflict)
+                .filter(|_| !comparing && (self.public_details || conflict))
             {
                 panel = panel.child(note(format!(
                     "Recovery generation · {}\nDevice code · {}{}",
@@ -664,7 +682,7 @@ impl Desktop {
             let can_retire = person.selected_head.is_some();
             let entry = self
                 .device_code
-                .get_or_insert_with(|| crate::device_code::DeviceCode::new(w, cx));
+                .get_or_insert_with(|| crate::device_code::DeviceCode::new(&person.id, w, cx));
             let verification = entry.form(person, w, cx);
             return body
                 .child(sheet().child(person_header).child(panel))
@@ -715,7 +733,7 @@ impl Desktop {
             return body.child(self.require_identity(cx));
         };
         let vault = profile.is_vault();
-        let code = crate::device_code::owner_code(profile.card.head(), w, cx);
+        let code = crate::device_code::owner_code(profile.card.head(), None, w, cx);
         let mut card = self.identity_card(profile, w, cx);
         if self.profiles.available.len() > 1 && self.return_to.is_none() {
             card = card.child(actions().px_4().pb_3().child(
