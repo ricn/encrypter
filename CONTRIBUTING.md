@@ -105,9 +105,21 @@ The Ubuntu analysis can skip macro expansion in Windows-only modules and inactiv
 
 CodeQL uses a separate Cargo target directory for build scripts and procedural macros. Its bundled extractor can select a different Rust version from the project's, so cleanup uses the Cargo version recorded in that directory. Only a successful push to `main` can save a missing entry, and only after removing the workspace, the local `rpassword` patch and the fuzz package. If cleanup fails, the scan still counts and the save is skipped. Every scan builds a fresh CodeQL database and runs the queries.
 
-1. Compare a cache miss on `main` with repeat runs on the same commit after **Save Rust extractor dependencies** succeeds. Check for an exact hit and a skipped save. Record archive size, restore, cleanup and save time, **Extracting rust** duration, total job time and time until all checks finish. Repeat across commits and compare PRs separately from pushes.
-2. Compare extraction counts, macro warnings and findings for identical source. Check extraction of the local `rpassword` patch. Keep the cache only if repeat runs consistently save time including transfers without reducing coverage.
-3. On a source-only PR, verify a hit, fresh analysis of the edit and skipped cleanup and save steps. A change to a manifest, lockfile, toolchain, CodeQL version or the Security workflow should cause a miss.
+On 24 December 2026, two attempts of the [Security workflow on `main` at `cceb6b0`](https://github.com/ricn/encrypter/actions/runs/51629154375) used CodeQL 2.27.7 and a 388 MiB cache. Both scanned all 88 Rust files, including the two compatibility patches present at the time. Each reported 84 files extracted without errors and four with errors. All 40 queries ran and the findings matched.
+
+| Attempt | Restore | LoadManifest | Extraction | Queries | Save | Rust job | All checks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Cold](https://github.com/ricn/encrypter/actions/runs/51629154375/job/159583864170) | 0s | 73s | 5m 15s | 4m 38s | 6s | 12m 41s | 12m 48s |
+| [Warm](https://github.com/ricn/encrypter/actions/runs/51629154375/job/159590890835) | 8s | 13s | 4m 09s | 4m 07s | Skipped | 10m 43s | 11m 01s |
+
+`LoadManifest` is part of **Extracting rust**. Extraction plus cache transfers fell by 64 seconds. Job totals include cleanup. **All checks** measures elapsed time from the Security workflow start to the last check finishing across workflows.
+
+The cache speeds up Cargo work, but other stages can take longer. On [PR #193](https://github.com/ricn/encrypter/actions/runs/51996058714/job/160765078684), loading manifests took 54s cold and 10s warm, plus 4s to restore the cache. On the [rerun](https://github.com/ricn/encrypter/actions/runs/51996058714/job/160809023479), queries took 85s longer and the whole job took 1m 48s longer.
+
+1. Find a miss on `main` where **Save Rust extractor dependencies** succeeded. Rerun the same commit. Check for an exact hit, record the archive size and verify that cleanup and saving were skipped. Repeat across commits and compare PRs separately from pushes.
+2. Time **Extracting rust** and **Running queries for rust** separately in the analysis log. Record `total duration (LoadManifest)` to track the stage that uses Cargo. Include restore, cleanup and save time when deciding whether to keep the cache.
+3. For identical Rust source, compare extraction counts, macro warning locations, skipped expansions and the queries run. Check the local `rpassword` manifest. Compare findings on full scans of `main`. After a PR merges, a rerun can report zero diff ranges even on the same commit. Keep the cache only if repeat runs consistently save time without reducing coverage.
+4. On a source-only PR, verify a hit, fresh analysis of the edit and skipped cleanup and save steps. A change to a manifest, lockfile, toolchain, CodeQL version or the Security workflow should cause a miss.
 
 #### Review CodeQL results for workflows
 
