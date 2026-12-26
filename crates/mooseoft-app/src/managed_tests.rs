@@ -236,7 +236,10 @@ fn provision_before_sign_in_and_renew_without_employee_interaction() -> Result<(
     let info = status(Some(&employee));
     assert!(info.last_update_failed && info.ready);
     assert_eq!(info.exit_code(), 7);
-    assert!(info.json()?.contains("Test Org"));
+    let report: serde_json::Value = serde_json::from_str(&info.json()?)?;
+    assert_eq!(report["organization"], "Test Org");
+    assert_eq!(report["profile"], alice.fingerprint());
+    assert!(status(None).profile.is_none());
     at(80);
     assert_eq!(status(None).exit_code(), 6);
     assert!(
