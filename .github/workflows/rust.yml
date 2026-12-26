@@ -101,7 +101,7 @@ jobs:
       - name: Verify administrator provisioning in the native machine store
         run: python3 -B tests/managed_installation.py
       # Cargo 1.100 keeps compiled crates in each profile's build directory.
-      # The two local compatibility patches are outside the workspace.
+      # The local rpassword patch is outside the workspace.
       - &clean-cargo
         name: Remove local crates before caching
         if: &save-miss >-
@@ -109,8 +109,8 @@ jobs:
           steps.cargo-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          cargo clean --frozen --workspace -p gpui-pre -p rpassword
-          cargo clean --frozen --release --workspace -p gpui-pre -p rpassword
+          cargo clean --frozen --workspace -p rpassword
+          cargo clean --frozen --release --workspace -p rpassword
       - &save-cargo
         name: Save Cargo dependencies
         if: *save-miss

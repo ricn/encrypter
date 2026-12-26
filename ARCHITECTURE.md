@@ -13,7 +13,7 @@ Mooseoft Encrypter has two front ends for the same offline file workflows. A CLI
 | [mooseoft-file](crates/mooseoft-file/src/lib.rs) | Frames and verifies signed files and collections, encrypts and decrypts envelopes and validates archive entries. |
 | [mooseoft-platform](crates/mooseoft-platform/src/lib.rs) | Locates and locks the profile directory, accesses platform credential stores, seals portable vaults, creates temporary files and publishes completed files or directories under new names. |
 
-The workspace also carries two compatibility patches. One guards secret prompts on the controlling terminal, and one lets GPUI Kit use the same GPUI as the desktop app. The root manifest records when each patch can be removed. [Terminal patch](compat/rpassword/README.md) · [GPUI shim](compat/gpui-pre/src/lib.rs) · [Workspace manifest](Cargo.toml)
+Desktop and GPUI Kit share the standalone GPUI runtime directly. The workspace carries one [local rpassword patch](compat/rpassword/README.md) to guard CLI secret prompts on the controlling terminal. The [workspace manifest](Cargo.toml) records when it can be removed.
 
 ## Identity and local state
 

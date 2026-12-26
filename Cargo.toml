@@ -1,7 +1,7 @@
 [workspace]
 members = ["crates/*", "apps/cli", "apps/desktop"]
-# Keep patches standalone so tools can also load their manifests individually.
-exclude = ["compat/gpui-pre", "compat/rpassword"]
+# Keep the patch standalone so tools can also load its manifest individually.
+exclude = ["compat/rpassword"]
 default-members = ["apps/cli"]
 resolver = "3"
 
@@ -9,9 +9,6 @@ resolver = "3"
 # rpassword 7.5.5 displays the prompt before disabling terminal echo. Keep the
 # prompt inside the backend's guarded read until upstream includes this fix.
 rpassword = { path = "compat/rpassword" }
-# GPUI Kit 0.13 pins gpui-pre. Forward that import to the same standalone
-# GPUI used by the desktop app until Kit supports it directly.
-gpui-pre = { path = "compat/gpui-pre" }
 
 [workspace.package]
 version = "0.1.6"
