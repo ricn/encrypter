@@ -91,6 +91,8 @@ jobs:
             ${{ runner.temp }}/codeql-cargo/debug/.fingerprint
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         id: analyze
+        with:
+          upload-database: ${{ github.event_name == 'schedule' && github.event.schedule == '27 5 * * 1' }}
         env:
           CODEQL_EXTRACTOR_RUST_OPTION_CARGO_TARGET_DIR: &codeql-target ${{ runner.temp }}/codeql-cargo
       - name: Report Rust extraction counts

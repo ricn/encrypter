@@ -101,6 +101,17 @@ Open the [Security workflow](.github/workflows/security.yml) run summary and com
 
 The Ubuntu analysis can skip macro expansion in Windows-only modules and inactive branches. Check the native Windows build and publication tests, the desktop GPUI tests for controls and actions, and the offline profile tests for platform-specific credential records. A successful scan does not establish that every input is modeled. Keep explicit tests for untrusted archive and contact files, redirected stdin and stdout, CLI paths and arguments, and the review decision in both clients. [CodeQL threat models](https://docs.github.com/en/code-security/reference/code-scanning/workflow-configuration-options#extending-codeql-coverage-with-threat-models)
 
+#### Verify the downloadable Rust database
+
+Every Rust CodeQL run extracts the checked-out revision, runs `security-extended` and publishes SARIF results. Only the Monday 05:27 UTC schedule uploads the separate Rust database for remote queries. That database can trail `main` by a week, or longer if a refresh fails. The other scheduled runs check RustSec advisories only.
+
+1. On a PR and a push to `main`, check **CodeQL (Rust)** for extraction counts and `Analysis upload status is complete`. The analyze step should show `upload-database: false` and no `codeql database bundle` command.
+2. On the [Monday run](https://github.com/ricn/encrypter/actions/workflows/security.yml?query=event%3Aschedule), check for `upload-database: true` and the bundle command. Compare the database's `commit_oid` with that run's commit and check that `created_at` falls within the run. A successful scan alone does not confirm the refresh.
+
+```sh
+gh api repos/ricn/encrypter/code-scanning/codeql/databases/rust --jq '{commit_oid, created_at}'
+```
+
 #### Verify the Rust extractor cache
 
 CodeQL uses a separate Cargo target directory for build scripts and procedural macros. Its bundled extractor can select a different Rust version from the project's, so cleanup uses the Cargo version recorded in that directory. Only a successful push to `main` can save a missing entry, and only after removing the workspace, the local `rpassword` patch and the fuzz package. If cleanup fails, the scan still counts and the save is skipped. Every scan builds a fresh CodeQL database and runs the queries.
