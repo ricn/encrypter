@@ -78,9 +78,22 @@ For changes to signed records, encrypted streams or recovery derivation, also ru
 
 The [Rust workflow](.github/workflows/rust.yml) restores Cargo's registry index, downloaded crates and compiled dependencies. Only a successful push to `main` saves a missing entry. Before saving, Cargo removes the workspace and the local `rpassword` patch from the debug and release builds. Keep the patch list in sync with `[patch.crates-io]`. Release jobs never use this cache.
 
-1. Find a successful `main` run where **Restore Cargo dependencies** reports a miss. Re-run the same workflow on the same commit after the save finishes. Check for an exact hit and a skipped save. Compare each OS separately. Repeat on macOS only once routine CI resumes under [#143](https://github.com/ricn/encrypter/issues/143).
-2. Record the cache size and the restore, build, test, cleanup and save durations. Report each job's total time and the time until all checks finish separately. Include cache overhead when comparing with an uncached run. Check that the tests run again and that Linux generates fresh coverage.
-3. On a Desktop source-only PR, verify that Cargo recompiles `mooseoft-desktop` and reuses `gpui-base`, `gpui-component` and `gpui-kit-assets` in the build and tests. Changing `Cargo.lock`, the pinned toolchain, a workspace manifest or the workflow's build flags should change the key. PRs must skip cleanup and saving even on a miss.
+On 24 December 2026, the [Rust workflow at `b7f0d32`](https://github.com/ricn/encrypter/actions/runs/51610033566) took 24m 57s with an empty cache and 11m 33s on the same commit with a warm cache. These Rust 1.100.0 job times include cache transfers and cleanup.
+
+| Runner | Archive | Cold save | Warm restore | Cold job | Warm job | Time saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linux x64 | 1,168 MiB | 14s | 20s | [18m 13s](https://github.com/ricn/encrypter/actions/runs/51610033566/job/159519771839) | [7m 48s](https://github.com/ricn/encrypter/actions/runs/51610033566/job/159534213480) | 10m 25s |
+| Windows x64 | 1,018 MiB | 18s | 25s | [24m 54s](https://github.com/ricn/encrypter/actions/runs/51610033566/job/159519772130) | [11m 26s](https://github.com/ricn/encrypter/actions/runs/51610033566/job/159534213903) | 13m 28s |
+
+To repeat the comparison, use the same commit and runner architecture for both attempts.
+
+1. Find a successful push to `main` where **Restore Cargo dependencies** reports a miss. Record the key from **Save Cargo dependencies** and download the Linux coverage report before rerunning. The first artifact may be unavailable after a rerun.
+2. Rerun the Rust workflow and confirm an exact hit on the saved key. GitHub should skip cleanup and saving. Check that both attempts run the tests. On Linux, confirm CLI/Desktop exchange with `MOOSEOFT_TEST_CLI` and compare the two coverage reports.
+3. Read the archive size from the restore log. Use `gh run view RUN_ID --attempt N --json jobs` for each attempt's job and step timestamps. Include restore, build, test, cleanup and save times in the comparison. Report the time until all checks finish separately because jobs run in parallel.
+
+On a PR that [changes Desktop without changing dependencies](https://github.com/ricn/encrypter/pull/192), look for `Compiling mooseoft-desktop` and a test that exercises the edit. Check that Cargo reuses `gpui-base`, `gpui-component` and `gpui-kit-assets` in the build and tests. Changing `Cargo.lock`, the [pinned toolchain](https://github.com/ricn/encrypter/pull/194), a workspace manifest or the workflow's build flags should change the key. PRs must skip cleanup and saving even on a miss.
+
+While [routine macOS CI is paused](https://github.com/ricn/encrypter/issues/143), verify that `workspace (macos-latest)` is skipped with zero steps on both PRs and pushes to `main`. Once it resumes, repeat the comparison on the first `main` miss for that runner. Confirm that both attempts run the [Mac workspace checks](tests/check-macos-workspace.sh), including CLI/Desktop exchange and Keychain recovery. Keep cache steps in the Rust workflow so releases continue to run the shared script without the cache.
 
 ### Check CodeQL extraction
 
