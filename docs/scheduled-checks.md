@@ -1,6 +1,6 @@
 # Scheduled security checks
 
-The repository maintainer reviews failures and overdue checks. All times are UTC. Check the latest **scheduled** run and the named job on `main`. A successful manual run can confirm a fix while the schedule remains broken.
+The repository maintainer reviews failures and overdue checks on `main`. All times are UTC.
 
 | Job | Expected schedule | Run history and manual dispatch |
 | --- | --- | --- |
@@ -13,7 +13,9 @@ The repository maintainer reviews failures and overdue checks. All times are UTC
 
 After Monday's CodeQL run, [verify the downloadable Rust database](../CONTRIBUTING.md#verify-the-downloadable-rust-database). The monitor checks job status and timing, so it can miss a failed database upload.
 
-The [monitor](../tests/scheduled_health.py) checks the latest non-skipped scheduled attempt of each job. Failure or cancellation fails the monitor. A job that has no run within its usual interval plus 24 hours is overdue. After a cron change, the new interval starts at the merge on `main` if the last run succeeded or no run exists yet. Failures and cancellations still count immediately. A run still pending after two hours also counts as overdue. If all Actions schedules stop, the monitor cannot alert. Check its own history weekly or run the command below independently from a full checkout of current `main`.
+The [monitor](../tests/scheduled_health.py) checks the latest non-skipped scheduled attempt of each job. A failure or cancellation triggers an alert. To clear it before the next scheduled run, dispatch the same workflow on `main` after the failed job finishes. Both the workflow and the named job must succeed. The next monitor run reports `ok` with the manual run's revision and link. Pull requests and pushes do not count.
+
+Only scheduled runs count toward the deadline. A job is overdue after its usual interval plus 24 hours, or after two hours pending. A manual success cannot extend that deadline. After a cron change, the new interval starts at the merge on `main` if the last scheduled run succeeded or no run exists yet. If all Actions schedules stop, the monitor cannot alert. Check its own history weekly or run the command below independently from a full checkout of current `main`.
 
 ```sh
 python3 -B tests/test_scheduled_health.py
@@ -26,6 +28,6 @@ The live command needs an authenticated GitHub CLI with read access to Actions. 
 
 1. In [personal notifications](https://github.com/settings/notifications), enable web or email delivery for Actions failures. [Scheduled run notifications](https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs) go to the scheduling account. Confirm ownership again after changing a cron expression or re-enabling a workflow.
 2. On `main`, manually run **Scheduled check health** as the responsible maintainer with **Fail this manual run** selected. Confirm the intentional failure reaches the private inbox. Run again with the box cleared and confirm recovery. Manual dispatch tests delivery to the dispatcher. Verify the scheduled actor separately.
-3. For an incident, open the affected job privately. Re-run failed jobs on the original schedule to update the result, or dispatch the corrected workflow on `main` and confirm its next scheduled run. Share only the job name, revision and run link. Follow [private reporting](../SECURITY.md#reporting-a-vulnerability).
+3. For an incident, open the affected job privately. Re-run failed jobs on the original schedule or dispatch the corrected workflow on `main`. Once it passes, run **Scheduled check health** on `main` with the box cleared for an immediate check. Confirm the next scheduled run too. Share only the job name, revision and run link. Follow [private reporting](../SECURITY.md#reporting-a-vulnerability).
 
 Keep the monitor and scheduled tests out of required PR checks. After a rename, update the workflow path, job name, selection logic, interval and links here. Rerun the offline tests and confirm a scheduled result is recognized.
