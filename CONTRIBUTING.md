@@ -76,7 +76,7 @@ For changes to signed records, encrypted streams or recovery derivation, also ru
 
 ### Check the CI dependency cache
 
-The [Rust workflow](.github/workflows/rust.yml) restores Cargo's registry index, downloaded crates and compiled dependencies. Only a successful push to `main` saves a missing entry. Before saving, Cargo removes the workspace and the local `rpassword` patch from the debug and release builds. Keep the patch list in sync with `[patch.crates-io]`. Release jobs never use this cache.
+The [Rust workflow](.github/workflows/rust.yml) restores Cargo's registry index, downloaded crates and compiled dependencies. Only a successful push to `main` saves a missing entry. Before saving, Cargo removes the workspace and the local `rpassword` and `zbus` patches from the debug and release builds. Keep the patch list in sync with `[patch.crates-io]`. Release jobs never use this cache.
 
 On 24 December 2026, the [Rust workflow at `b7f0d32`](https://github.com/ricn/encrypter/actions/runs/51610033566) took 24m 57s with an empty cache and 11m 33s on the same commit with a warm cache. These Rust 1.100.0 job times include cache transfers and cleanup.
 
@@ -97,7 +97,7 @@ While [routine macOS CI is paused](https://github.com/ricn/encrypter/issues/143)
 
 ### Check CodeQL extraction
 
-Open the [Security workflow](.github/workflows/security.yml) run summary and compare the Rust file counts with the previous run. For partial extraction, check the CodeQL analysis log for the affected manifest, macro or target. CI verifies that the workspace resolves `rpassword` to `compat/rpassword` and loads its manifest independently, as the extractor does.
+Open the [Security workflow](.github/workflows/security.yml) run summary and compare the Rust file counts with the previous run. For partial extraction, check the CodeQL analysis log for the affected manifest, macro or target. CI verifies that the workspace resolves the local `rpassword` and `zbus` patches and loads their manifests independently, as the extractor does.
 
 The Ubuntu analysis can skip macro expansion in Windows-only modules and inactive branches. Check the native Windows build and publication tests, the desktop GPUI tests for controls and actions, and the offline profile tests for platform-specific credential records. A successful scan does not establish that every input is modeled. Keep explicit tests for untrusted archive and contact files, redirected stdin and stdout, CLI paths and arguments, and the review decision in both clients. [CodeQL threat models](https://docs.github.com/en/code-security/reference/code-scanning/workflow-configuration-options#extending-codeql-coverage-with-threat-models)
 
@@ -114,7 +114,7 @@ gh api repos/ricn/encrypter/code-scanning/codeql/databases/rust --jq '{commit_oi
 
 #### Verify the Rust extractor cache
 
-CodeQL uses a separate Cargo target directory for build scripts and procedural macros. Its bundled extractor can select a different Rust version from the project's, so cleanup uses the Cargo version recorded in that directory. Only a successful push to `main` can save a missing entry, and only after removing the workspace, the local `rpassword` patch and the fuzz package. If cleanup fails, the scan still counts and the save is skipped. Every scan builds a fresh CodeQL database and runs the queries.
+CodeQL uses a separate Cargo target directory for build scripts and procedural macros. Its bundled extractor can select a different Rust version from the project's, so cleanup uses the Cargo version recorded in that directory. Only a successful push to `main` can save a missing entry, and only after removing the workspace, the local `rpassword` and `zbus` patches and the fuzz package. If cleanup fails, the scan still counts and the save is skipped. Every scan builds a fresh CodeQL database and runs the queries.
 
 On 24 December 2026, two attempts of the [Security workflow on `main` at `cceb6b0`](https://github.com/ricn/encrypter/actions/runs/51629154375) used CodeQL 2.27.7 and a 388 MiB cache. Both scanned all 88 Rust files, including the two compatibility patches present at the time. Each reported 84 files extracted without errors and four with errors. All 40 queries ran and the findings matched.
 
@@ -129,7 +129,7 @@ The cache speeds up Cargo work, but other stages can take longer. On [PR #193](h
 
 1. Find a miss on `main` where **Save Rust extractor dependencies** succeeded. Rerun the same commit. Check for an exact hit, record the archive size and verify that cleanup and saving were skipped. Repeat across commits and compare PRs separately from pushes.
 2. Time **Extracting rust** and **Running queries for rust** separately in the analysis log. Record `total duration (LoadManifest)` to track the stage that uses Cargo. Include restore, cleanup and save time when deciding whether to keep the cache.
-3. For identical Rust source, compare extraction counts, macro warning locations, skipped expansions and the queries run. Check the local `rpassword` manifest. Compare findings on full scans of `main`. After a PR merges, a rerun can report zero diff ranges even on the same commit. Keep the cache only if repeat runs consistently save time without reducing coverage.
+3. For identical Rust source, compare extraction counts, macro warning locations, skipped expansions and the queries run. Check both local patch manifests. Compare findings on full scans of `main`. After a PR merges, a rerun can report zero diff ranges even on the same commit. Keep the cache only if repeat runs consistently save time without reducing coverage.
 4. On a source-only PR, verify a hit, fresh analysis of the edit and skipped cleanup and save steps. A change to a manifest, lockfile, toolchain, CodeQL version or the Security workflow should cause a miss.
 
 #### Review CodeQL results for workflows
@@ -148,7 +148,7 @@ When changing a dependency or the lockfile, run the following command from the r
 cargo deny --workspace --locked check advisories sources --warn unmaintained
 ```
 
-The [dependency policy](deny.toml) checks direct and transitive dependencies for vulnerabilities, unsoundness and maintenance notices. Only maintenance notices are downgraded to warnings. Yanked releases and unapproved registries or Git sources fail the check. The sole approved registry is crates.io. Review the local patch separately in [Cargo.toml](Cargo.toml) and [compat/rpassword](compat/rpassword).
+The [dependency policy](deny.toml) checks direct and transitive dependencies for vulnerabilities, unsoundness and maintenance notices. Only maintenance notices are downgraded to warnings. Yanked releases and unapproved registries or Git sources fail the check. The sole approved registry is crates.io. Review the [local patches](Cargo.toml) separately in [compat/rpassword](compat/rpassword) and [compat/zbus](compat/zbus).
 
 When upgrading the scanner, run the command once to populate the cache. Then add `--offline` before `check` for both versions and compare the RustSec IDs using the same lockfile and cached advisory database.
 
@@ -168,7 +168,7 @@ For Cargo version updates, review `hkdf` with `sha2` and `cap-std` with `cap-fs-
 
 Grouping only covers eligible updates. If a companion release is still in cooldown or the workspaces require different versions, check for a missing companion update and resolve both lockfiles before merging.
 
-- Compare both lockfiles and the affected manifests. Check transitive changes and enabled features with `cargo tree --locked --workspace -e features` or `cargo tree --locked --manifest-path fuzz/Cargo.toml -e features`. Review provider changes individually and rerun the independent archive exchange. Check that the root graph resolves `rpassword` to `compat/rpassword`. For GPUI Kit updates, use `cargo tree --locked -p mooseoft-desktop -i gpui` to verify that Desktop and Kit share one standalone runtime. Kit's `gpui-pre` feature selects `gpui`. The registry crate `gpui-pre-macros` is a separate procedural macro.
+- Compare both lockfiles and the affected manifests. Check transitive changes and enabled features with `cargo tree --locked --workspace -e features` or `cargo tree --locked --manifest-path fuzz/Cargo.toml -e features`. Review provider changes individually and rerun the independent archive exchange. Check that the root graph resolves `rpassword` and `zbus` 5 to their respective directories under `compat/`. For GPUI Kit updates, use `cargo tree --locked -p mooseoft-desktop -i gpui` to verify that Desktop and Kit share one standalone runtime. Kit's `gpui-pre` feature selects `gpui`. The registry crate `gpui-pre-macros` is a separate procedural macro.
 - For actions, confirm the full commit hash belongs to the intended upstream release and update its version comment. Review changes to permissions and inputs. Manually check tools pinned in shell commands or installer inputs, including cargo-deny, cargo-llvm-cov, cargo-fuzz and the nightly toolchain. For [Gitleaks](.github/workflows/secret-scan.yml), match the Linux x64 archive to the upstream release digest and change the URL and SHA-256 together. Rerun the synthetic checks below.
 - After this configuration reaches `main`, check both ecosystems in GitHub's Dependabot update logs. On a real update PR, confirm every required check runs with the restricted token. Keep the `pull_request` trigger and investigate failures without granting write access to untrusted code.
 

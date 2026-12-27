@@ -2,6 +2,7 @@
 
 import argparse
 from datetime import date, datetime, timedelta, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -107,6 +108,26 @@ def artifact(pkg):
     return pkg["name"], pkg["version"], pkg.get("checksum")
 
 
+def bind_zbus_patch(lock, packages, root):
+    """Cargo omits checksums for path dependencies. Check the actual patch on every review."""
+    for pkg in lock["package"]:
+        if pkg["name"] != "zbus" or "source" in pkg:
+            continue
+        directory = root / "compat/zbus"
+        manifests = [Path(p["manifest_path"]) for p in packages
+                     if p["name"] == "zbus" and p["version"] == pkg["version"] and p["source"] is None]
+        if manifests != [directory / "Cargo.toml"] or directory.is_symlink():
+            raise ValueError("Expected the local zbus package at compat/zbus")
+        digest = hashlib.sha256()
+        for path in sorted(directory.rglob("*")):
+            if path.is_symlink():
+                raise ValueError("Unexpected symlink in compat/zbus")
+            if path.is_file():
+                digest.update(path.relative_to(directory).as_posix().encode() + b"\0")
+                digest.update(hashlib.sha256(path.read_bytes()).digest())
+        pkg["checksum"] = digest.hexdigest()
+
+
 def critical_uses(lock):
     # Cargo can resolve multiple versions of a crate. A first-party edge
     # can move to an existing version without adding a package to the lock.
@@ -178,10 +199,12 @@ def policy(base, today, verify_pins, upstream):
             ["cargo", "metadata", "--locked", "--format-version", "1", "--all-features"],
             cwd=workspace,
         )
-        tools = build_tools(json.loads(metadata)["packages"])
+        packages = json.loads(metadata)["packages"]
+        tools = build_tools(packages)
         issues = check_exemptions(previous, current, today, tools)
         lockfile = workspace / "Cargo.lock"
         lock = read_toml(lockfile)
+        bind_zbus_patch(lock, packages, workspace.resolve())
         names.update(pkg["name"] for pkg in lock["package"])
         issues.extend(check_critical(read_toml(lockfile, base), lock, records, today))
         errors.extend(f"{workspace}: {issue}" for issue in issues)

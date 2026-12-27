@@ -2,6 +2,7 @@
 import copy
 from datetime import date
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import tomllib
 import unittest
 from unittest.mock import patch
@@ -106,6 +107,41 @@ class Exemptions(unittest.TestCase):
 
 
 class CriticalReviews(unittest.TestCase):
+    def test_local_zbus_review_is_bound_to_the_resolved_source(self):
+        with TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            crate = root / "compat/zbus"
+            crate.mkdir(parents=True)
+            manifest = crate / "Cargo.toml"
+            manifest.write_bytes(b"[package]\n")
+            source = crate / "src/lib.rs"
+            source.parent.mkdir()
+            source.write_bytes(b"pub fn run() {}")
+            local = {"name": "zbus", "version": "5.19.0+mooseoft.1"}
+            registry = {"name": "zbus", "version": "6.9.0", "source": "registry", "checksum": "a" * 64}
+            before = {"package": [local, registry]}
+            resolved = local | {"source": None, "manifest_path": str(manifest)}
+
+            def bound():
+                lock = copy.deepcopy(before)
+                policy.bind_zbus_patch(lock, [resolved], root)
+                self.assertEqual(lock["package"][1], registry)
+                return lock
+
+            original = bound()
+            record = original["package"][0] | {"reviewer": "example", "reviewed": TODAY,
+                                               "scope": "Header parsing", "evidence": "Regression tests"}
+            self.assertTrue(policy.check_critical(before, original, [], TODAY))
+            self.assertEqual(policy.check_critical(before, original, [record], TODAY), [])
+            source.write_bytes(b"pub fn run() { panic!() }")
+            self.assertTrue(policy.check_critical(before, bound(), [record], TODAY))
+            source.write_bytes(b"pub fn run() {}")
+            source.rename(crate / "other.rs")
+            self.assertTrue(policy.check_critical(before, bound(), [record], TODAY))
+            resolved["manifest_path"] = str(root / "elsewhere/Cargo.toml")
+            with self.assertRaises(ValueError):
+                bound()
+
     def test_review_is_bound_to_exact_artifact_even_with_peer_coverage(self):
         old = {"package": [{"name": "rand", "version": "1", "checksum": "a" * 64}]}
         item = {"name": "rand", "version": "2", "checksum": "b" * 64}

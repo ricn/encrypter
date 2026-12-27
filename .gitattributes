@@ -1,2 +1,3 @@
 *.moose binary
 /testdata/packages/message.txt text eol=lf
+/compat/zbus/** text eol=lf
