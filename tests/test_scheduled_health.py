@@ -4,9 +4,19 @@ import io
 import os
 import unittest
 from contextlib import redirect_stdout
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 import scheduled_health as health
+
+
+def timestamp(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc).isoformat()
+
+
+def run(number, start, event="schedule", conclusion="success", branch="main"):
+    return dict(id=number, head_sha=f"{number:040x}", created_at=timestamp(start),
+                event=event, conclusion=conclusion, head_branch=branch)
 
 
 class ScheduleTests(unittest.TestCase):
@@ -44,41 +54,138 @@ class ScheduleTests(unittest.TestCase):
 
     @patch("scheduled_health.api")
     def test_daily_run_does_not_hide_a_failed_weekly_scan(self, api):
-        def run(number):
-            return dict(id=number, head_sha="a" * 40, created_at="2026-01-01T00:00:00Z")
-
         api.side_effect = [
-            {"workflow_runs": [run(103), run(102), run(101)]},
+            {"workflow_runs": [run(103, self.now), run(102, self.now - health.DAY, conclusion="failure"),
+                               run(101, self.now - 2 * health.DAY)]},
             {"jobs": [dict(name="RustSec advisories", conclusion="success"),
                       dict(name="CodeQL (Rust)", conclusion="skipped")]},
-            {"jobs": [dict(name="CodeQL (Rust)", conclusion="failure")]},
+            {"jobs": [dict(name="RustSec advisories", conclusion="failure"),
+                      dict(name="CodeQL (Rust)", conclusion="failure",
+                           completed_at=timestamp(self.now - 600))]},
+            {"workflow_runs": []},
         ]
         weekly = health.Check("security.yml", "CodeQL (Rust)", 7)
-        results = health.recent("security.yml", [self.job, weekly])
+        results = health.recent("security.yml", [self.job, weekly], self.now)
         self.assertEqual(results[self.job].run, 103)
         self.assertEqual(results[weekly].run, 102)
         self.assertIn("event=schedule", api.call_args_list[0].args[0])
         self.assertIn("branch=main", api.call_args_list[0].args[0])
 
-    @patch.dict(os.environ, GITHUB_REPOSITORY="ricn/encrypter")
-    @patch("scheduled_health.subprocess.check_output", return_value=b"0")
-    @patch("scheduled_health.time.time", return_value=20 * health.DAY)
-    @patch("scheduled_health.checks")
-    @patch("scheduled_health.recent")
-    def test_monitor_exit_and_redaction(self, recent, checks, now, history):
-        checks.return_value = [self.job]
-        recent.side_effect = [
-            {self.job: self.good._replace(conclusion="failure")},
-            {self.job: self.good},
-            {},
-            ValueError("private diagnostic"),
-        ]
+    def monitor(self, responses, checks):
         output = io.StringIO()
-        with redirect_stdout(output):
-            self.assertEqual([health.main() for _ in range(4)], [1, 0, 1, 1])
-        self.assertIn("failed RustSec", output.getvalue())
-        self.assertIn("overdue RustSec", output.getvalue())
-        self.assertNotIn("private diagnostic", output.getvalue())
+        with patch.dict(os.environ, GITHUB_REPOSITORY="ricn/encrypter"), \
+                patch("scheduled_health.subprocess.check_output", return_value=b"0"), \
+                patch("scheduled_health.time.time", return_value=self.now), \
+                patch("scheduled_health.checks", return_value=checks), \
+                patch("scheduled_health.api", side_effect=responses) as api, \
+                redirect_stdout(output):
+            code = health.main()
+        return code, output.getvalue(), [call.args[0] for call in api.call_args_list]
+
+    def test_successful_manual_run_on_main_clears_a_scheduled_failure(self):
+        mutations = health.Check("mutation-tests.yml", "mutations", 7)
+        manual = run(102, self.now - 60, "workflow_dispatch")
+        code, output, paths = self.monitor([
+            {"workflow_runs": [run(101, self.now - health.DAY, conclusion="failure")]},
+            {"jobs": [dict(name="mutations", conclusion="failure", completed_at=timestamp(self.now - 600))]},
+            {"workflow_runs": [manual]},
+            {"jobs": [dict(name="mutations", conclusion="success")]},
+        ], [mutations])
+        self.assertEqual(code, 0, output)
+        self.assertIn("ok mutations " + manual["head_sha"], output)
+        self.assertIn("/runs/102", output)
+        self.assertIn("workflows/mutation-tests.yml/runs?", paths[2])
+        self.assertIn("event=workflow_dispatch", paths[2])
+        self.assertIn("branch=main", paths[2])
+        self.assertEqual(paths[3], "runs/102/jobs?filter=latest")
+
+    def test_only_a_later_successful_dispatch_on_main_counts(self):
+        failed_at = self.now - 600
+        for manual in (
+            run(102, failed_at - 1, "workflow_dispatch"),
+            run(102, failed_at, "workflow_dispatch"),
+            run(102, self.now, "workflow_dispatch", branch="feature"),
+            run(102, self.now, "pull_request"),
+            run(102, self.now, "push"),
+            run(102, self.now, "workflow_dispatch", conclusion="failure"),
+            run(102, self.now, "workflow_dispatch", conclusion="cancelled"),
+            run(102, self.now, "workflow_dispatch", conclusion=None),
+        ):
+            with self.subTest(manual=manual):
+                code, output, _ = self.monitor([
+                    {"workflow_runs": [run(101, self.now - health.DAY, conclusion="failure")]},
+                    {"jobs": [dict(name=self.job.name, conclusion="failure", completed_at=timestamp(failed_at))]},
+                    {"workflow_runs": [manual]},
+                    {"jobs": [dict(name=self.job.name, conclusion="success")]},
+                ], [self.job])
+                self.assertEqual(code, 1)
+                self.assertIn("failed RustSec", output)
+                self.assertIn("/runs/101", output)
+
+    def test_manual_success_only_clears_the_matching_job(self):
+        weekly = health.Check("security.yml", "CodeQL (Rust)", 7)
+        failed_at = timestamp(self.now - 600)
+        for conclusion in ("skipped", "failure", "cancelled", None):
+            with self.subTest(conclusion=conclusion):
+                code, output, _ = self.monitor([
+                    {"workflow_runs": [run(101, self.now - health.DAY, conclusion="failure")]},
+                    {"jobs": [dict(name=self.job.name, conclusion="cancelled", completed_at=failed_at),
+                              dict(name=weekly.name, conclusion="failure", completed_at=failed_at)]},
+                    {"workflow_runs": [run(102, self.now, "workflow_dispatch")]},
+                    {"jobs": [dict(name=self.job.name, conclusion="success"),
+                              dict(name=weekly.name, conclusion=conclusion)]},
+                ], [self.job, weekly])
+                self.assertEqual(code, 1)
+                self.assertIn("ok RustSec", output)
+                self.assertIn("failed CodeQL (Rust)", output)
+
+    def test_newer_scheduled_failure_takes_precedence_for_its_job(self):
+        weekly = health.Check("security.yml", "CodeQL (Rust)", 7)
+        code, output, _ = self.monitor([
+            {"workflow_runs": [run(103, self.now - 600, conclusion="failure"),
+                               run(101, self.now - health.DAY, conclusion="failure")]},
+            {"jobs": [dict(name=self.job.name, conclusion="failure", completed_at=timestamp(self.now - 60)),
+                      dict(name=weekly.name, conclusion="skipped")]},
+            {"jobs": [dict(name=weekly.name, conclusion="failure", completed_at=timestamp(self.now - 3600))]},
+            {"workflow_runs": [run(102, self.now - 1800, "workflow_dispatch")]},
+            {"jobs": [dict(name=self.job.name, conclusion="success"),
+                      dict(name=weekly.name, conclusion="success")]},
+        ], [self.job, weekly])
+        self.assertEqual(code, 1)
+        self.assertIn("failed RustSec", output)
+        self.assertIn("ok CodeQL (Rust)", output)
+
+    def test_manual_runs_never_extend_the_schedule(self):
+        for age, conclusion, expected in (
+            (60, "success", "ok"),
+            (60, None, "running"),
+            (7201, None, "overdue"),
+            (2 * health.DAY + 1, "failure", "failed and overdue"),
+            (2 * health.DAY + 1, "success", "overdue"),
+        ):
+            with self.subTest(age=age, conclusion=conclusion):
+                code, output, paths = self.monitor([
+                    {"workflow_runs": [run(101, self.now - age, conclusion=conclusion)]},
+                    {"jobs": [dict(name=self.job.name, conclusion=conclusion)]},
+                ], [self.job])
+                self.assertEqual(code, int("overdue" in expected))
+                self.assertIn(expected + " RustSec", output)
+                self.assertEqual(len(paths), 2)
+        code, output, paths = self.monitor([{"workflow_runs": []}], [self.job])
+        self.assertEqual(code, 1)
+        self.assertIn("overdue RustSec", output)
+        self.assertEqual(len(paths), 1)
+
+    def test_schedule_and_dispatch_lookup_errors_fail_privately(self):
+        error = ValueError("private diagnostic")
+        for responses in ([error], [
+            {"workflow_runs": [run(101, self.now - health.DAY, conclusion="failure")]},
+            {"jobs": [dict(name=self.job.name, conclusion="failure", completed_at=timestamp(self.now - 600))]},
+            error,
+        ]):
+            code, output, _ = self.monitor(responses, [self.job])
+            self.assertEqual(code, 1)
+            self.assertEqual(output, "Cannot verify security.yml\n")
 
     def test_dependency_reviews_are_monitored_weekly(self):
         self.assertIn(health.Check("dependency-reviews.yml", "Dependency reviews", 7), health.checks())
