@@ -78,3 +78,14 @@ scope = "The local zbus 5 backport keeps its existing serializer. Checked ValueV
 evidence = "Verified the unchanged crate checksum. The Linux ARM64 test decoded a complete extension value followed by the expected reply serial. A known field with the wrong type still failed."
 method = "ai-assisted"
 model = "OpenAI GPT-6"
+
+[[review]]
+name = "rand"
+version = "0.10.5"
+checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
+reviewer = "ricn"
+reviewed = 2026-12-28
+scope = "Checked SysRng error propagation, per-slot ChaCha12Rng initialization, backup challenges and the sampling diff. OS entropy and alternate generators remain outside this targeted review."
+evidence = "PR #141 at 24db3b64. Both apps use seq/index.rs sample(24, 2), which takes the unchanged Floyd branch. Linux and Windows CI 52195644220 passed the unavailable randomness and fresh encapsulation tests. The library source matched rust-random/rand 8833a502."
+method = "ai-assisted"
+model = "OpenAI GPT-6"

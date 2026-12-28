@@ -2107,9 +2107,17 @@ criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review entropy, secret handling and provider boundaries before renewal."
 
 [[exemptions.rand]]
-version = "0.10.4"
+version = "0.10.5"
 criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review entropy, secret handling and provider boundaries before renewal."
+notes = """
+reviewer = "ricn"
+reason = "Adopt the weighted sampling bounds and overflow fixes while exact 0.10.5 peer coverage is missing."
+mitigation = "Keep the existing entropy providers and wrapping failure tests. Recheck for a complete peer audit before expiry."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "PR #141 at 24db3b64. Verified the registry checksum and inspected src/rngs/mod.rs, src/seq/index.rs and recipient.rs. CI 52195644220 passed failure-path and recovery tests. macOS CI was skipped."
+"""
 
 [[exemptions.rand_chacha]]
 version = "0.9.0"
