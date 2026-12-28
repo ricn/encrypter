@@ -61,13 +61,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check the standalone rpassword manifest and workspace resolution
+      - name: Check standalone patch manifests and workspace resolution
         shell: bash
         run: |
           cargo metadata --format-version 1 --locked > "$RUNNER_TEMP/workspace.json"
-          manifest="$PWD/compat/rpassword/Cargo.toml"
-          cargo metadata --format-version 1 --locked --offline --no-deps --manifest-path "$manifest" >/dev/null
-          jq -e --arg path "$manifest" 'any(.packages[]; .name == "rpassword" and .manifest_path == $path and .source == null)' "$RUNNER_TEMP/workspace.json"
+          for crate in rpassword zbus; do
+            manifest="$PWD/compat/$crate/Cargo.toml"
+            cargo metadata --format-version 1 --locked --offline --no-deps --manifest-path "$manifest" >/dev/null
+            jq -e --arg crate "$crate" --arg path "$manifest" 'any(.packages[]; .name == $crate and .manifest_path == $path and .source == null)' "$RUNNER_TEMP/workspace.json"
+          done
       - name: Install Linux desktop dependencies for macro expansion
         run: |
           sudo apt-get update
@@ -124,7 +126,7 @@ jobs:
           toolchain=$(jq -er '
             .outputs[].stdout | capture("^rustc (?<version>[0-9]+[.][0-9]+[.][0-9]+) ").version
           ' "$CARGO_TARGET_DIR/.rustc_info.json")
-          cargo "+$toolchain" clean --frozen --workspace -p rpassword
+          cargo "+$toolchain" clean --frozen --workspace -p rpassword -p zbus
           cargo "+$toolchain" clean --frozen --workspace --manifest-path fuzz/Cargo.toml
       - name: Save Rust extractor dependencies
         if: steps.clean-codeql.outcome == 'success'

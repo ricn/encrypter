@@ -23,3 +23,58 @@ scope = "Reviewed native build selection, ML-DSA batched SHAKE and cleanup, ARM 
 evidence = "PR #140 at b9db0c19, crypto/fipsmodule/ml_dsa/fips202x4_glue.h and cipher/aead.c. All 2016 native files matched upstream aadfbaa4. Mac arm64 SHAKE and AES comparisons passed, 90 altered inputs were rejected and all 26 Windows objects matched rebuilds apart from timestamps and source paths."
 method = "ai-assisted"
 model = "OpenAI GPT-6"
+
+[[review]]
+name = "windows-sys"
+version = "0.101.0"
+checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+reviewer = "ricn"
+reviewed = 2026-12-27
+scope = "Inspected the generated Foundation, Security and Threading declarations used by the Windows backend of zbus 6.9. Other Win32 modules remain outside scope."
+evidence = "Verified the archive and compared handle cleanup and process token declarations with 0.61.2. Cargo trees for x86_64-pc-windows-msvc and aarch64-pc-windows-msvc omit the new bindings. No runtime coverage of this version."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+
+[[review]]
+name = "windows-sys"
+version = "0.61.2"
+checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
+reviewer = "ricn"
+reviewed = 2026-12-27
+scope = "The local backport retains the Windows dependency of zbus 5. Checked the Foundation and Security bindings referenced by src/win32.rs. Existing application use of these bindings is unchanged."
+evidence = "Verified the registry archive and checked CloseHandle, LocalFree and GetTokenInformation declarations. Neither Windows desktop target selects zbus 5. No D-Bus calls were exercised on Windows."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+
+[[review]]
+name = "zbus"
+version = "5.19.0+mooseoft.1"
+checksum = "2349f6a54dd7e9dcf9d566bc52856c519dda79fd9407dc223d93bbc8b535b5a2"
+reviewer = "ricn"
+reviewed = 2026-12-28
+scope = "Linux portal and accessibility clients. Checked FieldCode, FieldsVisitor, PrimaryHeader and the Unix peer group lookup. The lookup uses the caller-owned record only on success. Other upstream code remains outside this targeted review."
+evidence = "Compared compat/zbus with the verified 5.19.0 crate. Four library files differ. Linux ARM64 tests covered header extensions, flag handling and invalid fields. Peer credential tests passed both with and without a passwd entry."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+
+[[review]]
+name = "zbus"
+version = "6.9.0"
+checksum = "e4adc72f1c326825fe21d3f56b348c70f0c300910f33154204b9b661f0803142"
+reviewer = "ricn"
+reviewed = 2026-12-27
+scope = "Traced the Linux notification and portal clients to Message::from_parts, unknown_field, skip_variant and QuickFields. The review covers header handling, not the complete runtime or handover implementation."
+evidence = "Verified the release archive and inspected src/message/parser. The header extension test failed on 6.6.0 and passed on 6.9.0. The Linux ARM64 tests also confirmed rejection of code zero and a mistyped object path."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+
+[[review]]
+name = "zvariant"
+version = "5.15.1"
+checksum = "80bf6d6cd6a4b601acb64cfb8284cdc643fcfa75ef26ae3c46ec8aa4e8a1fbb7"
+reviewer = "ricn"
+reviewed = 2026-12-27
+scope = "The local zbus 5 backport keeps its existing serializer. Checked ValueVisitor::visit_seq and nested D-Bus deserialization in src/dbus/de.rs. GVariant and unrelated conversions are outside scope."
+evidence = "Verified the unchanged crate checksum. The Linux ARM64 test decoded a complete extension value followed by the expected reply serial. A known field with the wrong type still failed."
+method = "ai-assisted"
+model = "OpenAI GPT-6"

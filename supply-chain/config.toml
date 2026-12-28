@@ -3085,6 +3085,19 @@ version = "0.59.3"
 criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
 
+[[exemptions.windows-link]]
+version = "0.101.0"
+criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "The Windows bindings required by zbus 6.9 use this version of link!."
+mitigation = "Check the target graphs before shipping new Windows features and replace the exemption with peer coverage."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "src/lib.rs emits raw DLL imports and checks ordinal bounds. Neither Windows release tree selects this version."
+"""
+
 [[exemptions.windows-numerics]]
 version = "0.2.0"
 criteria = "safe-to-deploy"
@@ -3131,6 +3144,19 @@ notes = "Pre-existing at 2790bf6, review native access, credential lifetime and 
 version = "0.61.2"
 criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review native access, credential lifetime and file permissions before renewal."
+
+[[exemptions.windows-sys]]
+version = "0.101.0"
+criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "zbus 6.9 requires the 0.101 series for its Windows support."
+mitigation = "Keep D-Bus out of the Windows application and seek exact-version peer evidence."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "Checked the Foundation and Security declarations used by zbus. Both Windows target trees omit 0.101.0."
+"""
 
 [[exemptions.windows-targets]]
 version = "0.52.6"
@@ -3307,12 +3333,17 @@ version = "4.4.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.zbus]]
-version = "5.19.0"
+version = "6.9.0"
 criteria = "safe-to-deploy"
-
-[[exemptions.zbus]]
-version = "6.6.0"
-criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "This is the first upstream release with the D-Bus header compatibility fix."
+mitigation = "Exercise both clients on Linux and seek a full deployment audit of the fixed release."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "Reviewed message/parser/fields.rs and quick_fields.rs. The Linux ARM64 header tests passed on 6.9.0 and rejected invalid fields."
+"""
 
 [[exemptions.zbus-lockstep]]
 version = "0.5.2"
@@ -3334,9 +3365,17 @@ criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
 
 [[exemptions.zbus_macros]]
-version = "6.6.0"
+version = "6.9.0"
 criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
+notes = """
+reviewer = "ricn"
+reason = "The fixed D-Bus client requires matching procedural macros."
+mitigation = "Retain the locked macro version and recheck generated code when upgrading or obtaining an audit."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "Compared src/iface.rs and src/lib.rs to 6.6.0. StateMethods handles save and resume separately from D-Bus method dispatch."
+"""
 
 [[exemptions.zbus_names]]
 version = "3.0.0"
@@ -3444,9 +3483,44 @@ version = "1.0.23"
 criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
 
-[[exemptions.zruntime]]
-version = "0.2.4"
+[[exemptions.zocket]]
+version = "0.2.2"
 criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "zbus and its runtime now use this socket implementation on Linux."
+mitigation = "Keep the exact lockfile pin and obtain review of descriptor ownership and ancillary data handling."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "Read src/recv.rs and src/control.rs for truncation reporting, descriptor ownership and Linux close-on-exec flags. Other OS paths remain unverified."
+"""
+
+[[exemptions.zoter]]
+version = "0.3.0"
+criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "The lockfile includes the optional zbus handover dependency."
+mitigation = "Keep handover disabled pending review of inherited descriptors and state transfer."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "Inspected src/memfd.rs and src/limit.rs. The Linux desktop feature graph omits zoter on both ARM64 and x86-64."
+"""
+
+[[exemptions.zruntime]]
+version = "0.2.5"
+criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "zbus 6.9 uses the updated runtime with zocket support."
+mitigation = "Retain the lockfile pin pending review of the reactor and socket changes."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "Compared 0.2.4 and 0.2.5. src/net/connect.rs uses nonblocking zocket calls and checks the connection outcome after readiness."
+"""
 
 [[exemptions.zune-core]]
 version = "0.5.4"
