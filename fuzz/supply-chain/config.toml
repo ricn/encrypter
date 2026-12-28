@@ -825,9 +825,17 @@ version = "0.14.0"
 criteria = "safe-to-run"
 
 [[exemptions.tar]]
-version = "0.4.46"
+version = "0.4.47"
 criteria = "safe-to-run"
-notes = "Pre-existing at 2790bf6, review untrusted lengths, recursion and allocation limits before renewal."
+notes = """
+reviewer = "ricn"
+reason = "Exercise the same tar reader in fuzzing and the application while exact 0.4.47 peer coverage is missing."
+mitigation = "Retain collection fixture replay and fuzz smoke tests. Recheck for a complete peer audit before expiry."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "PR #142 at cff91778. The tar checksum matches the application lock. No build script or default xattr feature. CI 52195671583 passed 512 collection executions and fixture replay. Smoke coverage is limited."
+"""
 
 [[exemptions.thiserror]]
 version = "2.0.21"

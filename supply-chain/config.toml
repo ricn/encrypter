@@ -2617,9 +2617,17 @@ version = "0.16.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.tar]]
-version = "0.4.46"
+version = "0.4.47"
 criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review untrusted lengths, recursion and allocation limits before renewal."
+notes = """
+reviewer = "ricn"
+reason = "Adopt long-name validation and legacy checksum handling for collection archives while exact 0.4.47 peer coverage is missing."
+mitigation = "Retain raw bounded indexing after package verification and exclusive extraction into private staging. Recheck for a complete peer audit before expiry."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "PR #142 at cff91778. SHA-256 371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c. Traced src/archive.rs next_entry_raw and src/builder.rs prepare_header_path into collection.rs and selection.rs. CI 52195671622 passed path rejection and recovery. Both indexers accepted unsigned and legacy checksums and rejected a bad sum. Package verification rejected the changed header."
+"""
 
 [[exemptions.tauri-winrt-notification]]
 version = "0.8.1"

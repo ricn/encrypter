@@ -152,13 +152,20 @@ fn collection() -> Result<()> {
     let mut tar = Vec::new();
     assert!(verify_into_staging(&inner[..], &mut tar)?.is_collection());
     assert!(indexes_agree(&tar));
-    // Indexing only checks structure. Changing a member body preserves the tree.
-    let mut changed = tar.clone();
-    changed[512] ^= 1;
-    assert!(indexes_agree(&changed));
+    // Both changes preserve a readable tar, but the signature covers the header and body.
+    let mut header = tar::Header::from_byte_slice(&tar[..512]).clone();
+    header.set_path("café.txt")?;
+    header.set_cksum();
+    let mut renamed = tar.clone();
+    renamed[..512].copy_from_slice(header.as_bytes());
+    let mut changed_body = tar.clone();
+    changed_body[512] ^= 1;
     let mut package = inner;
-    package[12 + 512] ^= 1;
-    assert!(verify_into_staging(&package[..], std::io::sink()).is_err());
+    for changed in [renamed, changed_body] {
+        assert!(indexes_agree(&changed));
+        package[12..12 + tar.len()].copy_from_slice(&changed);
+        assert!(verify_into_staging(&package[..], std::io::sink()).is_err());
+    }
 
     let mut builder = tar::Builder::new(Vec::new());
     let mut header = tar::Header::new_gnu();
