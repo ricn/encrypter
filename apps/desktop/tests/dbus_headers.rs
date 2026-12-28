@@ -47,3 +47,24 @@ fn invalid_code_and_mistyped_known_fields_are_rejected() {
         assert!(zbus6::Message::from_parts(bytes, &mut Vec::new()).is_err());
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn legacy_socket_reports_the_peer_even_when_groups_are_unavailable() {
+    use std::{
+        os::unix::{fs::MetadataExt, net::UnixStream},
+        sync::Arc,
+    };
+    use zbus5::connection::socket::ReadHalf;
+
+    let (reader, _writer) = UnixStream::pair().unwrap();
+    let mut reader = Arc::new(async_io::Async::new(reader).unwrap());
+    let peer = async_io::block_on(reader.peer_credentials()).unwrap();
+    let process = std::fs::metadata("/proc/self").unwrap();
+    assert_eq!(peer.process_id(), Some(std::process::id()));
+    assert_eq!(peer.unix_user_id(), Some(process.uid()));
+    if let Some(groups) = peer.unix_group_ids() {
+        assert!(groups.is_sorted());
+        assert!(groups.contains(&process.gid()));
+    }
+}

@@ -393,44 +393,47 @@ fn get_unix_peer_creds_blocking(fd: RawFd) -> std::io::Result<crate::fdo::Connec
         // though.
         //
         // [will not]: https://docs.rs/rustix/latest/rustix/not_implemented/higher_level/index.html
+        // SAFETY: libc::passwd consists of integers and nullable C pointers.
         let mut passwd: libc::passwd = unsafe { std::mem::zeroed() };
         let mut buf = vec![0u8; 16384];
         let mut result: *mut libc::passwd = std::ptr::null_mut();
 
-        unsafe {
+        // SAFETY: The record, result slot and buffer are separate writable
+        // allocations. Keep the buffer alive while using the returned name.
+        let status = unsafe {
             libc::getpwuid_r(
                 uid,
                 &mut passwd,
                 buf.as_mut_ptr() as *mut libc::c_char,
                 buf.len(),
                 &mut result,
-            );
-        }
+            )
+        };
 
-        if !result.is_null() {
-            let username = unsafe { std::ffi::CStr::from_ptr((*result).pw_name) };
-
+        if status == 0 && std::ptr::eq(result, &passwd) && !passwd.pw_name.is_null() {
             // Get supplementary groups.
             let mut ngroups = 64i32;
             let mut groups = vec![0u32; ngroups as usize];
 
-            unsafe {
-                if libc::getgrouplist(
-                    username.as_ptr(),
+            // SAFETY: getpwuid_r filled our record and its NUL-terminated
+            // name points into buf. ngroups is the number of writable slots.
+            let count = unsafe {
+                libc::getgrouplist(
+                    passwd.pw_name,
                     gid,
-                    groups.as_mut_ptr() as *mut libc::gid_t,
+                    groups.as_mut_ptr(),
                     &mut ngroups,
-                ) >= 0
-                {
-                    groups.truncate(ngroups as usize);
-                    // The spec also requires the groups to be numerically sorted.
-                    groups.sort();
-                    for group in groups {
-                        creds = creds.add_unix_group_id(group);
-                    }
-                } else {
-                    debug!("Group lookup failed for user {:?}", username);
+                )
+            };
+            if count >= 0 && (ngroups as usize) <= groups.len() {
+                groups.truncate(ngroups as usize);
+                // The spec also requires the groups to be numerically sorted.
+                groups.sort();
+                for group in groups {
+                    creds = creds.add_unix_group_id(group);
                 }
+            } else {
+                debug!("Group lookup failed");
             }
         }
 

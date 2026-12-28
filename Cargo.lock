@@ -4644,6 +4644,7 @@ version = "0.1.6"
 dependencies = [
  "anyhow",
  "async-channel",
+ "async-io",
  "bip39",
  "cc",
  "clap",

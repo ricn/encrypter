@@ -49,11 +49,11 @@ model = "OpenAI GPT-6"
 [[review]]
 name = "zbus"
 version = "5.19.0+mooseoft.1"
-checksum = "8e1d9257275beb77bd41a6f9d3a03b354347d90dfdd5770fc4b521e78576e1a1"
+checksum = "2349f6a54dd7e9dcf9d566bc52856c519dda79fd9407dc223d93bbc8b535b5a2"
 reviewer = "ricn"
-reviewed = 2026-12-27
-scope = "Backport for the Linux portal and accessibility clients. Checked FieldCode, FieldsVisitor and PrimaryHeader. Extensions leave known fields intact. Other upstream code remains outside this targeted review."
-evidence = "Tree digest covers compat/zbus. Compared with the verified 5.19.0 crate. Only three library source files differ. Linux ARM64 regression tests cover extension fields, flag masking, reserved codes and invalid known types."
+reviewed = 2026-12-28
+scope = "Linux portal and accessibility clients. Checked FieldCode, FieldsVisitor, PrimaryHeader and the Unix peer group lookup. The lookup uses the caller-owned record only on success. Other upstream code remains outside this targeted review."
+evidence = "Compared compat/zbus with the verified 5.19.0 crate. Four library files differ. Linux ARM64 tests covered header extensions, flag handling and invalid fields. Peer credential tests passed both with and without a passwd entry."
 method = "ai-assisted"
 model = "OpenAI GPT-6"
 
