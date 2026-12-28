@@ -48,23 +48,57 @@ def api(path):
     return json.loads(data)
 
 
-def recent(workflow, checks):
+def timestamp(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+
+
+def latest_jobs(run):
+    return api(f"runs/{int(run['id'])}/jobs?filter=latest")["jobs"]
+
+
+def successful_dispatches(workflow, failed_at):
+    runs = api(f"workflows/{workflow}/runs?event=workflow_dispatch&branch=main&status=success&per_page=14")
+    recovered = {}
+    for run in runs["workflow_runs"]:
+        if (run["event"] != "workflow_dispatch" or run["head_branch"] != "main"
+                or run["conclusion"] != "success"):
+            continue
+        start = timestamp(run["created_at"])
+        eligible = {check.name: check for check, end in failed_at.items()
+                    if check not in recovered and start > end}
+        if not eligible:
+            continue
+        for job in latest_jobs(run):
+            check = eligible.get(job["name"])
+            if check and job["conclusion"] == "success":
+                recovered[check] = Result(start, "success", int(run["id"]), run["head_sha"])
+        if len(recovered) == len(failed_at):
+            break
+    return recovered
+
+
+def recent(workflow, checks, now):
     runs = api(f"workflows/{workflow}/runs?event=schedule&branch=main&per_page=14")
+    pending = {check.name: check for check in checks}
     results = {}
+    failed_at = {}
     for run in runs["workflow_runs"]:
         # A Tuesday RustSec success says nothing about Monday's weekly CodeQL job.
-        jobs = api(f"runs/{int(run['id'])}/jobs?filter=latest")
-        for job in jobs["jobs"]:
+        for job in latest_jobs(run):
             if job["conclusion"] == "skipped":
                 continue
-            for check in checks:
-                if job["name"] == check.name and check not in results:
-                    results[check] = Result(
-                        datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")).timestamp(),
-                        job["conclusion"], int(run["id"]), run["head_sha"],
-                    )
-        if len(results) == len(checks):
+            check = pending.pop(job["name"], None)
+            if check is None:
+                continue
+            result = Result(timestamp(run["created_at"]), job["conclusion"], int(run["id"]), run["head_sha"])
+            results[check] = result
+            # Only a failure within the scheduled interval can be cleared.
+            if check.status(result, now, 0) == "failed" and job["completed_at"]:
+                failed_at[check] = timestamp(job["completed_at"])
+        if not pending:
             break
+    if failed_at:
+        results.update(successful_dispatches(workflow, failed_at))
     return results
 
 
@@ -99,7 +133,7 @@ def main():
     for workflow in sorted({c.workflow for c in watched}):
         group = [c for c in watched if c.workflow == workflow]
         try:
-            results = recent(workflow, group)
+            results = recent(workflow, group, now)
         except (subprocess.SubprocessError, OSError, ValueError, KeyError):
             print(f"Cannot verify {workflow}")
             healthy = False
