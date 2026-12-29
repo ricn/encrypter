@@ -1,5 +1,6 @@
 """Constrain cargo-vet imports and compare public audit data without updating the stores."""
 
+from collections import defaultdict, deque
 import hashlib
 from pathlib import Path
 import re
@@ -92,6 +93,65 @@ def violations(source, names):
             for entry in records if "violation" in entry}
 
 
+# Only registry versions can appear in the report. Peer notes, author names
+# and arbitrary text in a delta must never reach Actions commands or Markdown.
+RELEASE = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
+
+
+def audit_edge(entry, criterion):
+    criteria = entry.get("criteria", [])
+    if isinstance(criteria, str):
+        criteria = [criteria]
+    if entry.get("importable", True) is not True or not isinstance(criteria, list):
+        return None
+    if "safe-to-deploy" not in criteria and not (
+            criterion == "safe-to-run" and "safe-to-run" in criteria):
+        return None
+
+    version, delta = entry.get("version"), entry.get("delta")
+    if isinstance(version, str) and delta is None and re.fullmatch(RELEASE, version):
+        return None, version
+    if isinstance(delta, str) and version is None:
+        match = re.fullmatch(rf"({RELEASE}) *-> *({RELEASE})", delta)
+        if match:
+            return match.groups()
+    return None
+
+
+def audit_path(sources, name, version, criterion):
+    """Find explicit peer evidence only. Never start a chain at an exemption."""
+    if criterion not in ("safe-to-deploy", "safe-to-run"):
+        return []
+    edges = defaultdict(list)
+    for peer in SOURCES:
+        for entry in sources.get(peer, {}).get("audits", {}).get(name, []):
+            # Leave conflicting ranges to the maintainer and cargo-vet.
+            if "violation" in entry:
+                return []
+            edge = audit_edge(entry, criterion)
+            if edge:
+                start, end = edge
+                edges[start].append((end, peer))
+
+    # None represents a full audit. Follow deltas in their declared direction.
+    queue = deque([None])
+    reached = {}
+    while queue and version not in reached:
+        start = queue.popleft()
+        for end, peer in edges[start]:
+            if end not in reached:
+                reached[end] = start, peer
+                queue.append(end)
+    if version not in reached:
+        return []
+    path = []
+    while version is not None:
+        start, peer = reached[version]
+        path.append((peer, version))
+        version = start
+    return path[::-1]
+
+
 def fetch(peer, revision):
     repo, path = SOURCES[peer]
     url = f"https://raw.githubusercontent.com/{repo}/{revision}/{path}"
@@ -106,8 +166,10 @@ def fetch(peer, revision):
 def verify(revisions, stores, names, upstream):
     """Read pinned data on CI. Only the scheduled/manual comparison reads moving heads."""
     errors = []
+    snapshots, heads = {}, {}
     for peer, revision in revisions.items():
         digest, pinned = fetch(peer, revision)
+        snapshots[peer] = pinned
         for store in stores:
             lost = missing(store["audits"][peer], pinned)
             if lost:
@@ -115,6 +177,7 @@ def verify(revisions, stores, names, upstream):
         if not upstream:
             continue
         latest_digest, latest = fetch(peer, "main")
+        heads[peer] = latest
         if latest_digest != digest:
             print(f"{peer} audit data changed since {revision}. Review the upstream diff.")
         for store in stores:
@@ -124,4 +187,4 @@ def verify(revisions, stores, names, upstream):
         added = violations(latest, names) - violations(pinned, names)
         if added:
             errors.append(f"{peer} added violations for {sorted({row[0] for row in added})}")
-    return errors
+    return errors, snapshots, heads
