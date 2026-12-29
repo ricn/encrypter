@@ -72,6 +72,13 @@ def changed_exemptions(previous, current):
             for entry in entries if entry not in previous.get(name, [])]
 
 
+def exemption_notes(entry):
+    try:
+        return tomllib.loads(entry.get("notes", ""))
+    except tomllib.TOMLDecodeError:
+        return {}
+
+
 def check_exemptions(previous, current, today, tools=frozenset()):
     """Check exact records. An equal total can hide a replaced version or changed criteria."""
     errors = []
@@ -87,10 +94,7 @@ def check_exemptions(previous, current, today, tools=frozenset()):
             notes = entry.get("notes", "")
             if entry in previous.get(name, []) and (not notes or notes.startswith("Pre-existing at 2790bf6,")):
                 continue
-            try:
-                fields = tomllib.loads(notes)
-            except tomllib.TOMLDecodeError:
-                fields = {}
+            fields = exemption_notes(entry)
             if not reviewer(fields) or not explained(fields, "reason"):
                 errors.append(f"{name} {version} needs a reviewer and reason")
             if fields.keys() - allowed or not review_method(fields):
@@ -170,10 +174,59 @@ def read_toml(path, revision=None):
     return tomllib.loads(data.decode())
 
 
+def summarize(message):
+    print(message)
+    if "GITHUB_STEP_SUMMARY" in os.environ:
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+            print(message, end="\n\n", file=summary)
+
+
+def expiring_exemptions(exemptions):
+    for path, crates in exemptions.items():
+        for name, entries in crates.items():
+            for entry in entries:
+                expiry = exemption_notes(entry).get("expires")
+                if type(expiry) is date:
+                    yield expiry, path, name, entry["version"], entry["criteria"]
+
+
+def audit_link(peer, release):
+    repo, path = audit_sources.SOURCES[peer]
+    return f"[{peer} {release}](https://github.com/{repo}/blob/main/{path})"
+
+
+def report_expiring(exemptions, pinned, latest):
+    pending = sorted(expiring_exemptions(exemptions))
+    matches = []
+    for expiry, path, name, version, criterion in pending:
+        chain = audit_sources.audit_path(latest, name, version, criterion)
+        if not chain:
+            continue
+        available = audit_sources.audit_path(pinned, name, version, criterion)
+        status = "At current pins" if available else "New upstream"
+        evidence = " → ".join(audit_link(peer, release) for peer, release in chain)
+        matches.append(f"- **{status}** · `{path}` · `{name} {version}` "
+                       f"(`{criterion}`, expires {expiry}) · {evidence}")
+
+    lines = ["### Time-limited cargo-vet exemptions", "",
+             f"Found complete peer audit paths for {len(matches)} of {len(pending)} exemptions."]
+    if pending:
+        lines.append(f"Earliest expiry is {pending[0][0]} UTC.")
+    if matches:
+        lines.extend(["", *matches])
+        lines.extend(["", "Review the evidence, refresh the pins as needed and verify removal "
+                      "with frozen cargo-vet in both workspaces."])
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print("::notice title=Dependency reviews::Peer audits may cover time-limited "
+                  "exemptions. Review the candidates in the job summary.")
+    summarize("\n".join(lines))
+
+
 def policy(base, today, verify_pins, upstream):
     records = read_toml(Path("supply-chain/critical-reviews.toml"))["review"]
     prior_store = INITIAL_STORE if base == INITIAL_MAIN else base
     errors, stores, names = [], [], set()
+    exemptions = {}
     revisions = None
     for workspace in (Path("."), Path("fuzz")):
         store = workspace / "supply-chain"
@@ -192,6 +245,7 @@ def policy(base, today, verify_pins, upstream):
         stores.append(imports)
         previous = read_toml(path, prior_store).get("exemptions", {})
         current = config.get("exemptions", {})
+        exemptions[path] = current
         for name, version in changed_exemptions(previous, current):
             print(f"{path} added or changed an exemption for {name!r} {version!r}")
         # Load all feature and platform targets once and prime the cache for frozen vet.
@@ -209,7 +263,10 @@ def policy(base, today, verify_pins, upstream):
         issues.extend(check_critical(read_toml(lockfile, base), lock, records, today))
         errors.extend(f"{workspace}: {issue}" for issue in issues)
     if verify_pins or upstream:
-        errors.extend(audit_sources.verify(revisions, stores, names, upstream))
+        problems, pinned, latest = audit_sources.verify(revisions, stores, names, upstream)
+        errors.extend(problems)
+        if upstream and not problems:
+            report_expiring(exemptions, pinned, latest)
     return errors
 
 
@@ -234,10 +291,7 @@ def report(workspace):
         f"**{workspace}/Cargo.lock** — {audited} fully audited, "
         f"{partial} partially audited and {exempt} exempted."
     )
-    print(message)
-    if "GITHUB_STEP_SUMMARY" in os.environ:
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-            print(message, end="\n\n", file=summary)
+    summarize(message)
     return True
 
 
@@ -251,7 +305,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default="origin/main", help="trusted base ref for both lockfiles")
     parser.add_argument("--verify-pins", action="store_true", help="verify all pinned audit sources")
-    parser.add_argument("--upstream", action="store_true", help="also check for changes and withdrawn reviews")
+    parser.add_argument("--upstream", action="store_true",
+                        help="check for changed reviews and coverage of time-limited exemptions")
     args = parser.parse_args()
     base = commit(args.base)
     errors = policy(base, datetime.now(timezone.utc).date(), args.verify_pins, args.upstream)

@@ -114,6 +114,12 @@ Unchanged baseline entries, including high-risk ones, keep their original status
 
 Use `python3 -B tests/dependency_reviews.py --base HEAD --upstream` on clean main to reproduce the Tuesday and manual runs. The job reports changes to any of the four upstream audit files, fails if relied-on evidence disappears or changes, and flags new violation records for packages in either graph. Review the exact version ranges before concluding a release is affected. Unrelated additions appear in the log. This comparison never updates the pins, lockfiles or policy. The [scheduled health monitor](../tests/scheduled_health.py) checks for failed or missed runs.
 
+The **Time-limited cargo-vet exemptions** section of the job summary counts dated exemptions in both workspaces and shows the earliest deadline. When an audit path covers an exemption, an Actions notice points to the summary. **New upstream** means coverage appeared since the pinned snapshots. **At current pins** means the pinned sources already contain a path. Each candidate lists its config file, release, required criterion, expiry and the peers and versions in the audit path.
+
+The check follows explicit full audits and directed delta audits across the four approved sources. Every step must meet the exemption’s criterion. A `safe-to-deploy` audit also covers `safe-to-run`. Exemptions, publisher grants and custom criteria cannot supply a missing step. A violation record for the crate requires manual review. Findings are informational and leave expiry enforcement in place.
+
+For each candidate, review the cited audits, [refresh the imports](#refresh-peer-audits) if needed and remove the exact exemption in a PR. Keep critical review records. Verify both workspaces with `python3 -B tests/dependency_reviews.py --base origin/main --verify-pins` and check the resulting path with `cargo vet explain-audit --locked --frozen CRATE VERSION CRITERION` in the affected workspace.
+
 ## Respond to a finding
 
 Investigate an applicable advisory, lost audit evidence, a new violation, an expired exemption or a concrete concern about a change. Check the dependency path with `cargo tree --locked --workspace --target all -i CRATE@VERSION` in the affected workspace. Confirm the affected features and platforms. Resolve the finding in the update PR when possible.

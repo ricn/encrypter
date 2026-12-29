@@ -1,6 +1,9 @@
 """Offline regression tests for the two cargo-vet stores and the upstream monitor."""
 import copy
+from contextlib import redirect_stdout
 from datetime import date
+from io import StringIO
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import tomllib
@@ -205,6 +208,121 @@ class ReviewBrief(unittest.TestCase):
             read.assert_any_call(Path(lock), "base")
 
 
+class WeeklyExemptions(unittest.TestCase):
+    def test_exact_release_requires_a_complete_directed_audit_path(self):
+        full = {"version": "1.0.0", "criteria": ["custom", "safe-to-deploy"]}
+        delta = {"delta": "1.0.0 -> 1.0.1", "criteria": "safe-to-deploy"}
+
+        def path(*entries, version="1.0.1", criterion="safe-to-deploy"):
+            return peers.audit_path({"mozilla": {"audits": {"crate": entries}}},
+                                    "crate", version, criterion)
+
+        self.assertEqual(path(full, version="1.0.0"), [("mozilla", "1.0.0")])
+        self.assertEqual(path(delta, full, criterion="safe-to-run"),
+                         [("mozilla", "1.0.0"), ("mozilla", "1.0.1")])
+        reverse = delta | {"delta": "1.0.1 -> 1.0.0"}
+        self.assertFalse(path(delta, reverse))
+        self.assertFalse(path(full, reverse))
+        self.assertFalse(path(full, delta, version="1.0.10"))
+        self.assertFalse(path(full, delta, criterion="custom"))
+        self.assertFalse(path(full, delta | {"delta": "1.0.0 -> 1.0.1 -> 1.0.2"}))
+        # Never pass unchecked peer text through to Actions logs or Markdown.
+        bad = "1.0.0\n::notice::unexpected"
+        self.assertFalse(path(full | {"version": bad}, delta | {"delta": f"{bad} -> 1.0.1"}))
+        for change in ({"criteria": "safe-to-run"}, {"criteria": "custom"},
+                       {"importable": False}):
+            self.assertFalse(path(full | change, delta))
+            self.assertFalse(path(full, delta | change))
+        self.assertFalse(path(full, delta, {"violation": "=1.0.1", "criteria": "safe-to-run"}))
+
+    def test_no_publisher_or_unapproved_source_can_supply_the_base(self):
+        full = {"version": "1.0.0", "criteria": "safe-to-deploy"}
+        stores = {
+            "unknown": {"audits": {"crate": [full]}},
+            "mozilla": {"trusted": {"crate": [full]}, "wildcard-audits": {"crate": [full]}},
+        }
+        self.assertFalse(peers.audit_path(stores, "crate", "1.0.0", "safe-to-deploy"))
+
+    @patch.dict(os.environ, GITHUB_ACTIONS="false")
+    def test_deadlines_and_pinned_coverage_in_summary(self):
+        crate = {"version": "1.0.0", "criteria": "safe-to-deploy"}
+        full = {"google": {"audits": {"crate": [crate]}}}
+        current = {"crate": [crate | {"notes": NOTES}], "baseline": [crate]}
+        with patch("dependency_reviews.summarize") as report:
+            policy.report_expiring({Path("supply-chain/config.toml"): current}, full, full)
+            text = report.call_args.args[0]
+            self.assertIn("At current pins", text)
+            self.assertIn("1 of 1", text)
+            self.assertNotIn("New upstream", text)
+            policy.report_expiring({Path("supply-chain/config.toml"): current}, {}, {})
+            text = report.call_args.args[0]
+            self.assertIn("0 of 1", text)
+            self.assertIn("2027-01-15", text)
+            self.assertNotIn("crate 1.0.0", text)
+            policy.report_expiring({}, {}, {})
+            self.assertIn("0 of 0", report.call_args.args[0])
+
+    def test_new_full_audit_can_complete_older_deltas_from_multiple_peers(self):
+        def audit(**data):
+            return {"audits": {"crate": [{"criteria": "safe-to-deploy", **data}]}}
+
+        sources = {"mozilla": audit(delta="1.0.0 -> 1.1.0"),
+                   "zcash": audit(delta="1.1.0 -> 1.1.1")}
+        self.assertFalse(peers.audit_path(sources, "crate", "1.1.1", "safe-to-run"))
+        sources["google"] = audit(version="1.0.0")
+        self.assertEqual(peers.audit_path(sources, "crate", "1.1.1", "safe-to-run"),
+                         [("google", "1.0.0"), ("mozilla", "1.1.0"), ("zcash", "1.1.1")])
+
+    @patch("audit_sources.fetch")
+    @patch("dependency_reviews.subprocess.check_output", return_value=b'{"packages":[]}')
+    def test_only_upstream_reports_new_coverage_per_workspace(self, metadata, fetch):
+        # Both workspaces exempt the same release, with different criteria.
+        def read(path, revision=None):
+            if path.name == "config.toml":
+                config = tomllib.loads(path.read_text())
+                criterion = "safe-to-run" if "fuzz" in path.parts else "safe-to-deploy"
+                config["exemptions"] = {
+                    "tar": [{"version": "0.4.47", "criteria": criterion, "notes": NOTES}],
+                    "other": [{"version": "1.0.0", "criteria": criterion}],
+                }
+                return config
+            if path.name == "imports.lock":
+                return {"audits": {peer: {} for peer in peers.SOURCES}}
+            return {"package": [{"name": "tar", "version": "0.4.47"}], "review": []}
+
+        def source(peer, revision):
+            if peer == "google":
+                return b"base", {"audits": {"tar": [{"version": "0.4.46", "criteria": "safe-to-deploy"}]}}
+            if peer == "mozilla" and revision == "main":
+                return b"new", {"audits": {
+                    "tar": [{"delta": "0.4.46 -> 0.4.47", "criteria": ["custom", "safe-to-run"],
+                             "notes": "private text"}],
+                    "other": [{"version": "1.0.0", "criteria": "safe-to-deploy"}],
+                }}
+            return b"same", {}
+
+        fetch.side_effect = source
+        with TemporaryDirectory() as work, patch("dependency_reviews.read_toml", side_effect=read):
+            summary = Path(work) / "summary"
+            env = {"GITHUB_STEP_SUMMARY": str(summary), "GITHUB_ACTIONS": "true"}
+            with patch.dict(os.environ, env), redirect_stdout(StringIO()) as log:
+                self.assertEqual(policy.policy("HEAD", TODAY, True, False), [])
+                self.assertFalse(summary.exists())
+                self.assertEqual(fetch.call_count, len(peers.SOURCES))
+                fetch.reset_mock()
+                self.assertEqual(policy.policy("HEAD", TODAY, False, True), [])
+                self.assertEqual(fetch.call_count, 2 * len(peers.SOURCES))
+            self.assertIn("tar 0.4.47", log.getvalue())
+            self.assertIn("::notice", log.getvalue())
+            text = summary.read_text()
+            for value in ("New upstream", "1 of 2", "fuzz/supply-chain/config.toml",
+                          "tar 0.4.47", "safe-to-run", "2027-01-15",
+                          "google", "0.4.46", "mozilla"):
+                self.assertIn(value, text)
+            for value in ("safe-to-deploy", "private text", "other 1.0.0", "Awaiting review"):
+                self.assertNotIn(value, text + log.getvalue())
+
+
 class PeerReviews(unittest.TestCase):
     def test_new_sources_are_pinned_to_their_own_files_without_delegation(self):
         for folder in ("supply-chain", "fuzz/supply-chain"):
@@ -265,13 +383,19 @@ class PeerReviews(unittest.TestCase):
         store = {"audits": {"google": used}}
         args = ({"google": "a" * 40}, [store], {"crate"})
         fetch.return_value = (b"pinned", used)
-        self.assertFalse(peers.verify(*args, False))
+        errors, pinned, latest = peers.verify(*args, False)
+        self.assertFalse(errors)
+        self.assertEqual(pinned, {"google": used})
+        self.assertFalse(latest)
         fetch.assert_called_once_with("google", "a" * 40)
         fetch.return_value = (b"pinned", {})
-        self.assertTrue(peers.verify(*args, False))
+        errors, _, _ = peers.verify(*args, False)
+        self.assertTrue(errors)
         changed = {"audits": {"crate": [{"violation": ">=1", "criteria": "safe-to-run"}]}}
         fetch.side_effect = [(b"pinned", used), (b"latest", changed)]
-        self.assertEqual(len(peers.verify(*args, True)), 2)
+        errors, _, latest = peers.verify(*args, True)
+        self.assertEqual(len(errors), 2)
+        self.assertEqual(latest, {"google": changed})
         output.assert_called_once()
         self.assertEqual(store["audits"]["google"], used)
 
