@@ -287,6 +287,40 @@ mod tests {
     }
 
     #[test]
+    fn both_indexers_check_unsigned_and_legacy_tar_checksums() -> Result<()> {
+        let name = "café.txt";
+        let mut bytes = entries(&[(name, EntryType::Regular)]);
+        let mut header = Header::from_byte_slice(&bytes[..512]).clone();
+        let unsigned = header.cksum()?;
+        // Historical tar writers summed signed bytes, counting the checksum field as spaces.
+        header.as_old_mut().cksum.fill(b' ');
+        let signed: i32 = header.as_bytes().iter().map(|&b| i32::from(b as i8)).sum();
+        let legacy = u32::try_from(signed)?;
+        assert_ne!(unsigned, legacy);
+
+        for (sum, valid) in [(unsigned, true), (legacy, true), (unsigned + 1, false)] {
+            header
+                .as_old_mut()
+                .cksum
+                .copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+            bytes[..512].copy_from_slice(header.as_bytes());
+            let length = bytes.len() as u64;
+            for result in [
+                CollectionIndex::read(&bytes[..], length),
+                CollectionIndex::read_seekable(io::Cursor::new(&bytes), length),
+            ] {
+                assert_eq!(result.is_ok(), valid, "checksum {sum:o}: {result:?}");
+                if let Ok(index) = result {
+                    assert_eq!(index.entries().len(), 1);
+                    assert_eq!(index.entries()[0].path(), name);
+                    assert_eq!(index.entries()[0].size(), Some(0));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn seekable_index_reads_headers_and_trailer_and_skips_member_data() -> Result<()> {
         struct CountReads {
             data: io::Cursor<Vec<u8>>,
