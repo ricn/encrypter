@@ -80,9 +80,10 @@ jobs:
             grep -E '^test result: ok\. 1 passed; 0 failed;'
           "$RUNNER_TEMP/interop-env/bin/python" tests/signature_interop.py target/release/mooseoft
           "$RUNNER_TEMP/interop-env/bin/python" tests/write_v1.py target/release/mooseoft
-      - name: Check guest inputs, replay guest v1 candidates and check a fresh exchange
+      - name: Check guest probes and inputs, replay guest v1 candidates and check a fresh exchange
         if: runner.os == 'Linux'
         run: |
+          "$RUNNER_TEMP/interop-env/bin/python" -B tests/guest/test_device.py
           "$RUNNER_TEMP/interop-env/bin/python" -B tests/guest/test_inputs.py
           "$RUNNER_TEMP/interop-env/bin/python" -B tests/guest/test_vectors.py target/release/mooseoft
       - name: Report Linux workspace coverage

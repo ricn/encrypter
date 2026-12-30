@@ -1,24 +1,52 @@
 <!doctype html>
-<meta name="viewport" content="width=device-width">
-<title>Public v1 worker test</title>
-<pre id="log">input status start load verify heap MiB</pre>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:,">
+<title>Guest verification test</title>
+<style>
+    body { font: 1rem/1.45 system-ui; margin: 1rem auto; max-width: 32rem; padding: 0 1rem }
+    h1 { font-size: 1.35rem }
+    pre { font-size: clamp(10px, 3vw, 14px); line-height: 1.55 }
+    output, a { display: block; font-weight: bold; margin: 1rem 0 }
+</style>
+<h1>Guest verification test</h1>
+<p>Keep this tab visible and stay on Wi-Fi. Only synthetic files are used.
+Take a screenshot of the final results before continuing.</p>
+<output>Starting…</output>
+<pre id="log">File         Boot  Load  Run  Heap
+               ms    ms   ms   MiB</pre>
+<p>Heap is WebAssembly memory. Total device memory is unmeasured.</p>
+<a href="samples.html">Continue to the download test</a>
+<a href="offline.html">Try verification with the server stopped</a>
 <script src="measure.js"></script>
 <script>
 const log = document.getElementById("log");
+const message = document.querySelector("output");
+const cases = CASES;
+const labels = ["Public v1", "Collection", "Truncated", "Digest", "Signature", "Membership",
+    "Over stage", "Over input", "Empty", "4 KiB", "65537 B", "1 MiB", "4 MiB", "16 MiB", "Cancel", "Retry"];
+let completed = 0;
 async function run() {
-    for (const [name, expected] of CASES) {
+    for (const [name, expected] of cases) {
+        const label = labels[completed];
+        message.textContent = "Testing " + label + " · " + (completed + 1) + " of " + cases.length;
         const response = await fetch(name, {cache: "no-store"});
-        if (!response.ok) throw Error(name);
+        if (!response.ok) throw Error();
         const result = await measure(await response.blob(), expected === "cancelled");
-        const {status, startup, load, verify, heap, terminate} = result;
-        log.textContent += "\n" + [name, status, Math.round(startup),
-            Math.round(load ?? terminate ?? 0), Math.round(verify ?? 0),
-            ((heap ?? 0) / 1048576).toFixed(1)].join(" ");
-        if (status !== expected) throw Error(name);
+        if (result.status !== expected) throw Error();
+        const {startup, load, verify, heap, terminate} = result;
+        const ms = n => n == null ? "–" : String(Math.round(n));
+        log.textContent += "\n" + label.padEnd(12) + ms(startup).padStart(5) +
+            ms(load).padStart(6) + ms(verify ?? terminate).padStart(5) +
+            (heap ? (heap / 1048576).toFixed(1) : "–").padStart(6);
+        completed++;
     }
-    log.textContent += "\nPassed";
-    log.textContent += "\nSave picker " + typeof showSaveFilePicker;
-    log.textContent += "\nDirectory picker " + typeof showDirectoryPicker;
+    message.textContent = "Passed · " + completed + " of " + cases.length;
 }
-run().catch(e => log.textContent += "\nFailed " + e);
+run().catch(() => {
+    message.textContent = "Failed at " + labels[completed] + " · " + completed + " passed";
+});
 </script>
+</html>
