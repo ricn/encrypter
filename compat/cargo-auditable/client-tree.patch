@@ -1,0 +1,40 @@
+--- a/src/collect_audit_data.rs
++++ b/src/collect_audit_data.rs
+@@ -26,3 +26,36 @@
+         // If no SBOM files are available, fall back to `cargo metadata`
+-        let metadata = get_metadata(rustc_args, target_triple);
++        let mut metadata = get_metadata(rustc_args, target_triple);
++        if let Ok(client) = std::env::var("MOOSEOFT_AUDIT_CLIENT") {
++            // Stable metadata can include optional dependencies enabled only by
++            // other workspace members or targets. Keep the client's normal and
++            // build packages, including proc macros. The packager independently
++            // checks the result against the complete compiler-artifact stream.
++            let tree = std::process::Command::new(std::env::var_os("CARGO").unwrap())
++                .env_remove("RUSTC_WORKSPACE_WRAPPER")
++                .current_dir(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
++                .args([
++                    "tree", "--frozen", "--color", "never", "--target", target_triple,
++                    "--package", &client, "--edges", "normal,build", "--prefix", "none",
++                    "--format", "{p}",
++                ])
++                .output()
++                .expect("run cargo tree");
++            assert!(tree.status.success(), "cargo tree failed: {}", String::from_utf8_lossy(&tree.stderr));
++            let names: std::collections::HashSet<_> = from_utf8(&tree.stdout)
++                .unwrap()
++                .lines()
++                .map(|line| {
++                    let mut fields = line.split_whitespace();
++                    (fields.next().unwrap(), fields.next().unwrap())
++                })
++                .collect();
++            let active: std::collections::HashSet<_> = metadata.packages.iter()
++                .filter(|pkg| names.contains(&(pkg.name.as_str(), format!("v{}", pkg.version).as_str())))
++                .map(|pkg| &pkg.id)
++                .collect();
++            assert_eq!(names.len(), active.len(), "ambiguous or missing Cargo package");
++            for node in &mut metadata.resolve.as_mut().unwrap().nodes {
++                node.deps.retain(|dep| active.contains(&dep.pkg));
++            }
++        }
+         encode_audit_data(&metadata).unwrap()
