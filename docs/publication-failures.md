@@ -35,6 +35,28 @@ pre-publication write must leave no output and allow a fresh attempt. On Unix
 an error syncing the parent **after** the rename leaves the completed output
 visible. Inspect it before retrying. Reopen state after a state sync error.
 
+## Guest attachment refusal and retry
+
+The [hosted workspace jobs](../.github/workflows/rust.yml) build the opt-in CLI and Desktop test binary and run the [guest disk checks](../tests/guest/test_space.py) on Linux and macOS. The [runner](../tests/guest/check-space.sh) uses a private 8 MiB tmpfs on Linux. It first runs the platform test above and requires exactly one pass. macOS uses a fresh 32 MiB HFS+ image mounted with ownership enabled. Keep the sender home and normal staging folder on the main test volume.
+
+The test leaves about 1 MiB free on the destination. The guest sender checks space for a 5 MiB attachment even for a short note.
+
+- The CLI uses a controlling terminal and an enrolled disposable sender with **Include me** off. It must report insufficient destination space, leave stdout and the destination empty, and disclose no key. After the test releases the reserved space, the same path must work.
+- The Desktop test selects Guest in a GPUI window. The failed save must leave no file, receipt or key action. The same draft must save on a drive with enough room. A separate [company test](../apps/desktop/src/tests.rs) expires approval while the picker is open, then tests a fresh review with a same-device renewal that extends the old deadline.
+- The [terminal tests](../tests/guest/test_share.py) interrupt the CLI at unlock and at the prompt to reveal the key. Only the second interruption leaves an attachment. The retained sender must still recover the complete file. Neither interruption can disclose the key or write attachment bytes to stdout.
+
+To repeat the disk check on macOS, use the [local guest CLI](../infra/reader/README.md#run-the-local-reader), Python 3.12 and `jq`. On an isolated Linux runner mount a fresh **8 MiB** tmpfs as above, build the platform test binary and append `--tmpfs "$scratch" --platform "$binary"` to the last command. Keep the mount empty. Never point a space test at a personal volume.
+
+```sh
+desktop=$(cargo test --locked --release -p mooseoft-desktop --features guest-candidate \
+  --bin mooseoft-desktop --no-run --message-format=json |
+  jq -er 'select(.profile.test and .target.name == "mooseoft-desktop" and .executable) | .executable')
+python3 -B tests/guest/test_share.py target/guest-test/mooseoft
+python3 -B tests/guest/test_space.py target/guest-test/mooseoft "$desktop"
+```
+
+Windows retains the deterministic platform failure tests and the policy and GPUI cases. The small-volume and controlling-terminal checks above are Unix-only. The [browser checks](guest-reader-checks.md#integrated-chrome-and-edge-downloads) measure a separate handoff where the browser owns the destination.
+
 ## Release limitations
 
 An abrupt exit can leave private staging objects behind. There is no automatic

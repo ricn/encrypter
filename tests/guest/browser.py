@@ -1,5 +1,6 @@
 """Fresh, disposable browser profile. Fulfil test requests from memory only."""
 
+import json
 import os
 import sys
 from contextlib import contextmanager
@@ -12,7 +13,8 @@ ORIGIN = "https://probe.invalid"
 
 
 @contextmanager
-def browser(assets=None, *, name=None, local_https=False, tab_zoom=False, fake_video=None):
+def browser(assets=None, *, name=None, local_https=False, tab_zoom=False, fake_video=None,
+            native_downloads=None):
     name = name or sys.argv[1]
     files = {"/": ("text/html", b'<input type="file">'), **(assets or {})}
 
@@ -50,7 +52,17 @@ def browser(assets=None, *, name=None, local_https=False, tab_zoom=False, fake_v
             (extension / "worker.js").write_text("chrome.runtime.onInstalled.addListener(() => {});")
             args = [f"--disable-extensions-except={extension}", f"--load-extension={extension}"]
         env = None
-        if name == "firefox" and sys.platform == "darwin":
+        if native_downloads is not None:
+            if not chromium or not native_downloads.is_dir() or not native_downloads.is_absolute():
+                raise ValueError("Use a disposable Chromium download folder")
+            # Use Chromium's own destination logic instead of Playwright's UUID names.
+            prefs = root / "profile/Default/Preferences"
+            prefs.parent.mkdir(parents=True)
+            prefs.write_text(json.dumps({"download": {
+                "default_directory": str(native_downloads), "directory_upgrade": True,
+                "prompt_for_download": False,
+            }}))
+        if (name == "firefox" and sys.platform == "darwin") or native_downloads is not None:
             # Firefox looks up shared app data outside -profile on macOS.
             # Precreate these folders so macOS won't give them deny-delete ACLs.
             home = root / "home"
@@ -75,4 +87,6 @@ def browser(assets=None, *, name=None, local_https=False, tab_zoom=False, fake_v
             page.goto(ORIGIN)
             yield page
         finally:
-            context.close()
+            # The native interruption trial closes its own browser during a write.
+            if context.browser.is_connected():
+                context.close()

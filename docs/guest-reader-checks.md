@@ -81,6 +81,25 @@ These runs used the integrated reader in separate headless browser profiles with
 
 Every complete file matched the original. Every nonempty partial file matched the corresponding prefix. The page reported **Download requested** even when the disk lacked space. A stopped browser gave no reliable page result. The race and interruption outcomes depend on timing. No guarantee about future destination behavior follows from a preserved marker.
 
+## Integrated Chrome and Edge downloads
+
+On 30 December 2026 Chrome 159.0.8154.113 and Edge 159.0.4402.72 ran the [current reader](guest-release.md#build-identity-and-delivery) from `8feea73` on macOS 27.0.1, Apple M4, 16 GiB. The document and header digests match the simulator run below. The [destination tests](../tests/guest/test_destinations.py) used six fresh headless profiles per browser with prompts off, default browser naming, a stopped server and browser offline mode. The test clicked **Download decrypted file** after review. It checked the actual directory independently.
+
+| Action | Chrome | Edge |
+| --- | --- | --- |
+| Empty file | Exact, zero bytes | Exact, zero bytes |
+| 4 MiB with an occupied name | Original intact, separate exact file | Original intact, separate exact file |
+| Create a competing file exclusively during the write | Replaced marker with exact file | Replaced marker with exact file |
+| Leave 1 MiB free | Canceled, 1,048,576 bytes remained | Canceled, 1,048,576 bytes remained |
+| Cancel at the browser download event | Canceled, no new file | Canceled, no new file |
+| Interrupt the browser after observing 32,768 bytes | 131,072 bytes remained | 262,144 bytes remained |
+
+Each partial file matched the expected prefix. The pre-existing marker kept its bytes and file ID in every trial that started with one. The competing file was created **after** the browser started writing. Its replacement, the partial sizes and whether cancellation wins are timing-dependent. The page reported **Download requested** even when the browser canceled. There was no reliable page result after process interruption.
+
+Edge also completed the [49 exchange cases](formats/interop-guest-v1.md#integrated-client-exchange), keyboard checks and the [isolated HTTPS rollback](../infra/reader/DEPLOYMENT.md). Connected and disconnected privacy runs observed zero processing requests or application storage entries. Readiness took 184 and 160 ms. The reported Wasm peak was 12.5 MiB. Sampled renderer peaks were 366.1 and 367.4 MiB and whole-browser peaks were 807.0 and 785.1 MiB, respectively.
+
+Two Edge virtual camera attempts timed out before submitting a frame while other tests were running. Two subsequent standalone suite runs reached review, stopped capture and passed. The cause remains unconfirmed. A [deterministic camera test](../tests/guest/test_camera.py) advances the test clock by 200 ms during pixel capture. Chrome, Edge, Playwright Firefox 146 and WebKit 26 discarded the frame before worker transfer, stopped capture, returned focus to the key field and accepted a typed retry. Keep physical-camera and loaded-system checks open.
+
 ## Safari on the iPhone simulator
 
 On 30 December 2026 the [integrated candidate at 88582fd](https://github.com/ricn/encrypter/commit/88582fdd3d9992247c0b4a237e44199000cc8edc) ran on iPhone 17 simulators in Xcode 27.0 on an Apple M4 Mac with 16 GiB and macOS 27.0.1. The [current reader](guest-release.md#build-identity-and-delivery) had document SHA-256 `75679b70d12556d6fb3aaf35d23eb11781fd93abf1f4edb1a63a14425c24f4e7` and header inventory SHA-256 `2d8710c77917093274e97bd05c44a61871b60c78089155d9f27ab2230c079fe7`. The loopback HTTP server stopped at readiness, before file selection. The simulator still had its network connection.
@@ -149,8 +168,12 @@ python3 -B tests/guest/test_privacy.py chrome --rss
 python3 -B tests/guest/test_privacy.py msedge --rss
 python3 -B tests/guest/test_privacy.py firefox
 python3 -B tests/guest/test_privacy.py webkit
+python3 -B tests/guest/test_destinations.py chrome
+python3 -B tests/guest/test_destinations.py msedge
 tests/guest/exchange.sh chrome
 ```
+
+The destination runner creates a private disk image on macOS. On a disposable Linux runner pass `--tmpfs` with the [empty 8 MiB mount](publication-failures.md#guest-attachment-refusal-and-retry). The interruption test stops only the browser launched by its own Playwright driver. A missed race or interruption requires another run. Record the observed result even if the browser finishes before cancellation.
 
 The [privacy runner](../tests/guest/test_privacy.py) generates disposable pairs with the independent writer. It allows only the loopback document and local Blobs through browser routing. The second run stops the server before selection and enables browser offline emulation except on WebKit, where that would also disable Blob reads. The host network stays unchanged. Playwright downloads use unique temporary paths, so repeat the destination checks separately.
 

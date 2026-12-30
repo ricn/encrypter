@@ -103,6 +103,11 @@ jobs:
           python3 -B infra/reader/test_build.py
           python3 -B tests/guest/test_device.py
           tests/guest/exchange.sh --native-only
+      - &guest-space
+        name: Check guest refusal and retry on an isolated small volume
+        if: runner.os != 'Windows'
+        timeout-minutes: 10
+        run: bash tests/guest/check-space.sh
       - name: Report Linux workspace coverage
         if: runner.os == 'Linux'
         run: |
@@ -156,5 +161,6 @@ jobs:
       - run: bash tests/check-macos-workspace.sh
       - *guest-fixtures
       - *guest-clients
+      - *guest-space
       - *clean-cargo
       - *save-cargo

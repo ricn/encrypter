@@ -39,6 +39,16 @@ Object.defineProperty(navigator, "mediaDevices", {value: {
 const realNow = performance.now.bind(performance);
 feed.jump = 0;
 performance.now = () => realNow() + feed.jump;
+// Exercise the frame deadline before the decoder receives any pixels.
+const readPixels = CanvasRenderingContext2D.prototype.getImageData;
+CanvasRenderingContext2D.prototype.getImageData = function (...args) {
+    const image = readPixels.apply(this, args);
+    if (feed.mode === "slow-capture") {
+        feed.slowCapture = true;
+        feed.jump += 200;
+    }
+    return image;
+};
 window.Worker = class extends Worker {
     constructor(url, options) {
         super(url, options);

@@ -153,6 +153,15 @@ def exercise(engine):
             assert page.evaluate("document.activeElement.id === 'key'")
             assert scan.is_enabled()
 
+        def manual_retry():
+            page.evaluate("feed.manual = true")
+            enter_key(field, key.decode("ascii"))
+            page.locator("#check").click()
+            review.wait_for()
+            page.locator("#back").click()
+            page.evaluate("feed.manual = false")
+            stopped()
+
         assert not scan.is_visible()
         choose(page, source)
         assert page.evaluate("feed.calls === 0")
@@ -160,13 +169,7 @@ def exercise(engine):
         start("deny")
         refused("Couldn’t use the camera")
         assert page.evaluate("feed.calls === 1")
-        page.evaluate("feed.manual = true")
-        enter_key(field, key.decode("ascii"))
-        page.locator("#check").click()
-        review.wait_for()
-        page.locator("#back").click()
-        page.evaluate("feed.manual = false")
-        stopped()
+        manual_retry()
         start("pending")
         scan.click()
         assert scan.is_disabled()
@@ -186,6 +189,10 @@ def exercise(engine):
         for mode in ("padding", "oversize"):
             start(mode, [code])
             refused("single guest QR")
+        start("slow-capture", [code])
+        refused("timed out")
+        assert page.evaluate("feed.slowCapture && feed.frames === 0")
+        manual_retry()
         for mode in ("late", "stall"):
             start(mode, [code])
             refused("timed out")
