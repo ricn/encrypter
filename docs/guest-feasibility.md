@@ -31,11 +31,11 @@ The selected route is a local download on all targets. The probe checks syntheti
 
 | Browser | Download evidence | Still to verify |
 | --- | --- | --- |
-| Desktop Chrome | Chrome 159.0.8154.113 delivered empty and 4 MiB files offline. Forced-path checks below. | Normal settings, low storage and interruption |
+| Desktop Chrome | Chrome 159.0.8154.113 delivered empty and 4 MiB files offline. Default naming, low storage and forced paths tested. | Interactive prompts and interruption |
 | Desktop Edge | Edge 159.0.4402.72 delivered empty and 4 MiB files offline. Forced-path checks below. | Normal settings, low storage and interruption |
 | Desktop Firefox | Playwright Firefox 146.0.1 and 162.0.1 delivered empty and 4 MiB files offline | Retail Firefox settings, user workflow and failure cases |
 | Desktop Safari | Playwright WebKit 26.0 delivered empty and 4 MiB files offline | Retail Safari run |
-| iOS Safari | Simulator verified v1 files. Neither picker was exposed. | Download and Files workflow on a physical device |
+| iOS Safari | Physical iPhone Air verified v1 files. No completed download observation. | Offline downloads, prompts and Files workflow |
 | Android Chrome | API review only | Physical device run |
 
 To complete #172, repeat ordinary downloads in clean profiles with disposable data, offline after startup. Record the browser, OS, settings, user gestures and any extra steps. Test empty and maximum files, an occupied name, concurrent writers, user cancellation, low storage and interruptions. Independently compare completed bytes, inspect existing files and record leftovers. Separate those observations from page-visible results. Repeat with the integrated reader in [#187](https://github.com/ricn/encrypter/issues/187), including denial before handoff, retry, network and storage checks. No target is release-qualified by this probe alone.
@@ -58,6 +58,12 @@ In Chrome 159, Firefox 146 and WebKit 26, removing either Worker or Blob support
 The harness set Playwright to accept downloads into a temporary directory. No additional confirmation appeared. For both the empty Blob and the 4 MiB binary Blob, automation checked the suggested name `probe.bin` and every completed byte after the page revoked the URL and removed the link. The one-second cleanup delay is an experimental setting. The model omits the real worker, role and approval checks. These observations do not establish a universal safe delay, collision behavior or support for the integrated reader.
 
 In Chrome, Edge, Firefox 146 and WebKit, forcing object URL creation to throw produced **Download request failed**. Restoring the API and clicking again did nothing. A newly staged and approved attempt worked. Every successful dispatch reported **Download requested**.
+
+#### Default naming and limited storage
+
+On 30 December 2026 on an M4 Mac running macOS 27.0.1, headless Chrome 159.0.8154.113 used a fresh profile, a temporary download folder, prompts off and the default Chromium download behavior. The [sample page](../tests/guest/samples.html) ran offline after loading. Both buttons suggested the same randomly generated name. Chrome kept the empty file and added ` (1)` before the second file's extension. The 4 MiB contents matched byte for byte. In a separate run a competing writer created an 11-byte marker at the start event. The marker survived and Chrome renamed the download.
+
+A repeat in a disposable 32 MiB HFS+ disk image left 1,273,856 bytes free before the 4 MiB request. The page reported **Download requested**. Automation reported cancellation. The original empty file survived and no complete second file appeared. A 1,245,184-byte `.crdownload` matched the requested prefix and was still present two seconds after the browser closed. The test image was detached and removed. This is one desktop configuration. Do not fill a personal device to reproduce it.
 
 #### Forced destination checks
 
@@ -118,7 +124,19 @@ Base revision `a760ba8` plus this probe, Rust 1.101.0 release, Apple M4 with 16 
 | Playwright WebKit 26.0 | 41 | 17 | 16 | 19 | 37 | 94 | 306 |
 | Safari, iPhone 17 simulator, iOS 27.0 (24A434) | 297 | 36 | 30 | 36 | 63 | 168 | 542 |
 
-Loading the 16 MiB case into the worker before Rust execution took another 5, 13, 10, 8, 5 and 18 ms respectively. All desktop builds passed all 16 cases. The difference in Firefox execution time at 4 MiB warrants checking representative release builds. The simulator runs on the Mac. It establishes no phone memory or latency budget. Retail Firefox and Safari and physical iOS and Android devices still need measurements.
+Loading the 16 MiB case into the worker before Rust execution took another 5, 13, 10, 8, 5 and 18 ms respectively. All desktop builds passed all 16 cases. The difference in Firefox execution time at 4 MiB warrants checking representative release builds. The simulator runs on the Mac. It establishes no phone memory or latency budget. Retail desktop Firefox and Safari and physical Android still need measurements.
+
+#### Physical iPhone Air
+
+On 30 December 2026, Safari 27.2 on an iPhone Air running iOS 27.2.1 passed all 16 cases in a complete foreground run. The first attempt ended in an unclassified failure. The repeat recorded one numeric result per case. It rejected the collection, four corruptions and both size violations. Cancellation returned within timer precision, no result arrived in the next 500 ms and a fresh worker verified the public fixture. These observations cover signed v1. They establish neither guest authorization nor download success.
+
+| First worker startup | Empty | 4 KiB | 65,537 B | 1 MiB | 4 MiB | 16 MiB stress |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 410 ms | 264 ms | 266 ms | 292 ms | 682 ms | 1,982 ms | 7,494 ms |
+
+The trial used the probe at `92ba4e3`, WebAssembly SHA-256 `4b9b73990fe90dd9e45b5e90f20ecc15a90a543c8bd5ce4c5bd6133a42cc6f4a`. Each worker fetched its assets over local Wi-Fi. Startup includes that transfer. The remaining columns measure execution after input loading. Loading the 4 and 16 MiB cases added 6 and 15 ms. The 4 MiB case used 8 MiB of linear memory plus a 4,238,285-byte input buffer. Linear memory reached 23,199,744 bytes in the stress case. These are allocation counts. Total device peak, reclamation and export copies remain unknown. Keep the 4 MiB proposal provisional.
+
+#### Desktop memory and cancellation
 
 **Memory and copies.** WebAssembly linear memory started at 8 MiB and stayed there through 4 MiB inputs. It grew to 23,199,744 bytes for the largest accepted case. The worker checked that MEMFS shared the 16,871,325-byte input buffer. Those two live allocations total 38.2 MiB. Budget another 16.1 MiB if the source is memory-backed. A separate export buffer would add another 16 MiB. These counts exclude engine overhead and any internal browser copies.
 
@@ -212,4 +230,8 @@ python3 -B tests/guest/save.py webkit --compare-opfs
 
 The [desktop harness](../tests/guest/browser.py) intercepts asset requests and uses temporary profiles. The Edge measurements used the signed macOS binary from an extracted package with Playwright’s executable path set explicitly. The commands above use the installed channel. Browser helpers can run outside the profile. Use a disposable OS account for isolation. The [verification runner](../tests/guest/verify.py) generates disposable inputs and checks all 16 outcomes. The separate Chrome memory run uses the DevTools process list and macOS `ps`. For the failed bare target check, use `cargo check --release --locked -p mooseoft-file --target wasm32-unknown-unknown --keep-going` with that Rust target installed.
 
-For the iOS simulator, run `python3 -B tests/guest/verify.py serve` and open the printed loopback address in a disposable simulator's Safari. The [test page](../tests/guest/simulator.html) loads synthetic fixtures over loopback, lists the measurements, checks for a successful retry and displays **Passed**. Stop the server with Ctrl+C. This is a local benchmark. It provides no evidence about a deployed reader's network isolation or storage privacy.
+Run `python3 -B tests/guest/test_device.py` for the local server checks. For a simulator, use `python3 -B tests/guest/verify.py serve` and open the printed loopback address. For a phone on a trusted private network, pass the Mac's specific private IPv4 address, for example `python3 -B tests/guest/verify.py serve --bind "$(ipconfig getifaddr en0)"` when Wi-Fi uses en0. The random path is temporary. Stop with Ctrl+C or let it expire after one hour.
+
+1. Open the address in the browser and keep the tab visible. The [benchmark](../tests/guest/simulator.html) loads synthetic fixtures and a fresh worker per case. Capture the result table, device, OS and browser version. The reusable server accepts no result uploads.
+2. Select **Continue to the download test**. When the [sample page](../tests/guest/samples.html) loads, disconnect the network. Test browser cancellation if offered, then the empty and 4 MiB samples. Keep both files and decline any replacement. Record prompts, renaming, previews, sizes, errors and leftovers separately from the page message. Compare with the [independent byte expectations](#try-the-download-on-a-device).
+3. Reconnect after the test. This temporary HTTP server is for synthetic observations only. It cannot establish HTTPS readiness, trust in the deployment or offline operation of a complete reader. Repeat the secure-context check separately before qualifying a browser.

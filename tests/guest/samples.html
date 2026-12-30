@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:,">
+<title>Sample downloads</title>
+<style>
+    body { font: 1rem/1.5 system-ui; margin: 1rem auto; max-width: 32rem; padding: 0 1rem }
+    h1 { font-size: 1.35rem }
+    button { font: inherit; margin: .25rem 0; padding: .6rem }
+    output { display: block; font-weight: bold; margin-top: 1rem }
+</style>
+<h1>Sample downloads</h1>
+<p>Browser behavior only. This page uses synthetic files and never asks for keys.
+It cannot qualify a secure guest reader.</p>
+<p>Go offline now. Choose an empty local folder if asked. Both buttons suggest
+<strong></strong>. Keep both files. Cancel if prompted to replace anything.</p>
+<p>1. Try an empty download and cancel in the browser if offered. Then download the empty file.</p>
+<button id="empty">Download empty file</button>
+<p>2. Download the larger file. Note any prompt, rename, preview or error.
+Check the files in Downloads and report their sizes.</p>
+<button id="maximum">Download 4 MiB file</button>
+<output></output>
+<script>
+const name = "mooseoft-test-" + Array.from(crypto.getRandomValues(new Uint8Array(5)),
+    n => n.toString(16).padStart(2, "0")).join("") + ".bin";
+document.querySelector("strong").textContent = name;
+function sample(size) {
+    const message = document.querySelector("output");
+    const link = document.createElement("a");
+    try {
+        const bytes = new Uint8Array(size);
+        for (let i = 0; i < size; i++) bytes[i] = i % 256;
+        link.download = name;
+        link.href = URL.createObjectURL(new Blob([bytes], {type: "application/octet-stream"}));
+        document.body.append(link);
+        link.click();
+        message.textContent = "Download requested. Check your browser’s downloads.";
+    } catch {
+        message.textContent = "Download request failed.";
+    } finally {
+        setTimeout(() => {
+            if (link.href) URL.revokeObjectURL(link.href);
+            link.remove();
+        }, 1000);
+    }
+}
+document.querySelector("#empty").onclick = () => sample(0);
+document.querySelector("#maximum").onclick = () => sample(4 * 1024 * 1024);
+</script>
+</html>

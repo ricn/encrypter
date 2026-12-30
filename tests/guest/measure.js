@@ -1,6 +1,6 @@
 const measure = (file, cancel) => new Promise((resolve, reject) => {
     const start = performance.now();
-    const worker = new Worker("/worker.js");
+    const worker = new Worker("worker.js");
     const timer = setTimeout(() => {
         worker.terminate();
         reject(Error("worker timed out"));
