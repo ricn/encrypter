@@ -1,0 +1,180 @@
+# Guest attachment feasibility
+
+30 December 2026 · [Tracker #169](https://github.com/ricn/encrypter/issues/169) · [Proposed workflow](../ARCHITECTURE.md#guest-attachments-proposed) · [Threat model](threat-model.md#guest-attachments-proposed)
+
+**Decision on [#169](https://github.com/ricn/encrypter/issues/169)** · Allow browser-managed downloads for verified guest plaintext. Guests need no installation. CLI and Desktop retain [exclusive publication](../ARCHITECTURE.md#opening-and-export) for files and directories, including encrypted attachments and recovery. The [wire draft](formats/guest-v1.md) and [input rules](formats/guest-inputs-v1.md) remain candidates. The file verification experiment uses signed v1 archives and public test credentials.
+
+## Saving a verified file
+
+[Issue #172](https://github.com/ricn/encrypter/issues/172) evaluates a local download. Check for offline readiness, the required worker, WebAssembly, Blob and object URL support and a usable download mechanism before asking for the key. If unavailable, explain **“This browser can’t download the decrypted file locally. Try a supported browser.”** Never upload the file or require a native save picker. Capability checks cannot predict every browser setting or policy.
+
+1. Keep the staged bytes private through full verification, the signed guest role check and sender review. Cancellation, changed input, stale results and failed checks prevent handoff.
+2. On **Download decrypted file**, release the exact approved bytes once. Use a local `application/octet-stream` Blob and suggest only the checked basename. Never preview, auto-open or stream unchecked bytes to a destination.
+3. After issuing the request, say **“Download requested. Check your browser’s downloads.”** Report a detectable failure to issue the request. The browser handles path selection, collisions, renaming or replacement, cancellation and completion. The page cannot guarantee exclusive creation or a completed save.
+4. Release the worker and application buffers. [Revoke the Blob URL](https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Schemes/blob#memory_management) without interrupting the browser's use of it. Test that timing on each target. Require fresh verification and approval for a retry. The reader cannot cancel an already dispatched download or remove its history or partial files.
+
+### Comparison with other mechanisms
+
+The original experiment checked whether a browser could guarantee native exclusive publication. None of the APIs below established that guarantee. The revised contract ends at the approved download request.
+
+| Candidate | Who controls the destination and what the page can establish |
+| --- | --- |
+| [Download](https://developer.mozilla.org/en-US/docs/Web/API/HTMLAnchorElement/download) | The browser and its settings control the path, conflict handling and progress. The page suggests a name and can say it requested a download. It cannot certify a new path or completion. |
+| [Save picker](https://developer.mozilla.org/en-US/docs/Web/API/Window/showSaveFilePicker) | The user can select an existing file in the browser or OS dialog. An [exclusive writable stream](https://developer.mozilla.org/en-US/docs/Web/API/FileSystemFileHandle/createWritable) can lock a writer to that file and still replace it. A successful close does not prove the name was free. |
+| Directory picker | The user grants access to a directory. [Getting a handle with creation enabled](https://developer.mozilla.org/en-US/docs/Web/API/FileSystemDirectoryHandle/getFileHandle) can open an existing file. A prior absence check races another writer. An empty file is also an occupied name. |
+| [Origin-private file system](https://developer.mozilla.org/en-US/docs/Web/API/File_System_API/Origin_private_file_system) (OPFS) | Browser storage is invisible as an ordinary user file. Moving a staged entry there cannot deliver the file to the guest. Persistent browser staging also conflicts with the privacy requirement. |
+| [System share sheet](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/share) | The OS and receiving app control where the bytes go. Handoff can expose plaintext to another service and gives the page no proof of exclusive local publication. |
+
+### Browser evidence
+
+The selected route is a local download on all targets. The probe checks synthetic downloads without a production reader. [MDN compatibility data](https://github.com/mdn/browser-compat-data/blob/main/api/Window.json) and the [Chromium API guide](https://developer.chrome.com/docs/capabilities/web-apis/file-system-access) informed the picker comparison. Picker support does not determine download eligibility.
+
+| Browser | Download evidence | Still to verify |
+| --- | --- | --- |
+| Desktop Chrome | Chrome 159.0.8154.113 delivered empty and 4 MiB files offline | User workflow and failure cases |
+| Desktop Edge | API review only | Browser run |
+| Desktop Firefox | Playwright Firefox 146.0.1 and 162.0.1 delivered empty and 4 MiB files offline | Retail Firefox settings, user workflow and failure cases |
+| Desktop Safari | Playwright WebKit 26.0 delivered empty and 4 MiB files offline | Retail Safari run |
+| iOS Safari | Simulator verified v1 files. Neither picker was exposed. | Download and Files workflow on a physical device |
+| Android Chrome | API review only | Physical device run |
+
+To complete #172, repeat ordinary downloads in clean profiles with disposable data, offline after startup. Record the browser, OS, settings, user gestures and any extra steps. Test empty and maximum files, an occupied name, concurrent writers, user cancellation, low storage and interruptions. Independently compare completed bytes, inspect existing files and record leftovers. Separate those observations from page-visible results. Repeat with the integrated reader in [#187](https://github.com/ricn/encrypter/issues/187), including denial before handoff, retry, network and storage checks. No target is release-qualified by this probe alone.
+
+### Disposable save observations
+
+[The save probe](../tests/guest/save.py) switches a disposable Playwright profile offline after loading its test page. It models review with synthetic bytes and deliberately leaves an invalidated button clickable. In Chrome, both Firefox builds and Playwright WebKit, decline, cancellation before handoff, file or key replacement and a late result each produced zero download requests and zero download events. An approved click dispatched a local Blob through a temporary link. A second click produced no extra download. Automation observed no remote request during these checks.
+
+The harness set Playwright to accept downloads into a temporary directory. No additional confirmation appeared. For both the empty Blob and the 4 MiB binary Blob, automation checked the suggested name `probe.bin` and every completed byte after the page revoked the URL and removed the link. The one-second cleanup delay is an experimental setting. The model omits the real worker, role and approval checks. These observations do not establish a universal safe delay, collision behavior or support for the integrated reader.
+
+The optional OPFS comparison uses a unique private directory. It never opens a host picker. The OPFS measurements exercise handle semantics only. The [File System Standard](https://fs.spec.whatwg.org/#files-and-directories) leaves interactions with external applications to implementations.
+
+| Exercise | Chrome | Firefox (both builds) and Playwright WebKit |
+| --- | --- | --- |
+| Request downloads offline | Both suggested names and both files matched | Same |
+| Open an exclusive writer, then request another before close | Second writer raised `NoModificationAllowedError` | Second writer opened and was aborted |
+| Write to that occupied entry | Original bytes until close, then replacement | Same |
+| Check absence, let another tab create the file, open with creation enabled | Found competitor bytes and replaced them | Same |
+| Move a complete stage onto an occupied name | Stage disappeared, destination replaced | Same |
+| Abort after writing a prefix | New name remained empty, existing file kept original bytes | Same |
+| Close the writing tab before closing the stream | New name remained empty, existing file kept original bytes | Same |
+| Write a prefix then 1 MiB under a 64 KiB origin quota | `QuotaExceededError`. New name remained empty, existing file kept original bytes. | Untested |
+
+Only automation could inspect the completed download. The remaining rows concern OPFS. Aborting a stream models cancellation after selection and the quota test limits browser storage. Neither tests OS dialog cancellation, a full host volume or a process crash. These observations explain the limits of direct writing. They do not predict how a browser handles files in Downloads.
+
+### Firefox startup and worker loading on macOS
+
+On macOS 27.0.1, Firefox 146.0.1 timed out before it opened the test page. Even a blank launch with a temporary profile and a separate `HOME` stalled. Firefox 162.0.1 reported a missing profile folder. Firefox also looks up shared application data outside the profile, consistent with [Playwright issue 42768](https://github.com/microsoft/playwright/issues/42768).
+
+Pointing `CFFIXED_USER_HOME` at a fresh test directory let both builds start in about one second. The [harness](../tests/guest/browser.py) sets this and `HOME` only for Firefox on macOS. It creates the standard folders up front so macOS does not attach deletion restrictions that prevent cleanup. The 15-second timeout and browser protections stay in place. No change to the user's profile or permissions is required.
+
+A separate worker check on Firefox 146.0.1 loaded the worker and fetched a local test asset, but the synchronous `importScripts()` request never reached Playwright's in-memory route. It failed with `NetworkError`. Firefox 162.0.1 routed all three requests. The [QR](../tests/guest/qr_probe.py) and [verification](../tests/guest/verify.py) probes now send each worker with its JavaScript dependency in one local response. The WebAssembly files still load separately.
+
+## Running the Rust verifier
+
+For [#171](https://github.com/ricn/encrypter/issues/171), the [test example](../crates/mooseoft-file/examples/guest_probe.rs) calls the existing [stream reader](../crates/mooseoft-file/src/envelope.rs) and [package verifier](../crates/mooseoft-file/src/package.rs), including the [identity signature checks](../crates/mooseoft-identity/src/signed.rs). The worker returns status and resource measurements only. A successful result here means the v1 file checks passed. There is no guest role, identity trust decision or plaintext export. Those decisions stay in [mooseoft-app](../crates/mooseoft-app/src/files.rs).
+
+- The locked `wasm32-unknown-unknown` release check failed. The filesystem capability dependencies pull in `errno` and `io-extras`, `rand` pulls in `getrandom` without browser support, and the AWS-LC C build lacked target standard headers.
+- `wasm32-unknown-emscripten` with Emscripten 7.0.5 built the same crates and AWS-LC with the existing lockfile. The experiment uses Emscripten's in-memory filesystem for input, a bounded Rust slice for private staging and the public recovery fixture for opening v1. A shipping reader must isolate portable verification from native selection, profiles, credentials, locks and publication. It must never ask for recovery words.
+- The [worker](../tests/guest/worker.js) verified the [published file](../testdata/packages/signed-v1.moose) and synthetic single files. It rejected a collection, truncated final segment, modified content, changed manifest signature and changed root-signed membership. The last three changes were re-encrypted with valid stream authentication to reach the inner checks. A valid 16 MiB + 1 byte payload exhausted the staging limit. A synthetic input one byte over 17 MiB was refused before reading its buffer.
+
+### Measurements
+
+Base revision `a760ba8` plus this probe, Rust 1.101.0 release, Apple M4 with 16 GiB, macOS 27.0.1 arm64. The uncompressed module was 1,445,896 bytes plus 55,556 bytes of generated JavaScript. These are individual observations, rounded to milliseconds. Each input gets a new worker. Cold start measures the first worker through runtime readiness in a fresh profile. Subsequent columns measure Rust execution including fixture key derivation, verification and staging cleanup. Desktop runs used the [combined worker scripts](#firefox-startup-and-worker-loading-on-macos) and in-memory routes in Playwright 1.58.0, except Firefox 162.0.1 which used Playwright 1.66.1. Each browser ran separately. The earlier simulator measurement used loopback HTTP, separate scripts and synthetic blobs, with other builds running on the host.
+
+| Runtime | Cold start | Empty | 4 KiB | 65,537 B | 1 MiB | 4 MiB | 16 MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Chrome 159.0.8154.113 | 32 | 20 | 22 | 22 | 40 | 92 | 289 |
+| Playwright Firefox 146.0.1 | 58 | 130 | 129 | 141 | 365 | 1,024 | 3,825 |
+| Playwright Firefox 162.0.1 | 40 | 16 | 16 | 18 | 37 | 101 | 290 |
+| Playwright WebKit 26.0 | 41 | 17 | 16 | 19 | 37 | 94 | 306 |
+| Safari, iPhone 17 simulator, iOS 27.0 (24A434) | 297 | 36 | 30 | 36 | 63 | 168 | 542 |
+
+Loading the 16 MiB case into the worker before Rust execution took another 5, 10, 8, 5 and 18 ms respectively. Both Firefox builds passed all 16 cases. The difference in execution time at 4 MiB warrants checking representative release builds. The simulator runs on the Mac. It establishes no phone memory or latency budget. Desktop Edge, retail Firefox and Safari, and physical iOS and Android devices still need measurements.
+
+**Memory and copies.** WebAssembly linear memory started at 8 MiB and stayed there through 4 MiB inputs. It grew to 23,199,744 bytes for the largest accepted case. The worker checked that MEMFS shared the 16,871,325-byte input buffer. Those two live allocations total 38.2 MiB. Budget another 16.1 MiB if the source is memory-backed. A separate export buffer would add another 16 MiB. These counts exclude engine overhead and any internal browser copies.
+
+In a separate Chrome run, sampling the sum of the three renderer processes' resident sizes with `ps` approximately every 10 ms plus sampling overhead gave 318.2 MiB before the 16 MiB run, 358.1 MiB at the observed peak and 320.5 MiB half a second after cleanup. The same processes reached 359.1 MiB during cancellation and settled at 321.0 MiB. Sampling can miss peaks and count shared pages more than once. Total browser memory and physical mobile peaks remain unmeasured.
+
+**Cancellation.** Terminate the worker immediately after it opens the stream and allocates its stage. On all five tested builds the terminate call returned within timer precision, no late result arrived during the next 500 ms and a fresh worker verified the public fixture. Termination time is not evidence of erasure or immediate memory reclamation.
+
+### Proposed limits for the next experiment
+
+Use **4 MiB of original bytes, 5 MiB of attachment bytes and one 4 MiB private stage** on both ends for the next trial. This stays within the observed initial linear memory and leaves room to measure delivery copies. Keep one operation active. The 16 MiB run is a stress case. These are provisional budgets, pending real device, save and protocol review.
+
+1. On the sender, check the pinned file size and bound actual bytes read, framing overhead and staged ciphertext with checked arithmetic. Refuse growth beyond either limit before publication or key disclosure.
+2. On the reader, check the file size before materializing a buffer. Recheck in Rust, validate lengths before allocation, and count actual input and staged bytes through authenticated EOF. Stop on overflow or exhaustion.
+3. For the trial, retain the v1 4,096-byte segment and 65,536-byte frame and signed-record ceilings. Budget at most 64 KiB of recipient header, two signed records, 1,024 content frames and 255 UTF-8 bytes for the original basename. Require the total caps even when individual fields fit. Confirm these budgets against the eventual guest design. No v1 limits change.
+
+## Guest input checks
+
+For [#174](https://github.com/ricn/encrypter/issues/174) the [reviewed input profile](formats/guest-inputs-v1.md) defines separate limits for scanning. The reader can accept typed or pasted credentials even on a device where scanning cannot meet those limits. No camera or QR decoder is needed for file verification.
+
+### QR experiment
+
+On 30 December 2026 on an Apple M4 running macOS 27.0.1, the [probe](../tests/guest/qr_probe.py) loaded a digest-pinned ZXing-WASM 3.1.9 build into an isolated [worker](../tests/guest/qr_probe.js). It then went offline. Segno 1.6.6 supplied version 5-M symbols with 73 dummy bytes, a four-module margin and six pixels per module. No guest secret, real camera or user file was involved. Each cell shows the longest of ten decoder calls in the [desktop configurations above](#measurements). Single and double symbols returned the correct byte strings and counts. Blank and noise frames returned zero results.
+
+| Synthetic RGBA8 frame | Chrome 159.0.8154.113 | Firefox 146.0.1 | Firefox 162.0.1 | WebKit 26.0 |
+| --- | ---: | ---: | ---: | ---: |
+| 640 × 480, one symbol | 7.7 ms | 7 ms | 4 ms | 6 ms |
+| 1,280 × 720, one symbol | 2.7 ms | 11 ms | 3 ms | 2 ms |
+| 720 × 1,280, one symbol | 2.4 ms | 12 ms | 3 ms | 2 ms |
+| 1,280 × 720, two symbols | 2.8 ms | 13 ms | 3 ms | 2 ms |
+| 1,280 × 720, blank | 2.4 ms | 10 ms | 3 ms | 2 ms |
+| 1,280 × 720, synthetic noise | 4.2 ms | 34 ms | 5 ms | 4 ms |
+
+All four builds reported 22,282,240 bytes of WebAssembly linear memory after each decode. The proposed 24 MiB decoder cap leaves 2.75 MiB above that observation. Two full-size RGBA8 frames use 7,372,800 bytes of the separate 8 MiB buffer allowance. A third would exceed it. The 200 ms deadline includes frame handling and delivery. A 200 ms minimum interval bounds admissions to five per second. The 30-second scan window follows [Desktop's public-code flow](../apps/desktop/src/device_code.rs) with a separate decoder and credential parser for guest secrets.
+
+These are desktop measurements of individual decoder calls after startup. The probe constructs frames in memory and checks raw bytes. It does not enforce the production memory ceiling or scan lifecycle, test malformed symbols exhaustively or measure native camera buffers, total memory, permission handling, background suspension or track cleanup. A real decoder must enforce the budget before allocation. The test package is only a measurement tool. Before enabling Scan, repeat with actual camera input, poor lighting, multiple codes, permission races and cancellation on the [target devices](https://github.com/ricn/encrypter/issues/171).
+
+### File and scanner decisions
+
+The [offline tests](../tests/guest/test_inputs.py) run the [input examples](../testdata/guest/inputs-v1.json) against a [test-only model](../tests/guest/input_profile.py) and the existing candidate credential and basename parsers. They check frame sizes and deadlines, stale replies, ambiguous and malformed payloads, suffix and prefix exclusions, short reads, OS metadata decisions and mismatched lengths. A macOS run also changed the mode of a disposable open file after replacing its path. The original handle reflected the changed mode.
+
+The model uses synthetic Windows attributes and Unix modes. Future [creation](https://github.com/ricn/encrypter/issues/181) and [reader](https://github.com/ricn/encrypter/issues/177) checks must exercise actual handles, links, streams, metadata changes at commit and correctly signed blocked files through both clients and browser review. Check that refusal releases no data and leaves trust unchanged.
+
+### Reproduce the input checks
+
+Use the [candidate Python environment](formats/interop-guest-v1.md#reproduce-the-checks). Only the optional browser experiment requires the extra packages below. Prepare the archive once. The probe verifies its SHA-256 before loading any code. All browser assets are served locally from memory.
+
+```sh
+python3 -B tests/guest/test_inputs.py
+python3 -m pip install segno==1.6.6 playwright==1.58.0
+python3 -m playwright install firefox webkit
+mkdir -p target
+npm pack zxing-wasm@3.1.9 --ignore-scripts --pack-destination target
+python3 -B tests/guest/qr_probe.py chrome target/zxing-wasm-3.1.9.tgz
+python3 -B tests/guest/qr_probe.py firefox target/zxing-wasm-3.1.9.tgz
+python3 -B tests/guest/qr_probe.py webkit target/zxing-wasm-3.1.9.tgz
+```
+
+For the second Firefox run, use a separate Python 3.12 environment with Playwright 1.66.1 and Segno 1.6.6. Run `python3 -m playwright install firefox` in that environment and repeat the same Firefox commands. Use the [matching browser for each Playwright version](https://playwright.dev/python/docs/browsers).
+
+## Reproduce
+
+Run from the repository root with the pinned Rust toolchain. The ordinary package tests cover the native fixture and staging checks offline. The browser probes are opt-in. Use Python 3.9 or later with Playwright 1.58.0 and its Firefox and WebKit builds, a local Chrome install and an activated [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html) 7.0.5. Install the Rust target once with `rustup target add wasm32-unknown-emscripten`. The save probe can run independently without Rust or Emscripten.
+
+```sh
+cargo test --locked --release -p mooseoft-file
+cargo build --locked --release -p mooseoft-file --example guest_probe
+cargo rustc --release --locked -p mooseoft-file --example guest_probe \
+  --target wasm32-unknown-emscripten -- \
+  -C link-arg=-sSTACK_SIZE=2097152 -C link-arg=-sINITIAL_MEMORY=8388608 \
+  -C link-arg=-sALLOW_MEMORY_GROWTH=1 -C link-arg=-sMAXIMUM_MEMORY=33554432 \
+  -C link-arg=-sEXPORTED_RUNTIME_METHODS=FS,callMain,HEAPU8 \
+  -C link-arg=-sENVIRONMENT=worker
+
+for browser in chrome firefox webkit; do
+  python3 -B tests/guest/save.py "$browser"
+  python3 -B tests/guest/verify.py "$browser"
+done
+python3 -B tests/guest/verify.py chrome --rss
+
+# Optional comparison against browser-private file handles
+python3 -B tests/guest/save.py chrome --compare-opfs
+python3 -B tests/guest/save.py firefox --compare-opfs
+python3 -B tests/guest/save.py webkit --compare-opfs
+```
+
+The [desktop harness](../tests/guest/browser.py) intercepts asset requests and uses temporary profiles. The [verification runner](../tests/guest/verify.py) generates disposable inputs and checks all 16 outcomes. The separate Chrome memory run uses the DevTools process list and macOS `ps`. For the failed bare target check, use `cargo check --release --locked -p mooseoft-file --target wasm32-unknown-unknown --keep-going` with that Rust target installed.
+
+For the iOS simulator, run `python3 -B tests/guest/verify.py serve` and open the printed loopback address in a disposable simulator's Safari. The [test page](../tests/guest/simulator.html) loads synthetic fixtures over loopback, lists the measurements, checks for a successful retry and displays **Passed**. Stop the server with Ctrl+C. This is a local benchmark. It provides no evidence about a deployed reader's network isolation or storage privacy.
