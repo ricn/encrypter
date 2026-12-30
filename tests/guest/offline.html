@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; connect-src 'self'; worker-src 'self'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:,">
+<title>Offline verification test</title>
+<style>
+    body { font: 1rem/1.5 system-ui; margin: 1rem auto; max-width: 32rem; padding: 0 1rem }
+    h1 { font-size: 1.35rem }
+    button { font: inherit; margin: .25rem 0; padding: .6rem }
+    output { display: block; font-weight: bold; margin: 1rem 0 }
+</style>
+<h1>Offline verification test</h1>
+<p>This test loads a synthetic signed file and a verification worker. No personal files or keys are needed.</p>
+<p>When ready, stop the test server or go offline. Then select <b>Verify sample</b> within two minutes.</p>
+<output>Loading the sample and worker…</output>
+<button id="verify" disabled>Verify sample</button>
+<button id="cancel" disabled>Cancel</button>
+<p>The download is a separate 4 MiB test pattern. No contents from the verified file leave the worker.</p>
+<button id="download" hidden>Download marker</button>
+<script src="measure.js"></script>
+<script>
+const message = document.querySelector("output");
+const verify = document.querySelector("#verify");
+const cancel = document.querySelector("#cancel");
+const download = document.querySelector("#download");
+const trial = new AbortController();
+
+function cancelTrial() {
+    trial.abort();
+    verify.disabled = cancel.disabled = true;
+    verify.onclick = download.onclick = null;
+    download.hidden = true;
+    message.textContent = "Canceled";
+}
+window.addEventListener("pagehide", cancelTrial);
+cancel.onclick = cancelTrial;
+
+function waitForDisconnect() {
+    return new Promise(start => {
+        message.textContent = "Ready to disconnect";
+        verify.disabled = cancel.disabled = false;
+        verify.onclick = () => {
+            verify.disabled = true;
+            verify.onclick = null;
+            message.textContent = "Verifying…";
+            start();
+        };
+    });
+}
+
+async function run() {
+    const signal = trial.signal;
+    const response = await fetch("4194304", {cache: "no-store", signal});
+    if (!response.ok) throw Error();
+    const file = await response.blob();
+    const result = await measure(file, false, {marker: true, beforeInput: waitForDisconnect, signal});
+    if (signal.aborted) return;
+    if (result.status === "rejected" && result.sample === undefined) {
+        cancel.disabled = true;
+        message.textContent = "Sample rejected";
+        return;
+    }
+    if (result.status !== "verified" || result.sample?.byteLength !== 4194304) throw Error();
+    message.textContent = "Verified · load " + Math.round(result.load) +
+        " ms · Rust " + Math.round(result.verify) + " ms · heap " + result.heap + " bytes";
+    download.hidden = false;
+    download.onclick = () => {
+        cancel.disabled = true;
+        download.hidden = true;
+        download.onclick = null;
+        const link = document.createElement("a");
+        try {
+            const id = Array.from(crypto.getRandomValues(new Uint8Array(8)),
+                n => n.toString(16).padStart(2, "0")).join("");
+            link.download = "mooseoft-test-" + id + ".bin";
+            link.href = URL.createObjectURL(new Blob([result.sample], {type: "application/octet-stream"}));
+            document.body.append(link);
+            link.click();
+            message.textContent = "Download requested. Check your browser’s downloads.";
+        } catch {
+            message.textContent = "Download request failed.";
+        } finally {
+            setTimeout(() => {
+                if (link.href) URL.revokeObjectURL(link.href);
+                link.remove();
+            }, 1000);
+        }
+    };
+}
+
+run().catch(error => {
+    if (trial.signal.aborted) return;
+    cancelTrial();
+    message.textContent = error.name === "TimeoutError" ? "Trial expired. Reconnect and reload." : "Verification failed";
+});
+</script>
+</html>
