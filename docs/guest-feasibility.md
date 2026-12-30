@@ -31,8 +31,8 @@ The selected route is a local download on all targets. The probe checks syntheti
 
 | Browser | Download evidence | Still to verify |
 | --- | --- | --- |
-| Desktop Chrome | Chrome 159.0.8154.113 delivered empty and 4 MiB files offline | User workflow and failure cases |
-| Desktop Edge | API review only | Browser run |
+| Desktop Chrome | Chrome 159.0.8154.113 delivered empty and 4 MiB files offline. Forced-path checks below. | Normal settings, low storage and interruption |
+| Desktop Edge | Edge 159.0.4402.72 delivered empty and 4 MiB files offline. Forced-path checks below. | Normal settings, low storage and interruption |
 | Desktop Firefox | Playwright Firefox 146.0.1 and 162.0.1 delivered empty and 4 MiB files offline | Retail Firefox settings, user workflow and failure cases |
 | Desktop Safari | Playwright WebKit 26.0 delivered empty and 4 MiB files offline | Retail Safari run |
 | iOS Safari | Simulator verified v1 files. Neither picker was exposed. | Download and Files workflow on a physical device |
@@ -42,13 +42,30 @@ To complete #172, repeat ordinary downloads in clean profiles with disposable da
 
 ### Disposable save observations
 
-[The save probe](../tests/guest/save.py) switches a disposable Playwright profile offline after loading its test page. It models review with synthetic bytes and deliberately leaves an invalidated button clickable. In Chrome, both Firefox builds and Playwright WebKit, decline, cancellation before handoff, file or key replacement and a late result each produced zero download requests and zero download events. An approved click dispatched a local Blob through a temporary link. A second click produced no extra download. Automation observed no remote request during these checks.
+[The save probe](../tests/guest/save.py) switches a disposable Playwright profile offline after loading its test page. It models review with synthetic bytes and deliberately leaves an invalidated button clickable. In Chrome, Edge, both Firefox builds and Playwright WebKit, decline, cancellation before handoff, file or key replacement and a late result each produced zero download requests and zero download events. An approved click dispatched a local Blob through a temporary link. A second click produced no extra download. Automation observed no remote request from the page during these checks.
 
 The harness set Playwright to accept downloads into a temporary directory. No additional confirmation appeared. For both the empty Blob and the 4 MiB binary Blob, automation checked the suggested name `probe.bin` and every completed byte after the page revoked the URL and removed the link. The one-second cleanup delay is an experimental setting. The model omits the real worker, role and approval checks. These observations do not establish a universal safe delay, collision behavior or support for the integrated reader.
 
+In Chrome, Edge, Firefox 146 and WebKit, forcing object URL creation to throw produced **Download request failed**. Restoring the API and clicking again did nothing. A newly staged and approved attempt worked. Every successful dispatch reported **Download requested**.
+
+#### Forced destination checks
+
+[Playwright normally assigns a unique filename](https://playwright.dev/python/docs/api/class-download#download-path). For `--check-targets`, the harness uses [Chromium DevTools](https://chromedevtools.github.io/devtools-protocol/tot/Browser/#method-setDownloadBehavior) to force the suggested name inside a fresh temporary directory for each case. In Chrome and Edge on macOS, automation observed the following results for 4 MiB requests.
+
+| Condition | State after the browser finished |
+| --- | --- |
+| A file already occupied the name | Replaced with the exact requested bytes |
+| A competing writer exclusively created the file at the download start event | Replaced with the exact requested bytes |
+| Automation requested cancellation at the start event | Browser reported cancellation, directory empty |
+| An empty directory occupied the filename | Browser reported cancellation, original directory intact |
+
+No additional files remained. The page reported **Download requested** in all four cases. Forcing a destination changes the browser's naming policy. Repeat with ordinary settings to check prompts and automatic renaming. Early cancellation leaves mid-write interruption and partial-file handling untested.
+
+#### Private storage comparison
+
 The optional OPFS comparison uses a unique private directory. It never opens a host picker. The OPFS measurements exercise handle semantics only. The [File System Standard](https://fs.spec.whatwg.org/#files-and-directories) leaves interactions with external applications to implementations.
 
-| Exercise | Chrome | Firefox (both builds) and Playwright WebKit |
+| Exercise | Chrome and Edge | Firefox (both builds) and Playwright WebKit |
 | --- | --- | --- |
 | Request downloads offline | Both suggested names and both files matched | Same |
 | Open an exclusive writer, then request another before close | Second writer raised `NoModificationAllowedError` | Second writer opened and was aborted |
@@ -84,18 +101,19 @@ Base revision `a760ba8` plus this probe, Rust 1.101.0 release, Apple M4 with 16 
 | Runtime | Cold start | Empty | 4 KiB | 65,537 B | 1 MiB | 4 MiB | 16 MiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Chrome 159.0.8154.113 | 32 | 20 | 22 | 22 | 40 | 92 | 289 |
+| Edge 159.0.4402.72 | 30 | 21 | 21 | 22 | 37 | 89 | 267 |
 | Playwright Firefox 146.0.1 | 58 | 130 | 129 | 141 | 365 | 1,024 | 3,825 |
 | Playwright Firefox 162.0.1 | 40 | 16 | 16 | 18 | 37 | 101 | 290 |
 | Playwright WebKit 26.0 | 41 | 17 | 16 | 19 | 37 | 94 | 306 |
 | Safari, iPhone 17 simulator, iOS 27.0 (24A434) | 297 | 36 | 30 | 36 | 63 | 168 | 542 |
 
-Loading the 16 MiB case into the worker before Rust execution took another 5, 10, 8, 5 and 18 ms respectively. Both Firefox builds passed all 16 cases. The difference in execution time at 4 MiB warrants checking representative release builds. The simulator runs on the Mac. It establishes no phone memory or latency budget. Desktop Edge, retail Firefox and Safari, and physical iOS and Android devices still need measurements.
+Loading the 16 MiB case into the worker before Rust execution took another 5, 13, 10, 8, 5 and 18 ms respectively. All desktop builds passed all 16 cases. The difference in Firefox execution time at 4 MiB warrants checking representative release builds. The simulator runs on the Mac. It establishes no phone memory or latency budget. Retail Firefox and Safari and physical iOS and Android devices still need measurements.
 
 **Memory and copies.** WebAssembly linear memory started at 8 MiB and stayed there through 4 MiB inputs. It grew to 23,199,744 bytes for the largest accepted case. The worker checked that MEMFS shared the 16,871,325-byte input buffer. Those two live allocations total 38.2 MiB. Budget another 16.1 MiB if the source is memory-backed. A separate export buffer would add another 16 MiB. These counts exclude engine overhead and any internal browser copies.
 
 In a separate Chrome run, sampling the sum of the three renderer processes' resident sizes with `ps` approximately every 10 ms plus sampling overhead gave 318.2 MiB before the 16 MiB run, 358.1 MiB at the observed peak and 320.5 MiB half a second after cleanup. The same processes reached 359.1 MiB during cancellation and settled at 321.0 MiB. Sampling can miss peaks and count shared pages more than once. Total browser memory and physical mobile peaks remain unmeasured.
 
-**Cancellation.** Terminate the worker immediately after it opens the stream and allocates its stage. On all five tested builds the terminate call returned within timer precision, no late result arrived during the next 500 ms and a fresh worker verified the public fixture. Termination time is not evidence of erasure or immediate memory reclamation.
+**Cancellation.** Terminate the worker immediately after it opens the stream and allocates its stage. On all six tested builds the terminate call returned within timer precision, no late result arrived during the next 500 ms and a fresh worker verified the public fixture. Termination time is not evidence of erasure or immediate memory reclamation.
 
 ### Proposed limits for the next experiment
 
@@ -113,16 +131,16 @@ For [#174](https://github.com/ricn/encrypter/issues/174) the [reviewed input pro
 
 On 30 December 2026 on an Apple M4 running macOS 27.0.1, the [probe](../tests/guest/qr_probe.py) loaded a digest-pinned ZXing-WASM 3.1.9 build into an isolated [worker](../tests/guest/qr_probe.js). It then went offline. Segno 1.6.6 supplied version 5-M symbols with 73 dummy bytes, a four-module margin and six pixels per module. No guest secret, real camera or user file was involved. Each cell shows the longest of ten decoder calls in the [desktop configurations above](#measurements). Single and double symbols returned the correct byte strings and counts. Blank and noise frames returned zero results.
 
-| Synthetic RGBA8 frame | Chrome 159.0.8154.113 | Firefox 146.0.1 | Firefox 162.0.1 | WebKit 26.0 |
-| --- | ---: | ---: | ---: | ---: |
-| 640 × 480, one symbol | 7.7 ms | 7 ms | 4 ms | 6 ms |
-| 1,280 × 720, one symbol | 2.7 ms | 11 ms | 3 ms | 2 ms |
-| 720 × 1,280, one symbol | 2.4 ms | 12 ms | 3 ms | 2 ms |
-| 1,280 × 720, two symbols | 2.8 ms | 13 ms | 3 ms | 2 ms |
-| 1,280 × 720, blank | 2.4 ms | 10 ms | 3 ms | 2 ms |
-| 1,280 × 720, synthetic noise | 4.2 ms | 34 ms | 5 ms | 4 ms |
+| Synthetic RGBA8 frame | Chrome 159.0.8154.113 | Edge 159.0.4402.72 | Firefox 146.0.1 | Firefox 162.0.1 | WebKit 26.0 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 640 × 480, one symbol | 7.7 ms | 7.6 ms | 7 ms | 4 ms | 6 ms |
+| 1,280 × 720, one symbol | 2.7 ms | 2.5 ms | 11 ms | 3 ms | 2 ms |
+| 720 × 1,280, one symbol | 2.4 ms | 2.1 ms | 12 ms | 3 ms | 2 ms |
+| 1,280 × 720, two symbols | 2.8 ms | 2.4 ms | 13 ms | 3 ms | 2 ms |
+| 1,280 × 720, blank | 2.4 ms | 2.2 ms | 10 ms | 3 ms | 2 ms |
+| 1,280 × 720, synthetic noise | 4.2 ms | 3.8 ms | 34 ms | 5 ms | 4 ms |
 
-All four builds reported 22,282,240 bytes of WebAssembly linear memory after each decode. The proposed 24 MiB decoder cap leaves 2.75 MiB above that observation. Two full-size RGBA8 frames use 7,372,800 bytes of the separate 8 MiB buffer allowance. A third would exceed it. The 200 ms deadline includes frame handling and delivery. A 200 ms minimum interval bounds admissions to five per second. The 30-second scan window follows [Desktop's public-code flow](../apps/desktop/src/device_code.rs) with a separate decoder and credential parser for guest secrets.
+All five builds reported 22,282,240 bytes of WebAssembly linear memory after each decode. The proposed 24 MiB decoder cap leaves 2.75 MiB above that observation. Two full-size RGBA8 frames use 7,372,800 bytes of the separate 8 MiB buffer allowance. A third would exceed it. The 200 ms deadline includes frame handling and delivery. A 200 ms minimum interval bounds admissions to five per second. The 30-second scan window follows [Desktop's public-code flow](../apps/desktop/src/device_code.rs) with a separate decoder and credential parser for guest secrets.
 
 These are desktop measurements of individual decoder calls after startup. The probe constructs frames in memory and checks raw bytes. It does not enforce the production memory ceiling or scan lifecycle, test malformed symbols exhaustively or measure native camera buffers, total memory, permission handling, background suspension or track cleanup. A real decoder must enforce the budget before allocation. The test package is only a measurement tool. Before enabling Scan, repeat with actual camera input, poor lighting, multiple codes, permission races and cancellation on the [target devices](https://github.com/ricn/encrypter/issues/171).
 
@@ -143,6 +161,7 @@ python3 -m playwright install firefox webkit
 mkdir -p target
 npm pack zxing-wasm@3.1.9 --ignore-scripts --pack-destination target
 python3 -B tests/guest/qr_probe.py chrome target/zxing-wasm-3.1.9.tgz
+python3 -B tests/guest/qr_probe.py msedge target/zxing-wasm-3.1.9.tgz
 python3 -B tests/guest/qr_probe.py firefox target/zxing-wasm-3.1.9.tgz
 python3 -B tests/guest/qr_probe.py webkit target/zxing-wasm-3.1.9.tgz
 ```
@@ -151,7 +170,7 @@ For the second Firefox run, use a separate Python 3.12 environment with Playwrig
 
 ## Reproduce
 
-Run from the repository root with the pinned Rust toolchain. The ordinary package tests cover the native fixture and staging checks offline. The browser probes are opt-in. Use Python 3.9 or later with Playwright 1.58.0 and its Firefox and WebKit builds, a local Chrome install and an activated [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html) 7.0.5. Install the Rust target once with `rustup target add wasm32-unknown-emscripten`. The save probe can run independently without Rust or Emscripten.
+Run from the repository root with the pinned Rust toolchain. The ordinary package tests cover the native fixture and staging checks offline. The browser probes are opt-in. Use Python 3.9 or later with Playwright 1.58.0 and its Firefox and WebKit builds, local Chrome and Edge installs for their respective runs and an activated [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html) 7.0.5. Install the Rust target once with `rustup target add wasm32-unknown-emscripten`. The save probe can run independently without Rust or Emscripten.
 
 ```sh
 cargo test --locked --release -p mooseoft-file
@@ -163,18 +182,23 @@ cargo rustc --release --locked -p mooseoft-file --example guest_probe \
   -C link-arg=-sEXPORTED_RUNTIME_METHODS=FS,callMain,HEAPU8 \
   -C link-arg=-sENVIRONMENT=worker
 
-for browser in chrome firefox webkit; do
+for browser in chrome msedge firefox webkit; do
   python3 -B tests/guest/save.py "$browser"
   python3 -B tests/guest/verify.py "$browser"
 done
 python3 -B tests/guest/verify.py chrome --rss
 
+# Optional forced destinations inside disposable Chromium test directories
+python3 -B tests/guest/save.py chrome --check-targets
+python3 -B tests/guest/save.py msedge --check-targets
+
 # Optional comparison against browser-private file handles
 python3 -B tests/guest/save.py chrome --compare-opfs
+python3 -B tests/guest/save.py msedge --compare-opfs
 python3 -B tests/guest/save.py firefox --compare-opfs
 python3 -B tests/guest/save.py webkit --compare-opfs
 ```
 
-The [desktop harness](../tests/guest/browser.py) intercepts asset requests and uses temporary profiles. The [verification runner](../tests/guest/verify.py) generates disposable inputs and checks all 16 outcomes. The separate Chrome memory run uses the DevTools process list and macOS `ps`. For the failed bare target check, use `cargo check --release --locked -p mooseoft-file --target wasm32-unknown-unknown --keep-going` with that Rust target installed.
+The [desktop harness](../tests/guest/browser.py) intercepts asset requests and uses temporary profiles. The Edge measurements used the signed macOS binary from an extracted package with Playwright’s executable path set explicitly. The commands above use the installed channel. Browser helpers can run outside the profile. Use a disposable OS account for isolation. The [verification runner](../tests/guest/verify.py) generates disposable inputs and checks all 16 outcomes. The separate Chrome memory run uses the DevTools process list and macOS `ps`. For the failed bare target check, use `cargo check --release --locked -p mooseoft-file --target wasm32-unknown-unknown --keep-going` with that Rust target installed.
 
 For the iOS simulator, run `python3 -B tests/guest/verify.py serve` and open the printed loopback address in a disposable simulator's Safari. The [test page](../tests/guest/simulator.html) loads synthetic fixtures over loopback, lists the measurements, checks for a successful retry and displays **Passed**. Stop the server with Ctrl+C. This is a local benchmark. It provides no evidence about a deployed reader's network isolation or storage privacy.

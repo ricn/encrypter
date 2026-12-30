@@ -1,9 +1,14 @@
 """Test offline downloads. Optionally compare origin-private storage semantics."""
 
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from browser import ORIGIN, browser
+
+REQUESTED = "Download requested. Check your browser’s downloads."
+FAILED = "Download request failed. Verify the file again to retry."
 
 SETUP = """
 async folder => {
@@ -58,49 +63,131 @@ def check_downloads(page):
 
                 const button = document.createElement('button');
                 button.textContent = 'Download decrypted file';
+                const status = document.createElement('output');
                 button.onclick = () => {
                     if (!review || review.file !== file || review.key !== key) return;
                     const checked = review;
                     review = null;
-                    const blob = new Blob([checked.bytes], {type: 'application/octet-stream'});
                     const link = document.createElement('a');
                     link.download = 'probe.bin';
-                    link.href = URL.createObjectURL(blob);
-                    document.body.append(link);
+                    try {
+                        const blob = new Blob([checked.bytes], {type: 'application/octet-stream'});
+                        link.href = URL.createObjectURL(blob);
+                        document.body.append(link);
+                        link.click();
+                    } catch {
+                        if (link.href) URL.revokeObjectURL(link.href);
+                        link.remove();
+                        status.textContent = 'Download request failed. Verify the file again to retry.';
+                        return;
+                    }
                     handoffs++;
-                    link.click();
+                    status.textContent = 'Download requested. Check your browser’s downloads.';
                     setTimeout(() => {
                         URL.revokeObjectURL(link.href);
                         link.remove();
                     }, 1000);
                 };
-                document.body.replaceChildren(button);
+                document.body.replaceChildren(button, status);
             };
         }""")
+        status = page.locator("output")
         # Keep a stale action reachable so the test actually attempts every click.
         for change in ("declined", "cancelled", "file-changed", "key-changed", "late-result"):
             page.evaluate("reason => stageDownload(32, reason)", change)
             page.get_by_role("button", name="Download decrypted file").click()
             assert page.evaluate("handoffs") == 0
+            assert status.count() == 1 and not status.text_content()
+        # Fail before the browser has a URL. Restoring the API must not make
+        # the same approval usable for another attempt.
+        page.evaluate("""() => {
+            stageDownload(32);
+            window.originalURL = URL.createObjectURL;
+            URL.createObjectURL = () => { throw new Error('test failure'); };
+        }""")
+        button = page.get_by_role("button", name="Download decrypted file")
+        button.click()
+        page.evaluate("() => { URL.createObjectURL = originalURL; }")
+        assert status.text_content() == FAILED
+        button.click()
         page.wait_for_timeout(500)
-        assert not events
-        print("no download before approval or for invalidated results")
+        assert not events and page.evaluate("handoffs") == 0
+        assert not page.locator("a").count() and status.text_content() == FAILED
+        print("invalidated approvals and failed requests issued no downloads")
 
         for number, size in enumerate((0, 4 * 1024 * 1024), 1):
             page.evaluate("size => stageDownload(size)", size)
-            button = page.get_by_role("button", name="Download decrypted file")
             with page.expect_download(timeout=10000) as event:
                 button.click()
             button.click()
             page.wait_for_function("() => !document.querySelector('a')", timeout=5000)
+            assert status.text_content() == REQUESTED
             assert page.evaluate("handoffs") == len(events) == number
             # Only automation can check the completed file and suggested name.
             assert event.value.suggested_filename == "probe.bin"
             assert event.value.path().read_bytes() == bytes(range(256)) * (size // 256)
             print("offline download matched", size)
+        if "--check-targets" in sys.argv:
+            check_download_targets(page)
         assert not errors and all(scheme == "blob" for scheme in requests)
     finally:
         page.context.set_offline(False)
+
+
+def check_download_targets(page):
+    """Observe Chromium's forced download path, never the user's Downloads directory."""
+    browser_instance = page.context.browser
+    if browser_instance.browser_type.name != "chromium":
+        sys.exit("--check-targets requires a Chromium browser")
+    session = browser_instance.new_browser_cdp_session()
+    try:
+        for case in ("occupied", "competing", "cancel", "blocked"):
+            with TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                # Playwright normally assigns a unique ID to every download. Use
+                # the suggested name only inside this empty, disposable folder.
+                session.send("Browser.setDownloadBehavior", {
+                    "behavior": "allow", "downloadPath": str(root), "eventsEnabled": True,
+                })
+                check_target(page, session, root, case)
+    finally:
+        session.detach()
+
+
+def check_target(page, session, root, case):
+    target = root / "probe.bin"
+    if case == "occupied":
+        target.write_bytes(b"occupied")
+    if case == "blocked":
+        target.mkdir()
+
+    observed = []
+
+    def started(event):
+        if case == "competing":
+            with target.open("xb") as file:
+                file.write(b"competitor")
+        if case == "cancel":
+            session.send("Browser.cancelDownload", {"guid": event["guid"]})
+        observed.append(event["suggestedFilename"])
+
+    session.once("Browser.downloadWillBegin", started)
+    page.evaluate("stageDownload(4194304)")
+    with page.expect_download(timeout=10000) as event:
+        page.get_by_role("button", name="Download decrypted file").click()
+    result = event.value.failure()
+    page.wait_for_function("() => !document.querySelector('a')", timeout=5000)
+    assert observed == [target.name]
+    assert page.locator("output").text_content() == REQUESTED
+    # Inspect the directory separately. A cancellation can lose a race to completion.
+    if case in ("occupied", "competing"):
+        assert result is None and target.read_bytes() == bytes(range(256)) * 16384
+    elif case == "blocked":
+        assert result and target.is_dir() and not list(target.iterdir())
+    else:
+        assert result == "canceled" and not target.exists()
+    assert set(root.iterdir()) == ({target} if case != "cancel" else set())
+    print("forced download path", case, result or "completed", "no extra files")
 
 
 def compare_opfs(page, folder):
