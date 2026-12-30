@@ -62,11 +62,11 @@ class Device(Recipient):
         super().__init__(evidence)
 
 
-def wrap(recipient, secret):
+def wrap(recipient, secret, *, info=b"Mooseoft signed envelope v1 file key"):
     pq, ciphertext = mlkem.MLKEM1024PublicKey.from_public_bytes(recipient[:1568]).encapsulate()
     ephemeral = ec.generate_private_key(ec.SECP384R1())
     peer = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP384R1(), recipient[1568:])
-    cipher, nonce = slot_cipher(pq, ephemeral.exchange(ec.ECDH(), peer), point(ephemeral), recipient[1568:])
+    cipher, nonce = slot_cipher(pq, ephemeral.exchange(ec.ECDH(), peer), point(ephemeral), recipient[1568:], info=info)
     return ciphertext + point(ephemeral) + cipher.encrypt(nonce, secret, b"")
 
 

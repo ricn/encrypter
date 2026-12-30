@@ -14,12 +14,16 @@ pub const PRACTICE_TEXT: &str = "This is my practice file.\n";
 // The example has no filesystem path. A user file with the same name is always a real file.
 pub enum Document {
     Local(File),
+    #[cfg(feature = "guest-candidate")]
+    Pinned(core::GuestSource),
     Practice,
 }
 
 impl Document {
     pub fn byte_length(&self) -> Option<u64> {
         match self {
+            #[cfg(feature = "guest-candidate")]
+            Self::Pinned(source) => source.reader().ok()?.metadata().ok().map(|m| m.len()),
             Self::Local(file) => file.metadata().ok().map(|m| m.len()),
             Self::Practice => Some(PRACTICE_TEXT.len() as u64),
         }
@@ -27,6 +31,12 @@ impl Document {
 }
 
 pub fn open_regular(path: &std::path::Path) -> Result<Document> {
+    // A file outside the guest profile may still be a valid ordinary input.
+    // Only the pinned variant can enter the guest path.
+    #[cfg(feature = "guest-candidate")]
+    if let Ok(source) = core::GuestSource::open(path) {
+        return Ok(Document::Pinned(source));
+    }
     let mut options = File::options();
     options.read(true);
     #[cfg(unix)]
@@ -49,6 +59,12 @@ pub struct Source {
 impl Source {
     pub fn open(self) -> Result<impl Read> {
         let reader: Box<dyn Read> = match self.file {
+            #[cfg(feature = "guest-candidate")]
+            Some(Document::Pinned(source)) => {
+                let mut file = source.reader()?;
+                file.rewind()?;
+                Box::new(file)
+            }
             Some(Document::Local(mut file)) => {
                 file.rewind()?;
                 Box::new(file)
@@ -202,6 +218,8 @@ impl Desktop {
                     .first()
                     .context("Choose an archive to check.")?,
             )?),
+            #[cfg(feature = "guest-candidate")]
+            Some(Document::Pinned(source)) => Some(Document::Local(source.reader()?)),
             Some(Document::Local(file)) => Some(Document::Local(file.try_clone()?)),
             Some(Document::Practice) => Some(Document::Practice),
             None => None,
@@ -244,6 +262,10 @@ impl Desktop {
             && let Some(profile) = self.profile()
         {
             profile.check_managed_encryption()?;
+        }
+        #[cfg(feature = "guest-candidate")]
+        if mode == Mode::Share && self.draft.guest {
+            return self.begin_guest(w, cx);
         }
         if mode == Mode::Share {
             ensure!(
@@ -524,5 +546,141 @@ impl Desktop {
                 }
             },
         );
+    }
+}
+
+#[cfg(feature = "guest-candidate")]
+impl Desktop {
+    fn begin_guest(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        ensure!(
+            self.stdout.is_none(),
+            "Guest attachments require a new file. Reopen without --stdout."
+        );
+        let Some(Document::Pinned(source)) = &self.draft.file else {
+            anyhow::bail!(
+                "Choose one regular file of at most 4 MiB. Links, executable files, folders and streams are unavailable for guests."
+            );
+        };
+        let name = self.value("display", cx);
+        let profile = self.profile().context("Choose an identity.")?;
+        let plan = profile.preview_guest_source(
+            source,
+            (!name.is_empty()).then_some(name.as_str()),
+            self.draft.retained,
+        )?;
+        let Some((policy, device)) = plan.company_recovery() else {
+            self.save_guest(plan, w, cx);
+            return Ok(());
+        };
+        use gpui::{PromptButton, PromptLevel};
+        let detail = format!(
+            "{} can open this attachment with the company device or recovery words, even with Include me off.\n\nRecovery identity\n{}\n\nRecovery device\n{}",
+            policy.name,
+            crate::ui::grouped(&policy.recipient),
+            crate::ui::grouped(device)
+        );
+        let answer = w.prompt(
+            PromptLevel::Info,
+            "Required company recovery",
+            Some(&detail),
+            &[
+                PromptButton::cancel("Go back"),
+                PromptButton::new("Continue to save"),
+            ],
+            cx,
+        );
+        self.busy = Some("Review company recovery.");
+        cx.notify();
+        cx.spawn_in(w, async move |view, cx| {
+            let approved = matches!(answer.await, Ok(1));
+            let _ = view.update_in(cx, |v, w, cx| {
+                v.busy = None;
+                if approved {
+                    v.save_guest(plan, w, cx);
+                } else {
+                    v.guest_focus.save.restore(w, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    fn save_guest(&mut self, plan: core::GuestPlan, w: &mut Window, cx: &mut Context<Self>) {
+        self.save_as("attachment.mguest", w, cx, move |v, path, w, cx| {
+            let Some(id) = v.active.as_deref() else {
+                return v.set_error(anyhow::anyhow!("Choose an identity."), cx);
+            };
+            let profile = match v.reviewed_profile(id) {
+                Ok(profile) => profile,
+                Err(error) => return v.set_error(error, cx),
+            };
+            let pass = v.pass(cx);
+            v.job(
+                "Signing the guest attachment…",
+                w,
+                cx,
+                move || {
+                    let receipt = profile.publish_guest(&profile.unlock(pass)?, plan, &path)?;
+                    Ok((path, receipt))
+                },
+                |v, (path, receipt), w, cx| {
+                    let reference = receipt.reference;
+                    let message =
+                        format!("Reference {reference} · Attach only the saved .mguest file.");
+                    v.completed("Send the file", message, Some(path), None);
+                    if let Some(done) = &mut v.receipt {
+                        done.guest = Some(crate::guest_delivery::GuestReceipt::new(
+                            receipt.key,
+                            reference,
+                            w,
+                            cx,
+                        ));
+                        v.guest_focus.attachment.restore(w, cx);
+                    }
+                },
+            );
+        });
+    }
+
+    pub(crate) fn has_guest_receipt(&self) -> bool {
+        self.receipt.as_ref().is_some_and(|r| r.guest.is_some())
+    }
+
+    pub(crate) fn confirm_clear_guest(
+        &mut self,
+        to: Option<Screen>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use gpui::{PromptButton, PromptLevel};
+        let answer = w.prompt(
+            PromptLevel::Warning,
+            "Clear the guest key?",
+            Some("This is the only time Mooseoft can show this key. If you lose it, create a fresh pair from the original. Clearing the key cannot revoke an existing pair or erase clipboard history."),
+            &[PromptButton::cancel("Keep key"), PromptButton::new("Clear key")],
+            cx,
+        );
+        self.busy = Some("Confirm whether to clear the key.");
+        cx.notify();
+        cx.spawn_in(w, async move |view, cx| {
+            let clear = matches!(answer.await, Ok(1));
+            let _ = view.update_in(cx, |v, w, cx| {
+                v.busy = None;
+                if clear {
+                    v.receipt = None;
+                    if let Some(screen) = to {
+                        v.navigate(screen, w, cx);
+                    } else {
+                        w.remove_window();
+                    }
+                } else {
+                    v.guest_focus.done.restore(w, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }

@@ -2,7 +2,15 @@
 
 30 December 2026 · [Tracker #169](https://github.com/ricn/encrypter/issues/169) · [Proposed workflow](../ARCHITECTURE.md#guest-attachments-proposed) · [Threat model](threat-model.md#guest-attachments-proposed)
 
-**Decision on [#169](https://github.com/ricn/encrypter/issues/169)** · Allow browser-managed downloads for verified guest plaintext. Guests need no installation. CLI and Desktop retain [exclusive publication](../ARCHITECTURE.md#opening-and-export) for files and directories, including encrypted attachments and recovery. The [wire draft](formats/guest-v1.md) and [input rules](formats/guest-inputs-v1.md) remain candidates. The file verification experiment uses signed v1 archives and public test credentials.
+**Decision on [#169](https://github.com/ricn/encrypter/issues/169)** · Allow browser-managed downloads for verified guest plaintext. Guests need no installation. CLI and Desktop retain [exclusive publication](../ARCHITECTURE.md#opening-and-export) for files and directories, including encrypted attachments and recovery. The [wire draft](formats/guest-v1.md) and [input rules](formats/guest-inputs-v1.md) remain candidates. The original verification experiment uses signed v1 archives. The [candidate worker](#guest-candidate-worker) separately exercises synthetic guest attachments.
+
+## Local client trial
+
+Follow the [local test guide](../infra/reader/README.md) to build the opt-in Desktop and CLI senders and run the standalone reader with synthetic inputs. Enter the guest key manually or [scan the code on a phone](../infra/reader/README.md#scan-a-key-from-a-phone) with the computer’s camera. The loopback server and the public sample site have separate builds. No changes to the hosted site are required.
+
+The [integrated reader matrix](guest-reader-checks.md) records the exact build, network and storage checks, startup and memory measurements and what happened to downloads during conflicts, interruptions and low storage. Its results are separate from the early sample experiments below.
+
+The [guest handoff trial](guest-usability.md) covers Desktop and browser accessibility, the ten planned setups and aggregate scoring. Human trials are pending. The [release decision](guest-release.md) keeps guest sharing off.
 
 ## Decision still open for #174
 
@@ -229,9 +237,43 @@ Use **4 MiB of original bytes, 5 MiB of attachment bytes and one 4 MiB private s
 2. On the reader, check the file size before materializing a buffer. Recheck in Rust, validate lengths before allocation, and count actual input and staged bytes through authenticated EOF. Stop on overflow or exhaustion.
 3. For the trial, retain the v1 4,096-byte segment and 65,536-byte frame and signed-record ceilings. Budget at most 64 KiB of recipient header, two signed records, 1,024 content frames and 255 UTF-8 bytes for the original basename. Require the total caps even when individual fields fit. Confirm these budgets against the eventual guest design. No v1 limits change.
 
+## Guest candidate worker
+
+The [opt-in Rust exchange](formats/interop-guest-v1.md#rust-candidate-exchange) adds a separate experiment for [#171](https://github.com/ricn/encrypter/issues/171) and [#180](https://github.com/ricn/encrypter/issues/180). The [Wasm example](../crates/mooseoft-app/examples/guest_candidate.rs) runs the application’s signed guest role check without the platform crate, profile or contact history. A [single-use worker](../infra/reader/worker.js) loads only synthetic inputs into memory. Rust holds the checked bytes until the test simulates approval. A second approval cannot retrieve them again.
+
+On 30 December 2026, [Playwright 1.58.0](../tests/guest/test_candidate.py) ran 22 fixed and 29 fresh trials per engine on macOS 27.0.1, Apple M4 with 16 GiB. Each trial used a new worker. The harness read the fixture into an ArrayBuffer, switched offline, then transferred the buffer and credential to the worker. Automation observed only the two expected worker startup requests per trial. Each approved download matched the expected name, length and SHA-256 outside the page. Refusal, decline and cancellation produced zero downloads. A new worker succeeded after cancellation. Both tests used public synthetic credentials. No real file or key went to a website.
+
+The table reports single observations in milliseconds in the fresh run. The first column measures the first worker through Wasm startup. Verification starts at dispatch and ends at the review result. It excludes the initial file read and subsequent download. Other workspace checks ran on the same host.
+
+| Runtime | First worker | Empty | 4 MiB | 4 MiB retry |
+| --- | ---: | ---: | ---: | ---: |
+| Chrome 159.0.8154.113 | 55 | 12 | 195 | 170 |
+| Playwright Firefox 146.0.1 | 91 | 16 | 2,425 | 2,187 |
+| Playwright WebKit 26.0 | 160 | 7 | 107 | 76 |
+
+Wasm linear memory grew from 8 to 12.5 MiB for the maximum case. The in-memory filesystem and Rust input buffer can coexist with the private stage. After approval, the filesystem output, transfer buffer and download Blob can also add copies. Chrome’s seven-process tree measured **696.0 / 713.3 / 704.8 MiB** before, at the highest sample and 500 ms after the first 4 MiB trial. The corresponding figures were **708.8 / 728.0 / 710.8** for cancellation and **710.8 / 740.4 / 719.1** for retry. The [sampling limits](#verification-and-download-memory) apply. The test terminated the worker on the verification-start message and watched for late results for 500 ms. This cannot prove erasure or establish a mobile memory ceiling.
+
+### Reproduce the worker experiment
+
+Use the [Python exchange environment](formats/interop-guest-v1.md#reproduce-the-checks) with the [browser and Emscripten setup](#reproduce). The run used `a298a98` plus the candidate changes, Rust 1.101.0 and Emscripten 7.0.5. The 1,292,257-byte Wasm module had SHA-256 `9b6133f1f318f71142e5a27c0eda1478187dc0892eaf40c5aa32aaf6e088479b`.
+
+```sh
+cargo rustc --release --locked -p mooseoft-app --features guest-candidate --example guest_candidate \
+  --target wasm32-unknown-emscripten -- \
+  -C link-arg=-sSTACK_SIZE=2097152 -C link-arg=-sINITIAL_MEMORY=8388608 \
+  -C link-arg=-sALLOW_MEMORY_GROWTH=1 -C link-arg=-sMAXIMUM_MEMORY=33554432 \
+  -C link-arg=-sEXPORTED_FUNCTIONS=_main,_mooseoft_approve_sample \
+  -C link-arg=-sEXPORTED_RUNTIME_METHODS=FS,callMain,HEAPU8 \
+  -C link-arg=-sENVIRONMENT=worker
+python3 -B tests/guest/test_candidate.py chrome
+python3 -B tests/guest/test_candidate.py chrome --fresh --rss
+```
+
+Repeat both runs with `firefox`, `webkit` or an installed `msedge`. Omit `--rss` outside Chromium on macOS. This experiment used temporary profiles, simulated approval, synthetic QR payloads and automated download acceptance. It did not test Edge, retail Safari, physical phones, camera input, navigation races, the user-facing review or a deployed reader. Keep the limits provisional and public activation blocked.
+
 ## Guest input checks
 
-For [#174](https://github.com/ricn/encrypter/issues/174) the [reviewed input profile](formats/guest-inputs-v1.md) defines separate limits for scanning. The reader can accept typed or pasted credentials even on a device where scanning cannot meet those limits. No camera or QR decoder is needed for file verification.
+For [#174](https://github.com/ricn/encrypter/issues/174) the [reviewed input profile](formats/guest-inputs-v1.md) defines separate limits for scanning. The reader can accept typed or pasted credentials even on a device where scanning cannot meet those limits. No camera or QR decoder is needed for file verification. The [integrated scanner](guest-reader-checks.md#camera-follow-up) uses a separate build of ZXing-C++. The earlier experiment below measured a different decoder build.
 
 ### QR experiment
 
@@ -250,7 +292,7 @@ The [private Safari run](#desktop-safari-verification) used the same pinned deco
 
 The five Playwright runs reported 22,282,240 bytes of WebAssembly linear memory after each decode. The proposed 24 MiB decoder cap leaves 2.75 MiB above that observation. Two full-size RGBA8 frames use 7,372,800 bytes of the separate 8 MiB buffer allowance. A third would exceed it. The 200 ms deadline includes frame handling and delivery. A 200 ms minimum interval bounds admissions to five per second. The 30-second scan window follows [Desktop's public-code flow](../apps/desktop/src/device_code.rs) with a separate decoder and credential parser for guest secrets.
 
-These are desktop measurements of individual decoder calls after startup. The probe constructs frames in memory and checks raw bytes. It does not enforce the production memory ceiling or scan lifecycle, test malformed symbols exhaustively or measure native camera buffers, total memory, permission handling, background suspension or track cleanup. A real decoder must enforce the budget before allocation. The test package is only a measurement tool. Before enabling Scan, repeat with actual camera input, poor lighting, multiple codes, permission races and cancellation on the [target devices](https://github.com/ricn/encrypter/issues/171).
+These are desktop measurements of individual decoder calls after startup. The probe constructs frames in memory and checks raw bytes. It does not enforce the production memory ceiling or scan lifecycle, test malformed symbols exhaustively or measure native camera buffers, total memory, permission handling, background suspension or track cleanup. A real decoder must enforce the budget before allocation. The test package is only a measurement tool. Before enabling Scan in a release, repeat with actual camera input, poor lighting, multiple codes, permission races and cancellation on the [target devices](https://github.com/ricn/encrypter/issues/171).
 
 ### File and scanner decisions
 

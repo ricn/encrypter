@@ -664,3 +664,135 @@ fn public_kit_must_contain_regular_files() -> Result<()> {
     assert!(!status(None).managed);
     Ok(())
 }
+
+#[cfg(feature = "guest-candidate")]
+#[test]
+fn guest_publication_rechecks_machine_enrollment_renewal_and_expiry() -> Result<()> {
+    let company = Company::new()?;
+    let work = tempdir()?;
+    let _fixture = mooseoft_platform::machine::test_location(work.path());
+    let paper = owner()?;
+    let home = work.path().join("employee");
+    let employee = Profile::create(&home, "Employee", &paper, pass())?;
+    let input = work.path().join("note");
+    let out = work.path().join("share");
+    fs::write(&input, b"example")?;
+    let stage = |p: &Profile| p.preview_guest(&input, None, false);
+    let device = employee.unlock(pass())?;
+    let personal = employee.stage_guest(&device, stage(&employee)?, &out)?;
+    company.install()?;
+    assert!(personal.publish().is_err() && !out.exists());
+    let employee = Profile::select(&home, None)?;
+    let alternate = Profile::create(&work.path().join("other"), "Restored", &paper, pass())?;
+    for sender in [&employee, &alternate] {
+        let plan = stage(sender)?;
+        let (policy, head) = plan.company_recovery().unwrap();
+        assert_eq!(policy.recipient, company.vault.card.fingerprint());
+        assert_eq!(head, company.vault.card.head());
+        let pending = sender.stage_guest(&sender.unlock(pass())?, plan, &out)?;
+        if sender.card.head() == employee.card.head() {
+            at(24);
+            company.prepare(&company.vault, 2)?;
+            update(company.path(), None)?;
+            // Cross the original deadline while the reviewed device is still valid.
+            at(31);
+        }
+        let receipt = pending.publish()?;
+        let bytes = fs::read(&out)?;
+        fs::remove_file(&out)?;
+        company.assert_recovers(&bytes)?;
+        assert_eq!(&*guest::review(&bytes, &receipt.key)?.approve(), b"example");
+        assert!(
+            ReaderIdentity::recovery(&paper, None)?
+                .check_file(&bytes[..])
+                .is_err()
+        );
+    }
+    let pending = employee.stage_guest(&device, stage(&employee)?, &out)?;
+    at(54);
+    assert!(pending.publish().is_err() && !out.exists());
+    assert!(stage(&alternate).is_err());
+    company.prepare(&company.vault, 3)?;
+    update(company.path(), None)?;
+    let pending = employee.stage_guest(&device, stage(&employee)?, &out)?;
+    let old_plan = stage(&employee)?;
+    let replacement = Profile::create(
+        &company.path().join("new"),
+        "Vault",
+        &company.recovery,
+        pass(),
+    )?;
+    company.prepare(&replacement, 4)?;
+    update(company.path(), Some(replacement.card.head()))?;
+    assert!(pending.publish().is_err() && !out.exists());
+    let current = Profile::select(&home, None)?;
+    assert!(current.publish_guest(&device, old_plan, &out).is_err() && !out.exists());
+    assert_eq!(
+        stage(&current)?.company_recovery().unwrap().1,
+        replacement.card.head()
+    );
+    Ok(())
+}
+
+#[cfg(feature = "guest-candidate")]
+#[test]
+fn guest_paused_writes_preserve_existing_access() -> Result<()> {
+    let company = Company::new()?;
+    let work = tempdir()?;
+    let root = work.path();
+    let _fixture = mooseoft_platform::machine::test_location(root);
+    let mut conflicting = Profile::create(root, "Personal", &owner()?, pass())?;
+    let issuer = owner()?;
+    conflicting.install_company_policy(
+        &issuer.sign_company_policy(&conflicting.card, 1)?,
+        &issuer.fingerprint(),
+    )?;
+    company.install()?;
+    let input = root.join("note");
+    let out = root.join("share");
+    fs::write(&input, b"example")?;
+    let conflict = Profile::load(root, conflicting.card.fingerprint())?;
+    assert!(conflict.preview_guest(&input, None, false).is_err());
+    let conflicting_device = Profile::create(root, "Vault", &company.recovery, pass())?;
+    assert!(
+        conflicting_device
+            .preview_guest(&input, None, false)
+            .is_err()
+    );
+    let home = root.join("employee");
+    let employee = Profile::create(&home, "Employee", &owner()?, pass())?;
+    let device = employee.unlock(pass())?;
+    let preview = || employee.preview_guest(&input, None, true);
+    let receipt = employee.publish_guest(&device, preview()?, &out)?;
+    let bytes = fs::read(&out)?;
+    fs::remove_file(&out)?;
+    let state = root.join("managed/state");
+    let backup = root.join("saved");
+    for failure in ["missing", "damaged", "revoked"] {
+        let pending = employee.stage_guest(&device, preview()?, &out)?;
+        if failure == "revoked" {
+            revoke()?;
+        } else {
+            fs::rename(&state, &backup)?;
+            if failure == "damaged" {
+                fs::write(&state, b"damaged")?;
+            }
+        }
+        assert!(pending.publish().is_err() && !out.exists());
+        let fresh = Profile::select(&home, None)?;
+        assert!(fresh.preview_guest(&input, None, false).is_err());
+        let mut plain = Vec::new();
+        ReaderIdentity::daily(&fresh, &device)?.decrypt(
+            &bytes[..],
+            Destination::Stream(&mut plain),
+            |_| Ok(()),
+        )?;
+        assert_eq!(plain, b"example");
+        company.assert_recovers(&bytes)?;
+        assert_eq!(&*guest::review(&bytes, &receipt.key)?.approve(), b"example");
+        if failure != "revoked" {
+            fs::rename(&backup, &state)?;
+        }
+    }
+    Ok(())
+}

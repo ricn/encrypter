@@ -49,6 +49,12 @@ mooseoft decrypt Project.moose --recovery --review --out-dir "Restored project"
 
 Use `--out` for one regular file. Test an archive created by each client. Compare the recovered bytes and check that nested files and empty folders are present. The employee’s profile and words can stay on their workstation. A policy signer that is separate from the designated custodian needs its own recipient role to open the archive.
 
+## Test guest recovery
+
+Use an isolated [candidate build](../../infra/reader/README.md#test-company-recovery) with disposable profiles. Keep guest sharing disabled for production. Have an enrolled employee save one synthetic guest attachment with **Include me** off. Check the required custodian’s identity and verified device against your records before saving.
+
+Keep the guest key away from the recovery computer. [Export the contents](recovery.md#recover-a-guest-attachment-in-a-local-test) to two fresh paths, first with the included custodian device, then in a clean home with the custodian’s paper. Compare both with the original. A policy issuer or employee who lacks a signed reader role cannot use those credentials to recover it. If the sender is also the required custodian, that role still grants access.
+
 ## Renew or change the recovery recipient
 
 Open **Advanced → Manage policy…** or run `mooseoft policy show` on each workstation. Compare the **Locally verified recovery device code** with the code the custodian gives you independently. The code identifies the device this profile will include in new archives. An offline workstation only knows the last device it verified.

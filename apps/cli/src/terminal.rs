@@ -102,13 +102,17 @@ pub fn grouped(id: &str) -> String {
         .join(" ")
 }
 
+pub fn private_terminal() -> Result<std::fs::File> {
+    OpenOptions::new()
+        .write(true)
+        .open(if cfg!(windows) { "CONOUT$" } else { "/dev/tty" })
+        .context("a private controlling terminal is required")
+}
+
 pub fn create_owner() -> Result<Recovery> {
     let words = new_phrase()?;
     let owner = Recovery::derive_version(&words, CURRENT_PAPER_VERSION)?;
-    let mut tty = OpenOptions::new()
-        .write(true)
-        .open(if cfg!(windows) { "CONOUT$" } else { "/dev/tty" })
-        .context("open a private terminal to record the paper backup")?;
+    let mut tty = private_terminal()?;
     confirm(
         "Recovery words will appear in terminal scrollback. Use a private, unrecorded terminal. Type yes to show them: ",
     )?;

@@ -16,6 +16,10 @@ fn run_with(
     unlock: impl FnOnce(&Profile) -> Result<app::Device>,
     stdout: &mut dyn Write,
 ) -> Result<()> {
+    #[cfg(feature = "guest-candidate")]
+    if args.guest {
+        return guest_share(args, profile, unlock, stdout);
+    }
     let first = args.inputs.first().context("choose a file or folder")?;
     let collection = if args.inputs.len() == 1 && (first == Path::new("-") || !first.is_dir()) {
         None
@@ -74,6 +78,92 @@ fn run_with(
     write_audience(io::stderr().lock(), profile, &audience)
 }
 
+#[cfg(feature = "guest-candidate")]
+fn guest_share(
+    args: Encrypt,
+    profile: &Profile,
+    unlock: impl FnOnce(&Profile) -> Result<app::Device>,
+    stdout: &mut dyn Write,
+) -> Result<()> {
+    let [input] = &args.inputs[..] else {
+        anyhow::bail!("choose one regular file for guest sharing")
+    };
+    ensure!(
+        input != Path::new("-") && args.to.is_empty(),
+        "guest sharing requires one file and no contacts"
+    );
+    ensure!(
+        args.preview != args.out.is_some() && args.out.as_deref() != Some(Path::new("-")),
+        "choose --preview or a new file with --out"
+    );
+    let plan = profile.preview_guest(input, args.name.as_deref(), !args.no_sender_copy)?;
+    let describe = |out: &mut dyn Write| -> Result<()> {
+        writeln!(
+            out,
+            "Guest attachment · local testing only\nSigned name  {}\nInput  {} bytes\nInclude me  {}",
+            plan.name(),
+            plan.length(),
+            if plan.retained() { "yes" } else { "no" }
+        )?;
+        writeln!(
+            out,
+            "Anyone with the attachment and the key can open it. Send them over two separate trusted channels."
+        )?;
+        let company = plan.company_recovery();
+        if let Some((policy, head)) = company {
+            writeln!(
+                out,
+                "Required company recovery  {}\nRecovery identity  {}\nRecovery device  {}",
+                policy.name, policy.recipient, head
+            )?;
+        }
+        if !plan.retained() {
+            if company.is_some_and(|(policy, _)| policy.recipient == profile.card.fingerprint()) {
+                writeln!(
+                    out,
+                    "You still have access as the required company custodian."
+                )?;
+            } else {
+                writeln!(
+                    out,
+                    "Your device and recovery words will have no access to this attachment."
+                )?;
+            }
+        }
+        Ok(out.flush()?)
+    };
+    let Some(path) = args.out else {
+        return describe(stdout);
+    };
+    ensure!(!path.try_exists()?, "destination already exists");
+    let mut tty = terminal::private_terminal()?;
+    describe(&mut tty)?;
+    writeln!(
+        tty,
+        "Use an unrecorded terminal. The key can remain in scrollback. If you lose it, create a fresh pair at a new path. This cannot revoke a shared pair."
+    )?;
+    terminal::confirm("Type yes to create this guest attachment: ")?;
+    let device = unlock(profile)?;
+    let receipt = profile.publish_guest(&device, plan, &path)?;
+    terminal::saved("Guest attachment", &path);
+    (|| -> Result<()> {
+        writeln!(
+            tty,
+            "Public reference  {}  (match the two messages only)",
+            receipt.reference
+        )?;
+        terminal::confirm("Type yes to show the guest key: ")?;
+        writeln!(
+            tty,
+            "Send the key separately · {}\n{}",
+            receipt.reference,
+            receipt.key.text().as_str()
+        )?;
+        Ok(tty.flush()?)
+    })()
+    .context("Attachment published. If you missed the key, create a new pair at a new path")
+}
+
 fn write_audience(
     mut out: impl Write,
     profile: &Profile,
@@ -118,6 +208,8 @@ fn wrapping_failure_returns_status_one_without_output() -> Result<()> {
     for slot in 0..2 {
         for out in [&archive, Path::new("-")] {
             let args = Encrypt {
+                #[cfg(feature = "guest-candidate")]
+                guest: false,
                 inputs: vec![input.clone()],
                 out: Some(out.to_owned()),
                 preview: false,
@@ -180,6 +272,21 @@ fn managed_preview_and_stream_use_the_same_required_recipient() -> Result<()> {
         };
         args
     };
+    #[cfg(feature = "guest-candidate")]
+    {
+        let mut bytes = Vec::new();
+        run_with(
+            cmd(&["--preview", "--guest", "--no-sender-copy"]),
+            &profile,
+            |_| panic!("preview must not unlock"),
+            &mut bytes,
+        )?;
+        let report = String::from_utf8(bytes)?;
+        assert!(report.contains("Required company recovery  Vault"));
+        assert!(report.contains(&profile.company_policy().unwrap().recipient));
+        assert!(report.contains(&app::test_support::managed_vector().2));
+        assert!(report.contains("Include me  no") && !report.contains("MG1-"));
+    }
     let mut preview = Vec::new();
     run_with(
         cmd(&["--preview"]),
@@ -198,6 +305,25 @@ fn managed_preview_and_stream_use_the_same_required_recipient() -> Result<()> {
     assert!(!bytes.is_empty());
     bytes.clear();
     app::provision::revoke()?;
+    #[cfg(feature = "guest-candidate")]
+    {
+        let out = root.path().join("share.mguest");
+        for args in [
+            vec!["--guest", "--preview"],
+            vec!["--guest", "--out", out.to_str().unwrap()],
+        ] {
+            assert!(
+                run_with(
+                    cmd(&args),
+                    &profile,
+                    |_| panic!("revocation should block before any vault prompt"),
+                    &mut bytes
+                )
+                .is_err()
+            );
+            assert!(bytes.is_empty() && !out.exists());
+        }
+    }
     assert!(
         run_with(
             cmd(&["--out", "-"]),
@@ -235,6 +361,8 @@ fn managed_recipient_name_requires_explicit_fingerprint() -> Result<()> {
     std::fs::write(&input, b"synthetic")?;
     let run = |selector: &str, preview: bool, stdout: &mut Vec<u8>| {
         let args = Encrypt {
+            #[cfg(feature = "guest-candidate")]
+            guest: false,
             inputs: vec![input.clone()],
             out: (!preview).then(|| "-".into()),
             preview,

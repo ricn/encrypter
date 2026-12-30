@@ -1,7 +1,7 @@
 //! Exercise public parser boundaries with bounded edits to known fixtures.
 //! The fuzzer only stores edit instructions. It never needs a user's data.
 use anyhow::{Result, ensure};
-use mooseoft_app::{CompanyPolicy, Device, Profile, Recovery, new_phrase};
+use mooseoft_app::{CompanyPolicy, Device, Profile, Recovery, guest, new_phrase};
 use mooseoft_file::{CollectionIndex, open_signed, verify_into_staging};
 use std::io::{self, Cursor, Read};
 use tempfile::{TempDir, tempdir};
@@ -11,6 +11,7 @@ const COLLECTION: &[u8] = include_bytes!("../../testdata/packages/collection-v1.
 
 enum Parser {
     Envelope(Recovery),
+    Guest(guest::GuestKey),
     Package,
     Collection,
     Contact(TempDir, Profile),
@@ -31,6 +32,16 @@ fn profile(home: &TempDir) -> Result<Profile> {
 impl Fixture {
     pub fn new(name: &str) -> Result<Self> {
         let (seed, parser) = match name {
+            "guest" => {
+                let index: serde_json::Value = serde_json::from_slice(include_bytes!(
+                    "../../testdata/packages/guest-v1/vectors.json"
+                ))?;
+                let salt = hex::decode(index["salt"].as_str().expect("public fixture salt"))?;
+                let key = guest::GuestKey::public_fixture(&salt, "guest/retained-sender");
+                let wire =
+                    include_bytes!("../../testdata/packages/guest-v1/retained-sender.mguest");
+                (wire.to_vec(), Parser::Guest(key))
+            }
             "envelope" | "package" | "collection" => {
                 let reader = Recovery::from_paper(&format!("{}art", "abandon ".repeat(23)))?;
                 let mut package = Vec::new();
@@ -76,6 +87,8 @@ impl Fixture {
 
     fn accepts(&self, bytes: &[u8]) -> bool {
         match &self.parser {
+            // Exercise the same one-shot review as the browser. Never approve a download.
+            Parser::Guest(key) => guest::review(bytes, key).is_ok(),
             Parser::Envelope(reader) => open_signed(bytes, &reader.signed_reading)
                 .and_then(|mut stream| Ok(io::copy(&mut stream, &mut io::sink())?))
                 .is_ok(),
@@ -140,7 +153,7 @@ impl Fixture {
             assert!(accepted);
         } else if matches!(
             self.parser,
-            Parser::Envelope(_) | Parser::Contact(..) | Parser::Policy
+            Parser::Envelope(_) | Parser::Guest(_) | Parser::Contact(..) | Parser::Policy
         ) {
             assert!(!accepted, "changed authenticated record accepted");
         }
@@ -155,6 +168,7 @@ mod tests {
     fn replay_public_and_disposable_fixtures() -> anyhow::Result<()> {
         for name in [
             "envelope",
+            "guest",
             "package",
             "collection",
             "contact",

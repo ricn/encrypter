@@ -2,7 +2,7 @@ use super::{call, reader};
 use crate::{desktop::Desktop, ui::*};
 use gpui::{prelude::*, *};
 use gpui_component::{h_flex, v_flex};
-use qr_code::{Color, QrCode};
+use qr_code::QrCode;
 use std::cell::Cell;
 
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -89,35 +89,5 @@ fn display(code: &str) -> Div {
     let Ok(symbol) = QrCode::new(code) else {
         return crate::ui::note("QR unavailable. Read or copy the device code instead.");
     };
-    // Leave the standard four-module quiet zone on every side.
-    let width = symbol.width();
-    let unit = px(6.);
-    h_flex().justify_center().child(
-        div()
-            .flex_none()
-            .size(unit * (width + 8) as f32)
-            .bg(white())
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, (), w, _| {
-                        for y in 0..width {
-                            for x in 0..width {
-                                if symbol[(x, y)] == Color::Dark {
-                                    let origin = bounds.origin
-                                        + point(unit * (x + 4) as f32, unit * (y + 4) as f32);
-                                    w.paint_quad(fill(
-                                        Bounds::new(origin, size(unit, unit)),
-                                        black(),
-                                    ));
-                                }
-                            }
-                        }
-                    },
-                )
-                .size_full(),
-            )
-            .id("device-qr")
-            .test_support(),
-    )
+    qr_symbol(symbol, "device-qr")
 }

@@ -89,7 +89,7 @@ def check_export(binary, home, fixture, answer):
 
 
 def run_prompted(command, replies, expected_status=0, *, stderr=None,
-                 stdout=subprocess.DEVNULL, stdin=None):
+                 stdout=subprocess.DEVNULL, stdin=None, private=False):
     master, slave = pty.openpty()
     with os.fdopen(master, "r+b", buffering=0) as terminal, os.fdopen(slave, "rb") as tty:
         with subprocess.Popen(command, stdin=tty if stdin is None else stdin, stdout=stdout,
@@ -102,7 +102,7 @@ def run_prompted(command, replies, expected_status=0, *, stderr=None,
                     response = answer(output) if callable(answer) else answer
                     terminal.write(response + b"\n")
                 output = read_terminal(terminal)
-                assert child.wait(timeout=15) == expected_status, output
+                assert child.wait(timeout=15) == expected_status, "private terminal command failed" if private else output
                 return output
             finally:
                 if child.poll() is None:

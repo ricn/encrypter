@@ -29,7 +29,7 @@ impl PackageFormat {
     }
 }
 
-const FRAME: usize = 65536;
+pub(crate) const FRAME: usize = 65536;
 const KIND: &str = "mooseoft.file.mlkem1024.v1";
 const COLLECTION_KIND: &str = "mooseoft.collection.tar.mlkem1024.v1";
 const MAX_AUDIENCE: usize = 32;
@@ -54,7 +54,7 @@ impl Audience {
             && (self.head != card.head() || self.reading == reading)
     }
 
-    fn new(card: &Card, retained: bool) -> Self {
+    pub(crate) fn new(card: &Card, retained: bool) -> Self {
         let [reading, recovery] = card.signed_keys();
         Self {
             root: card.fingerprint().into(),
@@ -310,18 +310,18 @@ impl Write for FrameWriter<'_> {
         self.out.flush()
     }
 }
-fn write_block(out: &mut dyn Write, data: &[u8]) -> Result<()> {
+pub(crate) fn write_block(out: &mut dyn Write, data: &[u8]) -> Result<()> {
     out.write_all(&u32::try_from(data.len())?.to_be_bytes())?;
     Ok(out.write_all(data)?)
 }
-fn size(source: &mut impl Read, max: usize) -> Result<usize> {
+pub(crate) fn size(source: &mut impl Read, max: usize) -> Result<usize> {
     let mut len = [0; 4];
     source.read_exact(&mut len)?;
     let n = u32::from_be_bytes(len) as usize;
     ensure!(n <= max, "package block exceeds limit");
     Ok(n)
 }
-fn record(source: &mut impl Read) -> Result<Vec<u8>> {
+pub(crate) fn record(source: &mut impl Read) -> Result<Vec<u8>> {
     let mut bytes = vec![0; size(source, signed::MAX_RECORD)?];
     source.read_exact(&mut bytes)?;
     Ok(bytes)

@@ -71,7 +71,7 @@ impl Desktop {
             tint,
         ).when(compact, |h| h.px_3().py_0());
         let mut body = v_flex().gap_4();
-        let collecting = matches!(mode, Mode::Protect | Mode::Share);
+        let collecting = matches!(mode, Mode::Protect | Mode::Share) && !self.draft.guest_share();
         let collection = self.draft.collection.as_deref();
         let is_collection = collection.is_some();
         let path = self.draft.paths.first();
@@ -144,60 +144,61 @@ impl Desktop {
                         note(detail).into_any_element()
                     }),
             );
-        let row = if testing {
-            row
-        } else {
-            row.child(
-                h_flex()
-                    .gap_1()
-                    .flex_wrap()
-                    .when(collecting && self.draft.file.is_some(), |r| {
-                        r.child(
-                            button("clear-file", "Remove").ghost().on_click(
+        let row =
+            if testing {
+                row
+            } else {
+                let choose = button(
+                    "choose-file",
+                    if practice {
+                        "Change…"
+                    } else if compact && collecting && cx.can_select_mixed_files_and_dirs() {
+                        "Add…"
+                    } else if collecting && cx.can_select_mixed_files_and_dirs() {
+                        "Add items…"
+                    } else if collecting {
+                        "Add files…"
+                    } else if path.is_some() || piped {
+                        "Change…"
+                    } else {
+                        "Choose file…"
+                    },
+                )
+                .icon(if collecting && !practice {
+                    IconName::Plus
+                } else {
+                    IconName::FolderOpen
+                })
+                .on_click(cx.listener(|v, _, w, cx| v.pick_source(w, cx)));
+                #[cfg(feature = "guest-candidate")]
+                let choose = choose.when(self.draft.guest_share(), |b| {
+                    b.focus_target(&self.guest_focus.choose)
+                });
+                row.child(
+                    h_flex()
+                        .gap_1()
+                        .flex_wrap()
+                        .when(collecting && self.draft.file.is_some(), |r| {
+                            r.child(button("clear-file", "Remove").ghost().on_click(
                                 cx.listener(|v, _, w, cx| v.set_inputs(Vec::new(), w, cx)),
-                            ),
-                        )
-                    })
-                    .child(
-                        button(
-                            "choose-file",
-                            if practice {
-                                "Change…"
-                            } else if compact && collecting && cx.can_select_mixed_files_and_dirs()
-                            {
-                                "Add…"
-                            } else if collecting && cx.can_select_mixed_files_and_dirs() {
-                                "Add items…"
-                            } else if collecting {
-                                "Add files…"
-                            } else if path.is_some() || piped {
-                                "Change…"
-                            } else {
-                                "Choose file…"
-                            },
-                        )
-                        .icon(if collecting && !practice {
-                            IconName::Plus
-                        } else {
-                            IconName::FolderOpen
+                            ))
                         })
-                        .on_click(cx.listener(|v, _, w, cx| v.pick_source(w, cx))),
-                    )
-                    .when(collecting && !cx.can_select_mixed_files_and_dirs(), |r| {
-                        r.child(
-                            button(
-                                "add-folder",
-                                if practice {
-                                    "Choose folders…"
-                                } else {
-                                    "Add folders…"
-                                },
+                        .child(choose)
+                        .when(collecting && !cx.can_select_mixed_files_and_dirs(), |r| {
+                            r.child(
+                                button(
+                                    "add-folder",
+                                    if practice {
+                                        "Choose folders…"
+                                    } else {
+                                        "Add folders…"
+                                    },
+                                )
+                                .on_click(cx.listener(|v, _, w, cx| v.pick_inputs(true, w, cx))),
                             )
-                            .on_click(cx.listener(|v, _, w, cx| v.pick_inputs(true, w, cx))),
-                        )
-                    }),
-            )
-        };
+                        }),
+                )
+            };
         let mut source = v_flex()
             .w_full()
             .gap_2()
@@ -268,21 +269,48 @@ impl Desktop {
                 ),
                 (Mode::Share, "shared-copy", "Colleagues"),
             ] {
-                audience = audience.child(div().child(segment(id, label, mode == to).on_click(
-                    cx.listener(move |v, _, _, cx| {
-                        v.mode = to;
-                        v.screen = Screen::File(to);
-                        v.error = None;
-                        cx.notify();
-                    }),
-                )));
+                audience = audience.child(div().child(
+                    segment(id, label, mode == to && !self.draft.guest_share()).on_click(
+                        cx.listener(move |v, _, _, cx| {
+                            #[cfg(feature = "guest-candidate")]
+                            {
+                                v.draft.guest = false;
+                            }
+                            v.mode = to;
+                            v.screen = Screen::File(to);
+                            v.error = None;
+                            cx.notify();
+                        }),
+                    ),
+                ));
+            }
+            #[cfg(feature = "guest-candidate")]
+            if self.stdout.is_none() {
+                let label = if compact {
+                    "Guest"
+                } else {
+                    "Guest · No app needed"
+                };
+                audience = audience.child(
+                    segment("guest-copy", label, self.draft.guest)
+                        .tooltip("Guest · No app needed")
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.mode = Mode::Share;
+                            v.screen = Screen::File(Mode::Share);
+                            v.draft.guest = true;
+                            v.error = None;
+                            cx.notify();
+                        })),
+                );
             }
             document = document.child(
                 sheet_footer()
                     .justify_start()
                     .py_2()
                     .gap_3()
-                    .child(ink("Copy for").text_sm())
+                    .when(!compact || !cfg!(feature = "guest-candidate"), |row| {
+                        row.child(ink("Copy for").text_sm())
+                    })
                     .child(audience),
             );
         }
@@ -325,7 +353,33 @@ impl Desktop {
         if needs_profile && self.profile().is_none() {
             return body.child(self.require_identity(cx));
         }
-        if mode == Mode::Share {
+        if mode == Mode::Share && self.draft.guest_share() {
+            let sender_is_custodian = company.as_ref().is_some_and(|policy| {
+                self.profile()
+                    .is_some_and(|p| p.card.fingerprint() == policy.recipient)
+            });
+            let retention = Checkbox::new("include-me")
+                .label("Include me so I can decrypt this copy later")
+                .checked(self.draft.retained)
+                .on_click(cx.listener(|v, checked, _, cx| {
+                    v.draft.retained = *checked;
+                    cx.notify();
+                }));
+            let guest = section()
+                .when(compact, |box_| box_.child(ink("Guest · No app needed")))
+                .child(ink("Who can decrypt this copy?").text_lg())
+                .child(note("Anyone with the attachment and key can open or forward this copy. You can’t revoke access. Send the key over a separate trusted channel."))
+                .child(retention)
+                .when(!self.draft.retained, |panel| {
+                    panel.child(note(if sender_is_custodian {
+                        "You still have access as the required company custodian."
+                    } else {
+                        "Your device and recovery words will have no access to this attachment."
+                    }))
+                })
+                .child(note("Local testing only · One non-executable file up to 4 MiB. Use the local reader with synthetic files."));
+            body = body.child(guest);
+        } else if mode == Mode::Share {
             let mut people = v_flex().gap_2().px_4().py_3().child(
                 h_flex()
                     .justify_between()
@@ -477,7 +531,7 @@ impl Desktop {
         if needs_profile || mode == Mode::Archive {
             body = body.children(self.vault_input(w, cx));
         }
-        if collecting {
+        if collecting || self.draft.guest_share() {
             body = body.child(h_flex().child(self.file_options_toggle(cx)));
             if self.draft.details {
                 body = body.child(field(
@@ -616,9 +670,11 @@ impl Desktop {
     pub(crate) fn file_actions(&self, cx: &Context<Self>) -> Div {
         let (label, icon) = match self.mode {
             Mode::Open | Mode::Archive => ("Check file and sender", art::OPEN_LETTER),
+            Mode::Share if self.draft.guest_share() => ("Save guest attachment…", art::LOCK),
             _ => ("Save encrypted copy…", art::LOCK),
         };
         h_flex()
+            .flex_wrap()
             .gap_2()
             .justify_end()
             .when_some(
@@ -628,8 +684,8 @@ impl Desktop {
                     row.child(
                         v_flex()
                             .flex_1()
-                            .min_w_0()
-                            .child(note("Signing as").text_xs())
+                            .min_w(px(125.))
+                            .child(note("Signing as").text_xs().whitespace_nowrap())
                             .child(ink(p.card.state().name.clone()).text_sm().truncate()),
                     )
                 },
@@ -648,14 +704,15 @@ impl Desktop {
                 self.file_write_paused(),
                 |row| row.child(note("Encryption paused · Contact IT")),
                 |row| {
-                    row.child(
-                        div().child(
-                            button("run-file", label)
-                                .icon(icon)
-                                .primary()
-                                .on_click(cx.listener(|v, _, w, cx| v.file_action(w, cx))),
-                        ),
-                    )
+                    let run = button("run-file", label)
+                        .icon(icon)
+                        .primary()
+                        .on_click(cx.listener(|v, _, w, cx| v.file_action(w, cx)));
+                    #[cfg(feature = "guest-candidate")]
+                    let run = run.when(self.draft.guest_share(), |b| {
+                        b.focus_target(&self.guest_focus.save)
+                    });
+                    row.child(div().child(run))
                 },
             )
     }

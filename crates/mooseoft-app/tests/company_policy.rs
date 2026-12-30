@@ -367,3 +367,164 @@ fn replacing_an_exposed_policy_issuer_requires_an_independently_confirmed_new_au
     );
     Ok(())
 }
+
+#[cfg(feature = "guest-candidate")]
+#[test]
+fn guest_review_pins_the_verified_contact_and_policy_until_publication() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path();
+    let company = owner()?;
+    let vault = Profile::create(root, "Vault", &company, pass())?;
+    let mut work = Profile::create(root, "Work", &owner()?, pass())?;
+    let device = work.unlock(pass())?;
+    let input = root.join("note");
+    let out = root.join("share");
+    fs::write(&input, b"project")?;
+    trust(&work, &vault)?;
+    work.install_company_policy(
+        &company.sign_company_policy(&vault.card, 1)?,
+        &company.fingerprint(),
+    )?;
+    let stored = fs::read(work.path())?;
+    for field in ["signed", "revision"] {
+        let plan = work.preview_guest(&input, None, false)?;
+        let mut damaged: serde_json::Value = serde_json::from_slice(&stored)?;
+        damaged["data"]["company_policy"][field] = if field == "signed" {
+            "00".into()
+        } else {
+            2.into()
+        };
+        fs::write(work.path(), serde_json::to_vec(&damaged)?)?;
+        assert!(work.preview_guest(&input, None, false).is_err());
+        assert!(work.publish_guest(&device, plan, &out).is_err());
+        assert!(!out.exists());
+        fs::write(work.path(), &stored)?;
+    }
+    let contacts = work.path().with_extension("contacts");
+    let original = fs::read(&contacts)?;
+    let mut stale: serde_json::Value = serde_json::from_slice(&original)?;
+    stale["data"]["device-confirmations.v1"][vault.card.fingerprint()]["confirmed_at"] = 0.into();
+    for invalid in [
+        None,
+        Some(b"broken".to_vec()),
+        Some(serde_json::to_vec(&stale)?),
+    ] {
+        let plan = work.preview_guest(&input, None, false)?;
+        match invalid {
+            None => fs::remove_file(&contacts)?,
+            Some(bytes) => fs::write(&contacts, bytes)?,
+        }
+        assert!(work.preview_guest(&input, None, false).is_err());
+        assert!(work.publish_guest(&device, plan, &out).is_err());
+        assert!(!out.exists());
+        fs::write(&contacts, &original)?;
+    }
+
+    let plan = work.preview_guest(&input, None, false)?;
+    let replacement = Profile::create_replacement(
+        &root.join("replacement"),
+        "Vault",
+        &company,
+        pass(),
+        Some(vault.card.head()),
+    )?;
+    work.import(
+        &replacement.introduction(&replacement.unlock(pass())?)?,
+        None,
+    )?;
+    assert!(work.preview_guest(&input, None, false).is_err());
+    work.confirm_device("Vault", replacement.card.head())?;
+    assert!(work.publish_guest(&device, plan, &out).is_err());
+    assert!(!out.exists());
+
+    let plan = work.preview_guest(&input, None, true)?;
+    let other = Profile::create(root, "Other", &owner()?, pass())?;
+    trust(&work, &other)?;
+    work.install_company_policy(
+        &company.sign_company_policy(&other.card, 2)?,
+        &company.fingerprint(),
+    )?;
+    let work = Profile::load(root, work.card.fingerprint())?;
+    assert!(work.publish_guest(&device, plan, &out).is_err());
+    let plan = work.preview_guest(&input, None, false)?;
+    work.retire_checked(
+        other.card.fingerprint(),
+        other.card.head(),
+        Retirement::LostDevice,
+    )?;
+    assert!(work.preview_guest(&input, None, true).is_err());
+    assert!(work.publish_guest(&device, plan, &out).is_err());
+    assert!(!out.exists());
+    Ok(())
+}
+
+#[cfg(feature = "guest-candidate")]
+#[test]
+fn guest_company_role_survives_omitting_a_sender_who_is_the_custodian() -> Result<()> {
+    let dir = tempdir()?;
+    let paper = owner()?;
+    let mut vault = Profile::create(dir.path(), "Recovery", &paper, pass())?;
+    vault.install_company_policy(
+        &paper.sign_company_policy(&vault.card, 1)?,
+        &paper.fingerprint(),
+    )?;
+    let input = dir.path().join("note");
+    fs::write(&input, b"project")?;
+    let device = vault.unlock(pass())?;
+    for retain in [false, true] {
+        let plan = vault.preview_guest(&input, None, retain)?;
+        let out = dir.path().join(format!("share-{retain}"));
+        vault.publish_guest(&device, plan, &out)?;
+        let bytes = fs::read(out)?;
+        let checked = ReaderIdentity::daily(&vault, &device)?.check_file(&bytes[..])?;
+        assert_eq!(checked.report().retained_copy, retain);
+        assert_eq!(recover(&paper, &bytes)?, b"project");
+    }
+    Ok(())
+}
+
+#[cfg(all(feature = "guest-candidate", feature = "test-support"))]
+#[test]
+fn guest_managed_requirement_cannot_fall_back_to_an_identical_profile_policy() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path();
+    let _scope = test_support::managed_machine(root);
+    let (kit, pins, code) = test_support::managed_vector();
+    let input = root.join("note");
+    let out = root.join("share");
+    fs::write(&input, b"project")?;
+    let mut work = Profile::create(root, "Worker", &owner()?, pass())?;
+    let device = work.unlock(pass())?;
+    let card = work.import(&fs::read(kit.join("company.contact"))?, None)?;
+    work.confirm_device(card.fingerprint(), &code)?;
+    work.install_company_policy(&fs::read(kit.join("company.policy"))?, &pins.authority)?;
+    let local = work.preview_guest(&input, None, false)?;
+    provision::install(&kit, pins, &code, 1, 1)?;
+    let reload = || Profile::load(root, work.card.fingerprint());
+    let managed = reload()?;
+    assert!(managed.publish_guest(&device, local, &out).is_err());
+    let preview = || managed.preview_guest(&input, None, false);
+    let plan = preview()?;
+    assert_eq!(plan.company_recovery().unwrap().1, code);
+    let state = root.join("managed/state");
+    let saved = root.join("backup");
+    fs::rename(&state, &saved)?;
+    assert!(reload()?.preview_guest(&input, None, false).is_err());
+    assert!(managed.publish_guest(&device, plan, &out).is_err());
+    fs::write(&state, b"damaged")?;
+    assert!(reload()?.preview_guest(&input, None, false).is_err());
+    fs::remove_file(&state)?;
+    fs::rename(&saved, &state)?;
+    let plan = preview()?;
+    {
+        let _expired = test_support::at_time(1800000000 + 30 * 86400);
+        assert!(managed.publish_guest(&device, plan, &out).is_err());
+        assert!(reload()?.preview_guest(&input, None, false).is_err());
+    }
+    let plan = preview()?;
+    provision::revoke()?;
+    assert!(managed.publish_guest(&device, plan, &out).is_err());
+    assert!(reload()?.preview_guest(&input, None, false).is_err());
+    assert!(!out.exists());
+    Ok(())
+}

@@ -270,6 +270,11 @@ def build(client, target):
     binary = None
     for message in map(json.loads, messages.splitlines()):
         if message["reason"] == "compiler-artifact":
+            # #189 keeps guest sharing local to test builds. Check the actual
+            # compilation, including cached libraries and transitive features.
+            if ("guest-candidate" in message.get("features", ())
+                    and message["package_id"] in metadata["workspace_members"]):
+                raise ValueError(f"Cannot release {client} with guest-candidate enabled")
             compiled.add(message["package_id"])
             if message["package_id"] == metadata["resolve"]["root"] and message["executable"]:
                 binary = Path(message["executable"])

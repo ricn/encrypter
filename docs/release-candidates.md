@@ -58,6 +58,8 @@ For the Linux commands, work in the download directory and set `FILE` to the ver
 
 ## Create a draft from a version tag
 
+The [guest release hold](guest-release.md) applies to both clients and shared libraries. The [build check](../tests/release_candidate.py) refuses compiled workspace artifacts with `guest-candidate` enabled, including cached dependencies. Keep the local reader and opt-in test binaries out of release packages. Any future activation requires a recorded decision and a reviewed change to this check.
+
 Pull requests changing the workflow, its scripts or the macOS bundler exercise both architectures on Linux and Windows. While [runner capacity is limited](https://github.com/ricn/encrypter/issues/143), only tagged builds exercise the Apple Silicon target. Pull requests keep all downloads on the runners. Ordinary branch pushes do not trigger packaging.
 
 The workflow checks the Rust host against the expected target, then checks each extracted executable header before launching that client. Linux also checks glibc requirements and looks for a visible Desktop window on a private X display. On ARM64 Linux and Windows 11, the extracted Desktop encrypts synthetic input and the extracted CLI must restore the exact bytes with the same temporary profile. The test uses a private Secret Service session on Linux and the disposable runner account on Windows. A failed exchange blocks upload.

@@ -9,6 +9,10 @@ mod desktop;
 mod device_code;
 mod file_view;
 mod files;
+#[cfg(feature = "guest-candidate")]
+mod guest_delivery;
+#[cfg(feature = "guest-candidate")]
+mod guest_qr;
 mod identicon;
 mod identity;
 #[cfg(target_os = "linux")]

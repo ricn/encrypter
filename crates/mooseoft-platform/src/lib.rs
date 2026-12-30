@@ -1,6 +1,8 @@
 //! Private state, device-secret protection and conditional publication.
 mod directory;
+mod guest;
 mod home;
+pub use guest::{guest_input_length, open_guest_input};
 pub mod machine;
 mod secrets;
 mod space;

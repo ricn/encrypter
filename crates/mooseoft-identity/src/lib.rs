@@ -1,4 +1,6 @@
 //! Recovery profile and root-authorized, single-device membership records.
+#[cfg(feature = "guest-candidate")]
+pub mod guest;
 mod membership;
 mod policy;
 pub mod renewal;

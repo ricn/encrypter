@@ -2,6 +2,7 @@
 
 The [identity](identity-v1.md) and [package](package-v1.md) contracts are unchanged.
 The existing recovery and archive fixtures remain in `testdata/`.
+The [guest exchange](interop-guest-v1.md#integrated-client-exchange) checks both clients against the separate guest vectors, including signed v1 dispatch and older-client refusal.
 
 | Boundary | Evidence | Limits |
 | --- | --- | --- |

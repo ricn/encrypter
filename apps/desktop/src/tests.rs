@@ -4920,3 +4920,329 @@ fn guided_renewal_uses_the_same_checkpoint_and_both_deadlines(cx: &mut TestAppCo
     assert_eq!(state(), (None, ContactReadiness::LostDevice));
     assert!(element_bounds(cx, "device-code-retired").is_some());
 }
+
+#[cfg(feature = "guest-candidate")]
+#[gpui::test]
+fn guest_share_preserves_selection_and_dismisses_the_secret(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let pass = || Some("temporary fixture vault".into());
+    let owner = Recovery::derive(&core::new_phrase().unwrap()).unwrap();
+    Profile::create(dir.path(), "Sender", &owner, pass()).unwrap();
+    let input = dir.path().join("note.txt");
+    let archive = dir.path().join("attachment.mguest");
+    fs::write(&input, b"selected").unwrap();
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(dir.path().into()),
+            identity: None,
+            file: None,
+            stdout: false,
+        },
+    );
+    cx.simulate_resize(size(px(570.), px(940.)));
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(Screen::File(Mode::Share), w, cx);
+            v.set_inputs(vec![input.clone()], w, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "add-contact").is_some());
+    let guest = element_bounds(cx, "guest-copy").unwrap();
+    let share = element_bounds(cx, "shared-copy").unwrap();
+    assert!(guest.right() <= px(570.) && guest.top() == share.top());
+    click(cx, "guest-copy");
+    assert!(element_bounds(cx, "add-contact").is_none());
+    click(cx, "shared-copy");
+    assert!(element_bounds(cx, "add-contact").is_some());
+    click(cx, "guest-copy");
+    set_field(&view, cx, "pass", "temporary fixture vault");
+    fs::rename(&input, dir.path().join("moved")).unwrap();
+    fs::write(&input, b"replacement").unwrap();
+    click(cx, "run-file");
+    assert!(cx.did_prompt_for_new_path());
+    cx.simulate_new_path_selection(|_| None);
+    cx.run_until_parked();
+    assert!(!archive.exists());
+    click(cx, "run-file");
+    save_to(cx, &input);
+    assert_eq!(fs::read(&input).unwrap(), b"replacement");
+    cx.update(|w, cx| {
+        let alert = gpui_base::test_support::find(w, &[], &("error-text", 0usize).into()).unwrap();
+        assert_eq!(alert.role(), Some(gpui::Role::Alert));
+        assert_eq!(alert.label(), view.read(cx).error.as_deref());
+    });
+    assert!(element_bounds(cx, "guest-reveal").is_none());
+    click(cx, "run-file");
+    save_to(cx, &archive);
+    let revealed = |v: &Desktop| {
+        v.receipt
+            .as_ref()
+            .unwrap()
+            .guest
+            .as_ref()
+            .unwrap()
+            .revealed
+            .is_some()
+    };
+    cx.update(|_, cx| assert!(!revealed(view.read(cx))));
+    click(cx, "guest-reveal");
+    cx.update(|_, cx| assert!(revealed(view.read(cx))));
+    click(cx, "guest-reveal");
+    click(cx, "guest-clipboard");
+    cx.update(|w, cx| {
+        let status = gpui_base::test_support::find(w, &[], &"guest-copied".into()).unwrap();
+        assert_eq!(status.role(), Some(gpui::Role::Status));
+        assert!(status.label() == Some("Key copied. Send it over a separate trusted channel."));
+        let text = cx.read_from_clipboard().unwrap().text().unwrap();
+        assert_eq!(text.len(), 73);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+    });
+    click(cx, "done");
+    cx.simulate_prompt_answer("Keep key");
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "guest-reveal").is_some());
+    click(cx, "done");
+    cx.simulate_prompt_answer("Clear key");
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            assert!(v.receipt.is_none());
+            v.drop_paths(std::slice::from_ref(&archive), w, cx);
+        })
+    });
+    cx.run_until_parked();
+    set_field(&view, cx, "pass", "temporary fixture vault");
+    click(cx, "run-file");
+    cx.update(|_, cx| {
+        let checked = view.read(cx).staged.as_ref().unwrap();
+        assert_eq!(checked.report().name, "note.txt");
+        assert!(checked.report().retained_copy);
+    });
+    let saved = dir.path().join("saved");
+    cx.update(|w, cx| view.update(cx, |v, cx| v.export_review(w, cx)));
+    save_to(cx, &saved);
+    assert_eq!(fs::read(&saved).unwrap(), b"selected");
+}
+
+#[cfg(feature = "guest-candidate")]
+#[gpui::test]
+fn guest_share_rechecks_enrollment_after_the_picker_and_refuses_stdout(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Recovery::derive(&core::new_phrase().unwrap()).unwrap();
+    let mut profile =
+        Profile::create(dir.path(), "Sender", &owner, Some("test vault".into())).unwrap();
+    let input = dir.path().join("note.txt");
+    let archive = dir.path().join("attachment.mguest");
+    fs::write(&input, b"selected").unwrap();
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(dir.path().into()),
+            identity: None,
+            file: None,
+            stdout: true,
+        },
+    );
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(Screen::File(Mode::Share), w, cx);
+            v.set_inputs(vec![input.clone()], w, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "guest-copy").is_none());
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.draft.guest = true;
+            v.file_action(w, cx);
+            assert!(v.error.as_deref().unwrap().contains("--stdout"));
+            v.stdout = None;
+            v.error = None;
+            v.draft.retained = false;
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    set_field(&view, cx, "pass", "test vault");
+    click(cx, "run-file");
+    let policy = owner.sign_company_policy(&profile.card, 1).unwrap();
+    profile
+        .install_company_policy(&policy, &owner.fingerprint())
+        .unwrap();
+    save_to(cx, &archive);
+    assert!(!archive.exists());
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.error.is_some() && v.receipt.is_none() && v.draft.file.is_some());
+    });
+    // Reopen the enrolled draft. The sender is now also the required custodian.
+    cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.refresh();
+            v.error = None;
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    assert!(element_bounds(cx, "company-audience").is_some());
+    click(cx, "run-file");
+    assert!(
+        cx.pending_prompt()
+            .unwrap()
+            .1
+            .contains(&ui::grouped(profile.card.head()))
+    );
+    cx.simulate_prompt_answer("Continue to save");
+    cx.run_until_parked();
+    let updated = owner.sign_company_policy(&profile.card, 2).unwrap();
+    profile
+        .install_company_policy(&updated, &owner.fingerprint())
+        .unwrap();
+    save_to(cx, &archive);
+    assert!(!archive.exists());
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.error.is_some() && v.receipt.is_none() && v.draft.file.is_some());
+    });
+}
+
+#[cfg(feature = "guest-candidate")]
+#[gpui::test]
+fn guest_share_requires_managed_recovery_without_sender_access(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let _scope = core::test_support::managed_machine(root);
+    let pass = || Some("synthetic".into());
+    // Public test paper shared with the independent CLI recovery check.
+    let company = Recovery::from_paper(&format!("{}vote", "zoo ".repeat(23))).unwrap();
+    let issuer = Recovery::derive(&core::new_phrase().unwrap()).unwrap();
+    let kit = root.join("kit");
+    let vault_pass = || Some("test vault".into());
+    let vault = Profile::create(&root.join("custodian"), "Vault", &company, vault_pass()).unwrap();
+    let signer = fixture_profile(&kit, "IT");
+    let pins = core::provision::Pins {
+        organization: "Test company".into(),
+        authority: issuer.fingerprint(),
+        signer: signer.card.head().into(),
+    };
+    fs::write(
+        kit.join("company.policy"),
+        issuer.sign_company_policy(&vault.card, 1).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        kit.join("company.contact"),
+        vault
+            .introduction(&vault.unlock(vault_pass()).unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    let renewal = signer
+        .issue_renewal(
+            &signer.unlock(pass()).unwrap(),
+            &kit,
+            &pins,
+            vault.card.head(),
+            1,
+        )
+        .unwrap();
+    fs::write(kit.join("company.renewal"), renewal).unwrap();
+    core::provision::install(&kit, pins, vault.card.head(), 1, 1).unwrap();
+
+    let home = root.join("employee");
+    let sender = fixture_profile(&home, "Sender");
+    let input = root.join("note.txt");
+    let out = root.join("share.mguest");
+    fs::write(&input, b"example").unwrap();
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(home),
+            identity: None,
+            file: None,
+            stdout: false,
+        },
+    );
+    cx.simulate_resize(size(px(1000.), px(1400.)));
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(Screen::File(Mode::Share), w, cx);
+            v.set_inputs(vec![input], w, cx);
+        })
+    });
+    cx.run_until_parked();
+    click(cx, "guest-copy");
+    click(cx, "include-me");
+    cx.update(|_, cx| assert!(!view.read(cx).draft.retained));
+    assert!(element_bounds(cx, "company-audience").is_some());
+    set_field(&view, cx, "pass", "synthetic");
+    click(cx, "run-file");
+    let (title, body) = cx.pending_prompt().unwrap();
+    assert_eq!(title, "Required company recovery");
+    assert!(body.contains("Vault") && body.contains("Include me off"));
+    assert!(body.contains(&ui::grouped(vault.card.fingerprint())));
+    assert!(body.contains(&ui::grouped(vault.card.head())));
+    cx.simulate_prompt_answer("Go back");
+    cx.run_until_parked();
+    cx.update(|w, _| {
+        let save = gpui_base::test_support::find(w, &[], &"run-file".into()).unwrap();
+        assert_eq!(save.focused(), Some(true));
+    });
+    assert!(!out.exists() && !cx.did_prompt_for_new_path());
+    click(cx, "run-file");
+    cx.simulate_prompt_answer("Continue to save");
+    cx.run_until_parked();
+    save_to(cx, &out);
+    let bytes = fs::read(&out).unwrap();
+    cx.update(|_, cx| {
+        let receipt = view.read(cx).receipt.as_ref().unwrap();
+        let key = &receipt.guest.as_ref().unwrap().key;
+        assert_eq!(
+            &*core::guest::review(&bytes, key).unwrap().approve(),
+            b"example"
+        );
+    });
+    for reader in [
+        ReaderIdentity::daily(&vault, &vault.unlock(vault_pass()).unwrap()).unwrap(),
+        ReaderIdentity::recovery(&company, None).unwrap(),
+    ] {
+        let mut plain = Vec::new();
+        reader
+            .decrypt(
+                &bytes[..],
+                core::Destination::Stream(&mut plain),
+                |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(plain, b"example");
+    }
+    for profile in [&sender, &signer] {
+        assert!(
+            ReaderIdentity::daily(profile, &profile.unlock(pass()).unwrap())
+                .unwrap()
+                .check_file(&bytes[..])
+                .is_err()
+        );
+    }
+    #[cfg(unix)]
+    if let Some(binary) = std::env::var_os("MOOSEOFT_TEST_CLI") {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/guest/test_share.py");
+        let status = std::process::Command::new("python3")
+            .arg("-B")
+            .arg(script)
+            .arg(binary)
+            .arg("--desktop")
+            .arg(root)
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "CLI recovery of the Desktop attachment failed"
+        );
+    }
+}
+
+#[cfg(feature = "guest-candidate")]
+mod guest_exchange;

@@ -65,7 +65,17 @@ impl Recovery {
 
 impl Card {
     pub fn verify(evidence: &[u8]) -> Result<Self> {
+        Self::verify_record(evidence, signed::Signed::parse(evidence)?)
+    }
+
+    #[cfg(feature = "guest-candidate")]
+    pub fn verify_guest_membership(evidence: &[u8]) -> Result<Self> {
         let record = signed::Signed::parse(evidence)?;
+        record.check_guest_shape(true)?;
+        Self::verify_record(evidence, record)
+    }
+
+    fn verify_record(evidence: &[u8], record: signed::Signed) -> Result<Self> {
         let (_, state, daily, paper): (
             String,
             Membership,

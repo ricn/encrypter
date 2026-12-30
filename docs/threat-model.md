@@ -19,8 +19,8 @@ The [guest design](../ARCHITECTURE.md#guest-attachments-proposed) would let **an
 | Where the data goes | What is visible |
 | --- | --- |
 | Sender's device | The original bytes and name, signing identity, access choices, ciphertext and fresh guest key. The sender chooses two delivery services. |
-| Attachment channel, such as email | Ciphertext, outer filename with a short public reference, format, size, visible slot information, message and delivery metadata. Use a neutral outer name. The original name, signer and signed audience stay encrypted inside. |
-| Separate private conversation | The matching reference and secret key as text or QR, plus message metadata. Anyone who can read the message or its backups can copy the key. |
+| Attachment channel, such as email | Ciphertext, chosen outer filename, format, size, visible slot information, any shared reference, message and delivery metadata. Desktop suggests `attachment.mguest`. A descriptive outer name can disclose the subject even though the original name, signer and signed audience stay encrypted inside. |
+| Separate private conversation | The matching reference, secret key as text or QR image and message metadata. Anyone who can read the message or its backups can copy the key. |
 | Static reader host | Ordinary startup requests for fixed assets can reveal IP address, time and browser information. No attachment, plaintext, filename, key, reference or per-share identifier may reach Mooseoft, including through URLs, logs, reports or telemetry. |
 | Guest's device | The browser receives both pieces locally. The checked name, size and signing name appear at review. After approval the browser receives the complete plaintext for download. Its destination may sync or back up files. |
 
@@ -41,6 +41,10 @@ The [guest input rules](formats/guest-inputs-v1.md) exclude known executable nam
 Any one working path exposes the same contents. Post-quantum signatures cannot protect a disclosed key. Neither retained nor company access recovers the guest secret. Mooseoft has no lookup or key recovery service. If the key is lost, the sender can make a new pair from the original or an authorized recovery of the contents. This leaves the old pair usable. Losing the original, key and all independent access can make the contents unrecoverable.
 
 ### Trust in the reader and local devices
+
+The [local candidate](guest-release.md#tested-configurations) accepts typed or pasted keys and offers an optional camera scan after file selection. The camera can capture surroundings as well as the secret. Its frames go to a local QR decoder in a separate worker. The reader permits camera access only for its own origin and denies microphone use. Its address refers to the same machine. There is no public reader. The download demonstration cannot check a pair. The [privacy observations](guest-reader-checks.md) and [rollback rehearsal](../infra/reader/DEPLOYMENT.md) cover specific test builds and browsers. They cannot establish the behavior of another origin or a later deployment.
+
+Desktop builds the attachment message from editable instructions, a public reference and a fixed address. It blocks guest key prefixes and URL schemes in that field. It cannot detect arbitrary sensitive information someone types or pastes into a message, or verify what the messaging client actually sends. Check the message, recipient and selected encrypted file before sending. Copying the private message puts the complete grouped key on the clipboard.
 
 Check the fixed reader address independently before entering the key. A substitute site or compromised deployment can serve code that captures both pieces or lies about verification. A check supplied by the same site cannot establish its own integrity. Use reviewed, versioned first-party assets, restrictive page and worker policies and no network activity after readiness. Offline operation limits exposure but cannot establish that the code was safe when loaded. [W3C web cryptography security considerations](https://www.w3.org/TR/webcrypto-1/#security-considerations)
 

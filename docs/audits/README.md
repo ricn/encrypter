@@ -2,6 +2,8 @@
 
 ## Guest design review
 
+Start an integrated review from the [release hold and exact test assets](../guest-release.md). Record the independent review separately, with the reviewed revisions, evidence, remaining issues and retests. Use the [private reporting process](../../SECURITY.md#reporting-a-vulnerability) for suspected vulnerabilities.
+
 The [30 December 2026 model-assisted review](2026-12-30-guest-v1.md) covers two identified revisions of the proposed guest format and the [candidate compatibility vectors](../formats/interop-guest-v1.md). The [input review addendum](2026-12-30-guest-inputs.md) covers QR resource limits and executable exclusions. Implementation and release reviews remain open.
 
 ## Published reviews

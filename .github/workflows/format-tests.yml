@@ -34,7 +34,7 @@ jobs:
           cargo test --locked --release --manifest-path fuzz/Cargo.toml --lib
           cargo fuzz build formats --codegen-units 16
           git diff --exit-code -- Cargo.lock fuzz/Cargo.lock
-      - name: Exercise all six formats
+      - name: Exercise all seven formats
         shell: bash
         run: |
           args=(--seed "$GITHUB_RUN_NUMBER")

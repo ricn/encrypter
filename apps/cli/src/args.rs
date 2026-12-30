@@ -110,6 +110,10 @@ pub enum Command {
 
 #[derive(Args)]
 pub struct Encrypt {
+    /// Make a local-test guest attachment. Send the key over a separate trusted channel.
+    #[cfg(feature = "guest-candidate")]
+    #[arg(long, conflicts_with = "to")]
+    pub guest: bool,
     /// One or more files or folders, or - alone for stdin.
     #[arg(required = true, num_args = 1..)]
     pub inputs: Vec<PathBuf>,

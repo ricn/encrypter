@@ -2,7 +2,13 @@
 
 **Candidate 1 · 30 December 2026 · [#174](https://github.com/ricn/encrypter/issues/174)**
 
-The [independent design review](../audits/2026-12-30-guest-v1.md) assessed the [guest attachment draft](guest-v1.md) and its revisions. This pins one set of test answers for comparison. **Production acceptance remains open.** No guest client ships with this format. The companion [input profile](guest-inputs-v1.md) supplies the QR budget and executable exclusions left open in the pinned wire draft. Its [review addendum](../audits/2026-12-30-guest-inputs.md) identifies the exact revision and [additional examples](../../testdata/guest/inputs-v1.json). The existing [signed v1 checks](interop-v1.md) and paper vectors stay unchanged.
+The [model-assisted design review](../audits/2026-12-30-guest-v1.md) assessed the [guest attachment draft](guest-v1.md) and its revisions. This pins one set of test answers for comparison. **Production acceptance remains open.** No guest client ships with this format. The companion [input profile](guest-inputs-v1.md) supplies the QR budget and executable exclusions left open in the pinned wire draft. Its [review addendum](../audits/2026-12-30-guest-inputs.md) identifies the exact revision and [additional examples](../../testdata/guest/inputs-v1.json). The existing [signed v1 checks](interop-v1.md) and paper vectors stay unchanged.
+
+## Implementation status on 30 December 2026
+
+The statement that no client implements this format in the [pinned draft](guest-v1.md) describes the design review snapshot. This update supersedes that status only. The draft, input rules and candidate 1 vectors retain their published hashes. The [release decision](../guest-release.md) identifies the opt-in implementations and remaining approvals.
+
+The local clients use `MOOSEGT` version 1, suite 1 for one regular file up to 4 MiB. The 5 MiB attachment preflight cap does not relax the tighter framing limits. `MOOSECT` stays on the signed v1 path. Neither dispatch retries the other on failure. The browser checks the signed guest role for the supplied credential and package before review. Native recovery requires the matching retained or company role. Guest rewrap is unsupported. The reader accepts grouped or compact text after the prefix. Camera input passes the single 73-byte grouped payload to the QR parser. The compact form is manual only.
 
 ## Reproduce the checks
 
@@ -26,6 +32,56 @@ diff -qr testdata/packages/guest-v1 target/guest-replay
 python3 -B tests/guest/write_vectors.py target/guest-fresh --boundaries
 python3 -B tests/guest/read_vectors.py target/guest-fresh
 ```
+
+## Rust candidate exchange
+
+The opt-in `guest-candidate` feature exercises candidate 1 against synthetic data while [#174](https://github.com/ricn/encrypter/issues/174) remains open. The default builds leave it off. See the [local test guide](../../infra/reader/README.md) to enable it in both native clients. The [credential code](../../crates/mooseoft-identity/src/guest.rs) implements the grouped text, QR bytes, wrapping and binding from [#175](https://github.com/ricn/encrypter/issues/175). The [reader](../../crates/mooseoft-file/src/guest.rs) and [writer](../../crates/mooseoft-file/src/guest/writer.rs) share the framing, audience and input rules for [#177](https://github.com/ricn/encrypter/issues/177) and [#178](https://github.com/ricn/encrypter/issues/178). The [application](../../crates/mooseoft-app/src/guest.rs) compares the actual opening evidence with the signed role.
+
+Run these commands from the repository root in the activated Python environment above. The first two commands use the checked-in fixtures offline. The remaining steps use a fresh directory and the Python reader on the same machine.
+
+```sh
+cargo test --locked --release -p mooseoft-file -p mooseoft-identity --features guest-candidate --lib guest::
+cargo test --locked --release -p mooseoft-app --features guest-candidate --test guest_candidate
+trial="$(mktemp -d)"
+python3 -B tests/guest/write_vectors.py "$trial/fresh" --boundaries
+MOOSEOFT_GUEST_FIXTURES="$trial/fresh" cargo test --locked --release -p mooseoft-app \
+  --features guest-candidate --test guest_candidate -- --include-ignored
+```
+
+On 30 December 2026 on macOS arm64, the [Rust exchange](../../crates/mooseoft-app/tests/guest_candidate.rs) matched all 84 pinned and 126 fresh decisions, including the refusal phase. The signed binding mismatch denied the guest and preserved both sender paths. The test overwrote the source buffer before approving each eligible guest result and compared the released digest with the original. It also checked a restored membership and a daily key presented for paper access.
+
+In the opposite direction, Rust staged nine fresh attachments from open regular files. The [Python check](../../tests/guest/check_rust.py) received the synthetic pairs over a private pipe, verified the signatures and header commitment, checked every original byte and compared the signed audience and native openings. The cases covered all six audience combinations, empty and one-byte files, both framing boundaries and 4 MiB. The [browser experiment](../guest-feasibility.md#guest-candidate-worker) separately tests the same Rust guest authorization in WebAssembly.
+
+## Integrated client exchange
+
+[Run the offline suite](../../tests/guest/exchange.sh) from the repository root on macOS or Linux. Prepare the Python environment above, fetch the locked Cargo dependencies once and use a disposable account without a system recovery policy. For browser runs, follow the [local reader build](../../infra/reader/README.md#run-the-local-reader) through the build step, activate Emscripten 7.0.5 and install Playwright 1.58.0 and the chosen browser. The suite starts its own loopback server and shuts it down before selecting any file.
+
+```sh
+tests/guest/exchange.sh --native-only
+tests/guest/exchange.sh chrome
+```
+
+The [Linux workflow](../../.github/workflows/rust.yml) uses `--native-only` for the CLI, GPUI and independent Python exchange. A browser run includes those checks. Substitute `firefox`, `webkit`, `chromium` or `msedge` for an installed engine. Each run builds the signed-only CLI and the opt-in CLI offline, passes the latter to the Desktop tests by absolute path, and restores the default CLI. The integrated Python helper has a five-minute deadline. Its test homes, sample files, approved exports and browser profile are temporary. Keep the helper attached to its test parent. Desktop supplies the keys and references through a private pipe. The CLI reveals them on a private test terminal. No fixture update, screenshot, trace or persistent key file is required.
+
+To check the older release as well, use an existing local checkout with the v0.1.6 tag and cached dependencies for both lockfiles. Build the tagged source from the current repository root with the pinned toolchain. Supply its absolute path for one test run.
+
+```sh
+older="$(mktemp -d)"
+git archive 0a3ff5e6a064ab656e9df47ead1071882218a91f | tar -xf - -C "$older"
+cargo build --offline --locked --release --manifest-path "$older/Cargo.toml" --target-dir "$older/target" -p mooseoft
+MOOSEOFT_LEGACY_CLI="$older/target/release/mooseoft" tests/guest/exchange.sh chrome
+```
+
+### What the checks prove
+
+- The [GPUI test](../../apps/desktop/src/tests/guest_exchange.rs) saves nine attachments. The [terminal driver](../../tests/guest/test_exchange.py) creates nine more with the same disposable profiles. For each client the source lengths are 0, 1, 4,027, 4,028, 4,029, 65,535, 65,536, 65,537 and 4,194,304 bytes. Both refuse a source one byte over the limit. The [independent reader adapter](../../tests/guest/check_rust.py) checks the original counting bytes, signed name, signatures, header commitment, reference, guest binding and complete ordered identity roles against the public memberships. It independently opens the paper slots. Daily credentials stay in their test vaults and the native clients exercise daily access.
+- The [Python writer](../../tests/guest/write_vectors.py) also addresses the test custodian’s public device and paper keys. The CLI and Desktop recover the file and reject malformed signed content inside otherwise authenticated streams. Refusal checks compare the contact book before and after, check that the destination stays absent and check for zero stdout bytes. A new device restored from the same words cannot use the old daily slot. The original paper credential can export the contents. Guest rewrap is unavailable.
+- The [offline page](../../tests/guest/test_reader.py) receives both clients’ outputs, the 14 pinned cases and additional independent inputs. It checks each requested download byte for byte, including an empty file. The same public label on two pairs never authorizes a swapped key. The test holds a worker result, switches files and delivers the stale callback. The [worker checks](../../tests/guest/test_candidate.py) also submit malformed QR payloads directly to Wasm. In the macOS browser run the [camera check](../../tests/guest/test_camera.py) also takes the last GPUI clipboard PNG over the private test pipe, presents it on synthetic video and checks the approved 4 MiB company download. It never uses the physical camera.
+- A signed v1 archive named `.mguest` still takes the signed path in both native clients and the page asks for a guest copy. The signed-only CLI and the optional older CLI reject guest bytes named `.moose` even with the correct recovery words. The [ordinary v1 exchange](interop-v1.md) continues to run separately.
+
+### Recorded run
+
+On 30 December 2026 on macOS arm64, the base revision was `a298a981825e6496631bb58ae700221977776f33` plus local guest changes. The older CLI was built from v0.1.6 at `0a3ff5e6a064ab656e9df47ead1071882218a91f`. Rust 1.101.0, Python 3.12.14 and the pinned dependencies above reproduced the candidate hashes below. Chrome 159, Playwright Firefox 146 and Playwright WebKit 26 each passed 49 page trials with 29 approved downloads. The remaining 20 trials produced no download. These are local results with synthetic inputs. Physical-device trials remain open. See the [release hold](../guest-release.md) for the tested assets and limits.
 
 ## Expected access
 
@@ -77,4 +133,4 @@ seed(label) = SHA256("Mooseoft guest v1 public test fixture" || 0x00 || unhex(sa
 
 ## Remaining work
 
-Preserve candidate 1 for comparison. A changed contract needs a new reviewed revision and separately identified answers. Resolve the [device](https://github.com/ricn/encrypter/issues/171) and [browser download](https://github.com/ricn/encrypter/issues/172) trials before accepting the design. Verify the [input limits](../guest-feasibility.md#guest-input-checks) against the integrated scanner and native clients before enabling those paths. These checks end at eligibility for review. They do not operate a trust store, enforce a live company policy, exercise actual device replacement, run a guest client or request downloads. Future Rust, browser and native implementations still need the [full matrix](guest-v1.md#required-outcomes), bidirectional exchanges and release review.
+Preserve candidate 1 for comparison. A changed contract needs a new reviewed revision and separately identified answers. Resolve the [device](https://github.com/ricn/encrypter/issues/171) and [browser download](https://github.com/ricn/encrypter/issues/172) trials before accepting the design. Verify the [input limits](../guest-feasibility.md#guest-input-checks) against the integrated scanner and native clients before enabling those paths. The [native workflow tests](../../crates/mooseoft-app/tests/guest_sharing.rs) cover personal creation, private staging, trust reassessment, exclusive publication and recovery. The [company policy checks](../../crates/mooseoft-app/tests/company_policy.rs) and [managed tests](../../crates/mooseoft-app/src/managed_tests.rs) cover enrolled and managed creation in the opt-in build. Use the [integrated exchange](#integrated-client-exchange) alongside the [required outcomes](guest-v1.md#required-outcomes) during release review.
