@@ -1,0 +1,87 @@
+:root {
+    color: #19372f;
+    background: #fcf9f1;
+    font: 100%/1.5 system-ui, sans-serif;
+    --muted: #50625b;
+    --line: #dadfd7;
+    --orange: #b54217;
+}
+* { box-sizing: border-box }
+body { margin: 0 }
+header, .brand, .row, button, #status { display: flex; align-items: center }
+header {
+    max-width: 70rem;
+    margin: auto;
+    padding: 1.5rem clamp(1rem, 5vw, 3rem);
+    justify-content: space-between;
+}
+.brand { font-size: 1.34rem; font-weight: 720; letter-spacing: -.05em; gap: .45rem }
+.brand svg { display: block; width: 2.45rem }
+.badge {
+    border: 1px solid #e8c9ae;
+    color: #963c1b;
+    border-radius: 2rem;
+    padding: .3rem .8rem;
+    font-size: .82rem;
+    font-weight: 600;
+    background: #fff3e4;
+}
+main { width: min(36rem, 100% - 2rem); margin: clamp(2rem, 9vh, 7rem) auto 3rem }
+h1, h2, p { margin: 0 }
+h1 { font-size: clamp(1.95rem, 7vw, 3.05rem); line-height: 1.1; letter-spacing: -.055em }
+.intro { margin-top: 1rem; font-size: 1.1rem; max-width: 32rem }
+p, .row span, output { color: var(--muted) }
+section {
+    background: #fffefa;
+    border: 1px solid var(--line);
+    border-radius: 1.15rem;
+    margin: 2rem 0 1.15rem;
+    box-shadow: 0 7px 20px #19372f08, 0 2px 3px #19372f06;
+    overflow: hidden;
+}
+.check, .row { padding: 1.25rem clamp(1rem, 4vw, 1.6rem) }
+.check { background: #f0f3e9 }
+#status { gap: .6rem; letter-spacing: -.02em }
+#status::before {
+    content: "";
+    width: .62rem;
+    height: .62rem;
+    border-radius: 50%;
+    background: var(--orange);
+}
+#status[data-state=ready]::before { background: #277453; box-shadow: 0 0 0 4px #dceadd }
+output, .note, .row span { font-size: .93rem }
+output { display: block; margin-top: .2rem }
+.row { border-top: 1px solid var(--line); gap: 1rem }
+.symbols { display: none }
+.row svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round }
+.file { width: 2.1rem; color: var(--orange) }
+h2 { font-size: 1.05rem; letter-spacing: -.02em }
+button {
+    border: 0;
+    border-radius: .65rem;
+    color: white;
+    background: var(--orange);
+    font: 620 .95rem system-ui, sans-serif;
+    min-height: 2.85rem;
+    margin-left: auto;
+    padding: .65rem 1rem;
+    gap: .55rem;
+    cursor: pointer;
+}
+button svg { width: 1.15rem; height: 1.15rem }
+button:hover { background: #9e3814 }
+button:focus-visible { outline: 3px solid #19372f; outline-offset: 3px }
+button:disabled { background: #e3e7df; color: var(--muted); cursor: default }
+@media (max-width: 28rem) {
+    header { padding-block: 1rem }
+    main { margin-top: 2rem }
+    .row { gap: .7rem }
+    .file { width: 1.7rem }
+    button { padding: .55rem .75rem }
+    button svg { display: none }
+}
+@media (max-width: 21rem) {
+    .file { display: none }
+    .row, header { flex-wrap: wrap }
+}
