@@ -61,11 +61,21 @@ jobs:
       - run: cargo test --locked --workspace --release
         env:
           MOOSEOFT_TEST_CLI: ${{ github.workspace }}/target/release/mooseoft
-      - name: Test the opt-in guest candidate against the pinned fixtures
+      - &guest-fixtures
+        name: Test the opt-in guest candidate against the pinned fixtures
         run: |
           cargo test --locked --release -p mooseoft-file -p mooseoft-identity --features guest-candidate --lib guest::
           cargo test --locked --release -p mooseoft-app --features guest-candidate,test-support --test guest_candidate --test guest_sharing --test company_policy
           cargo test --locked --release -p mooseoft-app --features guest-candidate --lib guest
+      # The Linux exchange below also runs these tests with its own guest CLI.
+      - &guest-clients
+        name: Exercise guest review, policy and the Desktop handoff
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          cargo test --locked --release -p mooseoft --features guest-candidate --bin mooseoft managed_preview_and_stream
+          cargo test --locked --release -p mooseoft-desktop --features guest-candidate --bin mooseoft-desktop \
+            -- --test-threads=1 guest_share guest_exchange share_card_refresh_preserves
       - run: ./target/release/mooseoft --help
       - name: Verify terminal approval with redirected output
         if: runner.os != 'Windows'
@@ -144,5 +154,7 @@ jobs:
       - *checkout
       - *restore-cargo
       - run: bash tests/check-macos-workspace.sh
+      - *guest-fixtures
+      - *guest-clients
       - *clean-cargo
       - *save-cargo
