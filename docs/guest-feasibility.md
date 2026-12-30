@@ -42,6 +42,8 @@ To complete #172, repeat ordinary downloads in clean profiles with disposable da
 
 ### Try the download on a device
 
+For the hosted test, see the [synthetic deployment and rollback guide](../infra/open/README.md). [open.mooseoft.com](https://open.mooseoft.com/) generates empty and 4 MiB samples locally after checking its worker and Wasm assets. It has no guest file or key input. Use the separate local probe below to exercise the preparation step.
+
 1. Use a disposable OS account or device with an empty download folder. Copy just [download.html](../tests/guest/download.html) to an isolated local test origin. Use HTTPS or loopback. The page has no external assets, file input or key field.
 2. Select **Check browser**. It starts a local Blob worker and validates an empty WebAssembly module. Only after the ready message, disconnect the network. The production reader must separately demonstrate that all its assets and the real verification worker are ready.
 3. Select **Prepare empty file**. No download should start. Select **Download decrypted file** twice. Only one request should appear. Repeat with **Prepare 4 MiB file**. Both suggest `probe.bin`, so record any conflict handling before inspecting both files.

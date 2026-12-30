@@ -5,7 +5,7 @@ import re
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from playwright.sync_api import expect
 
@@ -21,7 +21,8 @@ assert len(assets) == 3
 
 reporting = set()
 for path, data in assets.items():
-    with urlopen(ORIGIN + path, timeout=15) as response:
+    request = Request(ORIGIN + path, headers={"User-Agent": "Mooseoft-Deployment-Check/1.0"})
+    with urlopen(request, timeout=15) as response:
         assert response.url == ORIGIN + path
         assert response.read() == data, path
         headers = response.headers
