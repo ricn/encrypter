@@ -40,7 +40,7 @@ The selected route is a local download on all targets. The probe checks syntheti
 | Desktop Chrome | 159.0.8154.113 delivered both files offline. Naming, races, low storage, interruption and forced paths tested. | Interactive prompts and user cancellation |
 | Desktop Edge | 159.0.4402.72 delivered both files offline. Naming, races, low storage, interruption and forced paths tested. | Interactive prompts and user cancellation |
 | Desktop Firefox | Playwright Firefox 146.0.1 and 162.0.1 delivered both files offline. Retail 162.0.2 delivered both with the server stopped. Naming, races, low storage and interruption tested. | Interactive prompts and user cancellation |
-| Desktop Safari | Playwright WebKit 26.0 delivered both files offline. [Local file reads have an emulation limit](#verification-and-download-memory). | Retail Safari verification, downloads and failure cases |
+| Desktop Safari | [Safari 27.0.1 in Private Browsing](#desktop-safari-downloads) delivered both files with the server stopped. Permission cancellation, retry and naming conflicts tested. | Disconnected network, low storage and mid-write interruption |
 | iOS Safari | Physical iPhone Air verified v1 files. No completed download observation. | Offline downloads, prompts and Files workflow |
 | Android Chrome | API review only | Physical device run |
 
@@ -67,7 +67,7 @@ In Chrome, Edge, Firefox 146 and WebKit, forcing object URL creation to throw pr
 
 #### Default naming, limited storage and interruption
 
-On 30 December 2026, the retail builds above ran headless on an M4 Mac with macOS 27.0.1. Each trial used a fresh profile, a disposable destination and prompts off. Automation clicked the [sample page](../tests/guest/samples.html) buttons. Both suggested the same random name. Chrome and Edge used default Chromium download behavior and Playwright offline mode after startup. Firefox used geckodriver 0.37.1 with a temporary download directory and a proxy blocking external HTTP(S). For its ordinary and low-storage runs the loopback server also stopped after the page loaded.
+On 30 December 2026, Chrome, Edge and retail Firefox ran headless on an M4 Mac with macOS 27.0.1. Each trial used a fresh profile, a disposable destination and prompts off. Automation clicked the [sample page](../tests/guest/samples.html) buttons. Both suggested the same random name. Chrome and Edge used default Chromium download behavior and Playwright offline mode after startup. Firefox used geckodriver 0.37.1 with a temporary download directory and a proxy blocking external HTTP(S). For its ordinary and low-storage runs the loopback server also stopped after the page loaded.
 
 | Observation outside the page | Chrome | Edge | Firefox |
 | --- | --- | --- | --- |
@@ -79,6 +79,19 @@ On 30 December 2026, the retail builds above ran headless on an M4 Mac with macO
 All completed downloads matched the expected bytes. The original empty file survived both failure trials. The partial files matched the corresponding prefixes and remained after two seconds. Even with insufficient space the page reported **Download requested**. Interruption disconnected automation before a reliable page result. Warn about possible replacement and partial files. A suggested name, an entry in Downloads or a successful click cannot prove the file was saved.
 
 For the race, create an 11-byte marker exclusively at Chromium's `Browser.downloadWillBegin` event or on first observing Firefox's `.part` file. For low storage, use a disposable 32 MiB HFS+ image with 1,273,856 bytes free before the second request. Detach and discard it afterward. Never fill a personal volume. For interruption, watch the isolated directory for a new file with a nonzero, incomplete prefix and stop only the disposable browser process. Inspect again after two seconds. These manual experiments depend on timing and browser settings.
+
+#### Desktop Safari downloads
+
+On 30 December 2026, Safari 27.0.1 (22625.1.29.11.28) ran in a private window on the same Mac. After the [sample page](../tests/guest/samples.html) loaded, the loopback server was stopped and confirmed unreachable. The Mac stayed connected. Each click prompted for download permission.
+
+| Action | Safari and filesystem observations |
+| --- | --- |
+| Cancel the first empty download | Safari showed **Unknown stopped**. No sample file appeared. The page still said **Download requested**. |
+| Click again and allow | The suggested name appeared in Downloads with zero bytes. |
+| Request 4 MiB under the same name and allow | Safari inserted `-2` before the extension. The original empty file kept its file ID. The second file matched [all 4,194,304 expected bytes](#try-the-download-on-a-device). |
+| Create an 11-byte file exclusively under a fresh suggested name while the [worker test](#desktop-safari-verification) permission prompt is open, then allow | The competing file retained its ID and bytes. Safari again added `-2` and delivered the exact 4 MiB marker. The page confirmed URL revocation. |
+
+There was no additional save or replacement dialog and no observed preview or auto-open. The competing write took place during the permission prompt, before Safari started writing. Its outcome cannot guarantee collision safety during a write. Low storage and forced interruption still need a disposable environment.
 
 #### Forced destination checks
 
@@ -141,7 +154,21 @@ Base revision `a760ba8` plus this probe, Rust 1.101.0 release, Apple M4 with 16 
 
 Loading the 16 MiB case into the worker before Rust execution took another 5, 13, 10, 8, 5 and 18 ms respectively. All desktop builds passed all 16 cases. The simulator runs on the Mac. It establishes no phone memory or latency budget.
 
-At `f21a99f`, retail Firefox 162.0.2 passed all 16 cases headless through geckodriver 0.37.1 on the same Mac. The [loopback test](#reproduce) used the same Wasm module as the iPhone run below. Cold start took 26 ms. Rust execution took 16, 15, 18, 39, 92 and 282 ms for the six sizes above. Loading 4 and 16 MiB added 2 and 8 ms. The slower Playwright Firefox 146 measurement did not recur here. Retail desktop Safari and physical Android still need measurements. The WebKit results do not qualify Safari.
+At `f21a99f`, retail Firefox 162.0.2 passed all 16 cases headless through geckodriver 0.37.1 on the same Mac. The [loopback test](#reproduce) used the same Wasm module as the iPhone run below. Cold start took 26 ms. Rust execution took 16, 15, 18, 39, 92 and 282 ms for the six sizes above. Loading 4 and 16 MiB added 2 and 8 ms. The slower Playwright Firefox 146 measurement did not recur here. Physical Android measurements remain open.
+
+#### Desktop Safari verification
+
+Safari 27.0.1 in Private Browsing passed all 16 [loopback cases](#reproduce) at `ef3ed4b` on macOS 27.0.1 (26A434), Apple M4 with 16 GiB. The Wasm digest matched the iPhone run below. The first worker started in 43 ms. Cancellation returned within timer precision, no result arrived in the next 500 ms and a fresh worker verified the public fixture.
+
+| Signed v1 synthetic payload | Empty | 4 KiB | 65,537 B | 1 MiB | 4 MiB | 16 MiB stress |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Input loading (ms) | 1 | 1 | 1 | 0 | 2 | 6 |
+| Rust execution (ms) | 16 | 16 | 17 | 35 | 84 | 279 |
+| Wasm linear memory (MiB) | 8 | 8 | 8 | 8 | 8 | 22.1 |
+
+A separate manual run used a temporary loopback page. Load the combined [verifier worker](../tests/guest/worker.js) and [QR worker](../tests/guest/qr_probe.js) with their Wasm assets. After both report ready, stop the server, confirm it is unreachable, run the [synthetic QR cases](#qr-experiment) and terminate the decoder. Copy the native probe's generated `4194304` fixture to a fresh `.moose` path and select it through Safari's file picker. Pass that `File` and `marker: true` to the ready verifier. Offer the generated [download marker](#desktop-safari-downloads) only after verification.
+
+The disk-backed file took **1,004 ms to load** and **93 ms to verify**, with an 8 MiB Wasm heap. The input was 4,238,285 bytes. The table above used fetched Blobs. Allow for file loading when assessing latency. These single observations cannot establish a typical delay, total browser peak or operation with network connectivity disabled.
 
 #### Physical iPhone Air
 
@@ -159,13 +186,13 @@ The trial used the probe at `92ba4e3`, WebAssembly SHA-256 `4b9b73990fe90dd9e45b
 
 In a separate Chrome run, sampling the sum of the three renderer processes' resident sizes with `ps` approximately every 10 ms plus sampling overhead gave 318.2 MiB before the 16 MiB run, 358.1 MiB at the observed peak and 320.5 MiB half a second after cleanup. The same processes reached 359.1 MiB during cancellation and settled at 321.0 MiB. Sampling can miss peaks and count shared pages more than once. Physical mobile peaks remain unmeasured.
 
-**Cancellation.** Terminate the worker immediately after it opens the stream and allocates its stage. In the table above and retail Firefox the terminate call returned within timer precision, no late result arrived during the next 500 ms and a fresh worker verified the public fixture. Termination time is not evidence of erasure or immediate memory reclamation.
+**Cancellation.** Terminate the worker immediately after it opens the stream and allocates its stage. Across the tested desktop browsers the terminate call returned within timer precision, no late result arrived during the next 500 ms and a fresh worker verified the public fixture. Termination time is not evidence of erasure or immediate memory reclamation.
 
 #### Verification and download memory
 
 On 30 December 2026 on the same Mac, the `f21a99f` [probe](../tests/guest/verify.py) ran a bad digest, a valid 4 MiB file, cancellation during a second verification and a fresh retry. Only successful verification made a download available. After Rust released its private stage, the worker generated a separate 4 MiB pattern and transferred the buffer to the page. The page terminated the worker and built an octet-stream Blob. One second after the click it revoked the URL and removed the link. Automation checked every downloaded byte. Neither rejection nor cancellation caused a download. This measures a possible transfer path without releasing fixture contents. The integrated guest verifier, actual stage lifetime and approval step still need measurement.
 
-Chrome, Edge and Playwright Firefox 146 went offline after each new worker and Wasm runtime were ready, before the worker received the file. Playwright WebKit 26.0 failed a local Blob read with `NotReadableError` when switched offline at that point. The probe now reports an unreadable input immediately. In a separate WebKit run the harness blocked HTTP(S) during verification and enabled offline mode for the click. All four builds passed under those conditions. No HTTP(S) request was observed during verification. A separate control caught an injected request. Test the actual offline workflow in retail Safari.
+Chrome, Edge and Playwright Firefox 146 went offline after each new worker and Wasm runtime were ready, before the worker received the file. Playwright WebKit 26.0 failed a local Blob read with `NotReadableError` when switched offline at that point. The probe now reports an unreadable input immediately. In a separate WebKit run the harness blocked HTTP(S) during verification and enabled offline mode for the click. All four builds passed under those conditions. No HTTP(S) request was observed during verification. A separate control caught an injected request. The [retail Safari run](#desktop-safari-verification) successfully read a local file with the server stopped. Playwright offline emulation and a stopped server exercise different conditions.
 
 Each cell gives the browser tree's resident memory **before / highest sampled during the operation / 500 ms after** in MiB. The first download starts after the bad digest. Chromium used the file picker in the harness. Retail Firefox used a separate WebDriver run after the 16 cases, fetched synthetic Blobs over loopback with external HTTP(S) blocked and checked the temporary destination after each click.
 
@@ -191,18 +218,20 @@ For [#174](https://github.com/ricn/encrypter/issues/174) the [reviewed input pro
 
 ### QR experiment
 
-On 30 December 2026 on an Apple M4 running macOS 27.0.1, the [probe](../tests/guest/qr_probe.py) loaded a digest-pinned ZXing-WASM 3.1.9 build into an isolated [worker](../tests/guest/qr_probe.js). It then went offline. Segno 1.6.6 supplied version 5-M symbols with 73 dummy bytes, a four-module margin and six pixels per module. No guest secret, real camera or user file was involved. Each cell shows the longest of ten decoder calls in the [desktop configurations above](#measurements). Single and double symbols returned the correct byte strings and counts. Blank and noise frames returned zero results.
+On 30 December 2026 on an Apple M4 running macOS 27.0.1, the [probe](../tests/guest/qr_probe.py) loaded a digest-pinned ZXing-WASM 3.1.9 build into an isolated [worker](../tests/guest/qr_probe.js). Playwright switched to offline mode after startup. Safari used a stopped loopback server. Segno 1.6.6 supplied version 5-M symbols with 73 dummy bytes, a four-module margin and six pixels per module. No guest secret, real camera or user file was involved. Each cell shows the longest of ten decoder calls in the [desktop configurations above](#measurements). Single and double symbols returned the correct byte strings and counts. Blank and noise frames returned zero results.
 
-| Synthetic RGBA8 frame | Chrome 159.0.8154.113 | Edge 159.0.4402.72 | Firefox 146.0.1 | Firefox 162.0.1 | WebKit 26.0 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 640 × 480, one symbol | 7.7 ms | 7.6 ms | 7 ms | 4 ms | 6 ms |
-| 1,280 × 720, one symbol | 2.7 ms | 2.5 ms | 11 ms | 3 ms | 2 ms |
-| 720 × 1,280, one symbol | 2.4 ms | 2.1 ms | 12 ms | 3 ms | 2 ms |
-| 1,280 × 720, two symbols | 2.8 ms | 2.4 ms | 13 ms | 3 ms | 2 ms |
-| 1,280 × 720, blank | 2.4 ms | 2.2 ms | 10 ms | 3 ms | 2 ms |
-| 1,280 × 720, synthetic noise | 4.2 ms | 3.8 ms | 34 ms | 5 ms | 4 ms |
+| Synthetic RGBA8 frame | Chrome 159.0.8154.113 | Edge 159.0.4402.72 | Firefox 146.0.1 | Firefox 162.0.1 | WebKit 26.0 | Safari 27.0.1 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 640 × 480, one symbol | 7.7 ms | 7.6 ms | 7 ms | 4 ms | 6 ms | 9 ms |
+| 1,280 × 720, one symbol | 2.7 ms | 2.5 ms | 11 ms | 3 ms | 2 ms | 2 ms |
+| 720 × 1,280, one symbol | 2.4 ms | 2.1 ms | 12 ms | 3 ms | 2 ms | 2 ms |
+| 1,280 × 720, two symbols | 2.8 ms | 2.4 ms | 13 ms | 3 ms | 2 ms | 2 ms |
+| 1,280 × 720, blank | 2.4 ms | 2.2 ms | 10 ms | 3 ms | 2 ms | 3 ms |
+| 1,280 × 720, synthetic noise | 4.2 ms | 3.8 ms | 34 ms | 5 ms | 4 ms | 4 ms |
 
-All five builds reported 22,282,240 bytes of WebAssembly linear memory after each decode. The proposed 24 MiB decoder cap leaves 2.75 MiB above that observation. Two full-size RGBA8 frames use 7,372,800 bytes of the separate 8 MiB buffer allowance. A third would exceed it. The 200 ms deadline includes frame handling and delivery. A 200 ms minimum interval bounds admissions to five per second. The 30-second scan window follows [Desktop's public-code flow](../apps/desktop/src/device_code.rs) with a separate decoder and credential parser for guest secrets.
+The [private Safari run](#desktop-safari-verification) used the same pinned decoder, symbols and worker with the Wasm path relative to the temporary test directory. The server was stopped after startup. All 60 results matched the expected counts and payloads. Each set of ten calls reached a maximum of 22,282,240 bytes of linear memory.
+
+The five Playwright runs reported 22,282,240 bytes of WebAssembly linear memory after each decode. The proposed 24 MiB decoder cap leaves 2.75 MiB above that observation. Two full-size RGBA8 frames use 7,372,800 bytes of the separate 8 MiB buffer allowance. A third would exceed it. The 200 ms deadline includes frame handling and delivery. A 200 ms minimum interval bounds admissions to five per second. The 30-second scan window follows [Desktop's public-code flow](../apps/desktop/src/device_code.rs) with a separate decoder and credential parser for guest secrets.
 
 These are desktop measurements of individual decoder calls after startup. The probe constructs frames in memory and checks raw bytes. It does not enforce the production memory ceiling or scan lifecycle, test malformed symbols exhaustively or measure native camera buffers, total memory, permission handling, background suspension or track cleanup. A real decoder must enforce the budget before allocation. The test package is only a measurement tool. Before enabling Scan, repeat with actual camera input, poor lighting, multiple codes, permission races and cancellation on the [target devices](https://github.com/ricn/encrypter/issues/171).
 
