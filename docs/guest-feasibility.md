@@ -4,6 +4,12 @@
 
 **Decision on [#169](https://github.com/ricn/encrypter/issues/169)** · Allow browser-managed downloads for verified guest plaintext. Guests need no installation. CLI and Desktop retain [exclusive publication](../ARCHITECTURE.md#opening-and-export) for files and directories, including encrypted attachments and recovery. The [wire draft](formats/guest-v1.md) and [input rules](formats/guest-inputs-v1.md) remain candidates. The file verification experiment uses signed v1 archives and public test credentials.
 
+## Decision still open for #174
+
+Guest v1 keeps a fresh sender-generated key per attachment. [Browser-generated identities](https://github.com/ricn/encrypter/issues/208) are a separate proposal. The [design review](audits/2026-12-30-guest-v1.md) and [input review](audits/2026-12-30-guest-inputs.md) cover candidate 1. At `f21a99f` the specification, input rules, examples, vector index and independent reader still matched the reviewed hashes. The [compatibility run](formats/interop-guest-v1.md) reproduced the 14 pinned cases byte for byte and checked 21 fresh cases. All 210 access decisions passed.
+
+Keep [#174](https://github.com/ricn/encrypter/issues/174) open. Finish the [browser and device checks](#browser-evidence), including physical memory and download observations, before accepting the size limits. Record the approved revision, vector set and remaining limitations together. Repeat the relevant review if a decision changes. The model-assisted review and synthetic experiments provide no release approval.
+
 ## Saving a verified file
 
 [Issue #172](https://github.com/ricn/encrypter/issues/172) evaluates a local download. Check for offline readiness, the required worker, WebAssembly, Blob and object URL support and a usable download mechanism before asking for the key. If unavailable, explain **“This browser can’t download the decrypted file locally. Try a supported browser.”** Never upload the file or require a native save picker. Capability checks cannot predict every browser setting or policy.
@@ -31,10 +37,10 @@ The selected route is a local download on all targets. The probe checks syntheti
 
 | Browser | Download evidence | Still to verify |
 | --- | --- | --- |
-| Desktop Chrome | Chrome 159.0.8154.113 delivered empty and 4 MiB files offline. Default naming, low storage and forced paths tested. | Interactive prompts and interruption |
-| Desktop Edge | Edge 159.0.4402.72 delivered empty and 4 MiB files offline. Forced-path checks below. | Normal settings, low storage and interruption |
-| Desktop Firefox | Playwright Firefox 146.0.1 and 162.0.1 delivered empty and 4 MiB files offline | Retail Firefox settings, user workflow and failure cases |
-| Desktop Safari | Playwright WebKit 26.0 delivered empty and 4 MiB files offline | Retail Safari run |
+| Desktop Chrome | 159.0.8154.113 delivered both files offline. Naming, races, low storage, interruption and forced paths tested. | Interactive prompts and user cancellation |
+| Desktop Edge | 159.0.4402.72 delivered both files offline. Naming, races, low storage, interruption and forced paths tested. | Interactive prompts and user cancellation |
+| Desktop Firefox | Playwright Firefox 146.0.1 and 162.0.1 delivered both files offline. Retail 162.0.2 delivered both with the server stopped. Naming, races, low storage and interruption tested. | Interactive prompts and user cancellation |
+| Desktop Safari | Playwright WebKit 26.0 delivered both files offline. [Local file reads have an emulation limit](#verification-and-download-memory). | Retail Safari verification, downloads and failure cases |
 | iOS Safari | Physical iPhone Air verified v1 files. No completed download observation. | Offline downloads, prompts and Files workflow |
 | Android Chrome | API review only | Physical device run |
 
@@ -49,7 +55,7 @@ For the hosted test, see the [synthetic deployment and rollback guide](../infra/
 3. Select **Prepare empty file**. No download should start. Select **Download decrypted file** twice. Only one request should appear. Repeat with **Prepare 4 MiB file**. Both suggest `probe.bin`, so record any conflict handling before inspecting both files.
 4. Compare the bytes outside the page. The first file should be empty. The second contains bytes 0 through 255 repeated 16,384 times. Its SHA-256 is `2b07811057df887086f06a67edc6ebf911de8b6741156e7a2eb1416a4b8b1b2e`. Record the page message separately from the browser's result.
 
-In Chrome 159, Firefox 146 and WebKit 26, removing either Worker or Blob support prevented preparation. Replacing a prepared action invalidated the old button even if code retained it. Playwright WebKit's offline setting also blocked startup of a new Blob worker. For the download runs the worker check finished before switching offline. The earlier Edge and Firefox 162 runs omitted this startup and retained-button check.
+In Chrome 159, Edge 159, Firefox 146 and WebKit 26, removing either Worker or Blob support prevented preparation. Replacing a prepared action invalidated the old button even if code retained it. Playwright WebKit's offline setting also blocked startup of a new Blob worker. For the download runs the worker check finished before switching offline. The earlier Playwright Firefox 162 run omitted this startup and retained-button check.
 
 ### Disposable save observations
 
@@ -59,11 +65,20 @@ The harness set Playwright to accept downloads into a temporary directory. No ad
 
 In Chrome, Edge, Firefox 146 and WebKit, forcing object URL creation to throw produced **Download request failed**. Restoring the API and clicking again did nothing. A newly staged and approved attempt worked. Every successful dispatch reported **Download requested**.
 
-#### Default naming and limited storage
+#### Default naming, limited storage and interruption
 
-On 30 December 2026 on an M4 Mac running macOS 27.0.1, headless Chrome 159.0.8154.113 used a fresh profile, a temporary download folder, prompts off and the default Chromium download behavior. The [sample page](../tests/guest/samples.html) ran offline after loading. Both buttons suggested the same randomly generated name. Chrome kept the empty file and added ` (1)` before the second file's extension. The 4 MiB contents matched byte for byte. In a separate run a competing writer created an 11-byte marker at the start event. The marker survived and Chrome renamed the download.
+On 30 December 2026, the retail builds above ran headless on an M4 Mac with macOS 27.0.1. Each trial used a fresh profile, a disposable destination and prompts off. Automation clicked the [sample page](../tests/guest/samples.html) buttons. Both suggested the same random name. Chrome and Edge used default Chromium download behavior and Playwright offline mode after startup. Firefox used geckodriver 0.37.1 with a temporary download directory and a proxy blocking external HTTP(S). For its ordinary and low-storage runs the loopback server also stopped after the page loaded.
 
-A repeat in a disposable 32 MiB HFS+ disk image left 1,273,856 bytes free before the 4 MiB request. The page reported **Download requested**. Automation reported cancellation. The original empty file survived and no complete second file appeared. A 1,245,184-byte `.crdownload` matched the requested prefix and was still present two seconds after the browser closed. The test image was detached and removed. This is one desktop configuration. Do not fill a personal device to reproduce it.
+| Observation outside the page | Chrome | Edge | Firefox |
+| --- | --- | --- | --- |
+| Empty file followed by 4 MiB | Kept both, added ` (1)` before the extension | Same | Kept both, added `(1)` without a space |
+| Competing writer during a separate 4 MiB request | Kept the marker and renamed the download | Replaced the marker | Kept the marker and saved a separate file |
+| Low storage after the empty file | Canceled, left a 1,245,184-byte `.crdownload` | Same | Left a second, renamed **zero-byte** file |
+| Browser stopped mid-write after the empty file | Hidden 524,288-byte temporary file | Same | 65,536-byte `.part` |
+
+All completed downloads matched the expected bytes. The original empty file survived both failure trials. The partial files matched the corresponding prefixes and remained after two seconds. Even with insufficient space the page reported **Download requested**. Interruption disconnected automation before a reliable page result. Warn about possible replacement and partial files. A suggested name, an entry in Downloads or a successful click cannot prove the file was saved.
+
+For the race, create an 11-byte marker exclusively at Chromium's `Browser.downloadWillBegin` event or on first observing Firefox's `.part` file. For low storage, use a disposable 32 MiB HFS+ image with 1,273,856 bytes free before the second request. Detach and discard it afterward. Never fill a personal volume. For interruption, watch the isolated directory for a new file with a nonzero, incomplete prefix and stop only the disposable browser process. Inspect again after two seconds. These manual experiments depend on timing and browser settings.
 
 #### Forced destination checks
 
@@ -76,7 +91,7 @@ A repeat in a disposable 32 MiB HFS+ disk image left 1,273,856 bytes free before
 | Automation requested cancellation at the start event | Browser reported cancellation, directory empty |
 | An empty directory occupied the filename | Browser reported cancellation, original directory intact |
 
-No additional files remained. The page reported **Download requested** in all four cases. Forcing a destination changes the browser's naming policy. Repeat with ordinary settings to check prompts and automatic renaming. Early cancellation leaves mid-write interruption and partial-file handling untested.
+No additional files remained. The page reported **Download requested** in all four cases. Forcing a destination changes the browser's naming policy. The ordinary naming and mid-write trials above cover different conditions. Interactive cancellation in a browser dialog remains untested.
 
 #### Private storage comparison
 
@@ -105,7 +120,7 @@ A separate worker check on Firefox 146.0.1 loaded the worker and fetched a local
 
 ## Running the Rust verifier
 
-For [#171](https://github.com/ricn/encrypter/issues/171), the [test example](../crates/mooseoft-file/examples/guest_probe.rs) calls the existing [stream reader](../crates/mooseoft-file/src/envelope.rs) and [package verifier](../crates/mooseoft-file/src/package.rs), including the [identity signature checks](../crates/mooseoft-identity/src/signed.rs). The worker returns status and resource measurements only. A successful result here means the v1 file checks passed. There is no guest role, identity trust decision or plaintext export. Those decisions stay in [mooseoft-app](../crates/mooseoft-app/src/files.rs).
+For [#171](https://github.com/ricn/encrypter/issues/171), the [test example](../crates/mooseoft-file/examples/guest_probe.rs) calls the existing [stream reader](../crates/mooseoft-file/src/envelope.rs) and [package verifier](../crates/mooseoft-file/src/package.rs), including the [identity signature checks](../crates/mooseoft-identity/src/signed.rs). By default the worker returns only status and resource measurements. The optional [download experiment](#verification-and-download-memory) adds a generated marker. A successful result here means the v1 file checks passed. There is no guest role, identity trust decision or plaintext export. Those decisions stay in [mooseoft-app](../crates/mooseoft-app/src/files.rs).
 
 - The locked `wasm32-unknown-unknown` release check failed. The filesystem capability dependencies pull in `errno` and `io-extras`, `rand` pulls in `getrandom` without browser support, and the AWS-LC C build lacked target standard headers.
 - `wasm32-unknown-emscripten` with Emscripten 7.0.5 built the same crates and AWS-LC with the existing lockfile. The experiment uses Emscripten's in-memory filesystem for input, a bounded Rust slice for private staging and the public recovery fixture for opening v1. A shipping reader must isolate portable verification from native selection, profiles, credentials, locks and publication. It must never ask for recovery words.
@@ -124,7 +139,9 @@ Base revision `a760ba8` plus this probe, Rust 1.101.0 release, Apple M4 with 16 
 | Playwright WebKit 26.0 | 41 | 17 | 16 | 19 | 37 | 94 | 306 |
 | Safari, iPhone 17 simulator, iOS 27.0 (24A434) | 297 | 36 | 30 | 36 | 63 | 168 | 542 |
 
-Loading the 16 MiB case into the worker before Rust execution took another 5, 13, 10, 8, 5 and 18 ms respectively. All desktop builds passed all 16 cases. The difference in Firefox execution time at 4 MiB warrants checking representative release builds. The simulator runs on the Mac. It establishes no phone memory or latency budget. Retail desktop Firefox and Safari and physical Android still need measurements.
+Loading the 16 MiB case into the worker before Rust execution took another 5, 13, 10, 8, 5 and 18 ms respectively. All desktop builds passed all 16 cases. The simulator runs on the Mac. It establishes no phone memory or latency budget.
+
+At `f21a99f`, retail Firefox 162.0.2 passed all 16 cases headless through geckodriver 0.37.1 on the same Mac. The [loopback test](#reproduce) used the same Wasm module as the iPhone run below. Cold start took 26 ms. Rust execution took 16, 15, 18, 39, 92 and 282 ms for the six sizes above. Loading 4 and 16 MiB added 2 and 8 ms. The slower Playwright Firefox 146 measurement did not recur here. Retail desktop Safari and physical Android still need measurements. The WebKit results do not qualify Safari.
 
 #### Physical iPhone Air
 
@@ -140,9 +157,25 @@ The trial used the probe at `92ba4e3`, WebAssembly SHA-256 `4b9b73990fe90dd9e45b
 
 **Memory and copies.** WebAssembly linear memory started at 8 MiB and stayed there through 4 MiB inputs. It grew to 23,199,744 bytes for the largest accepted case. The worker checked that MEMFS shared the 16,871,325-byte input buffer. Those two live allocations total 38.2 MiB. Budget another 16.1 MiB if the source is memory-backed. A separate export buffer would add another 16 MiB. These counts exclude engine overhead and any internal browser copies.
 
-In a separate Chrome run, sampling the sum of the three renderer processes' resident sizes with `ps` approximately every 10 ms plus sampling overhead gave 318.2 MiB before the 16 MiB run, 358.1 MiB at the observed peak and 320.5 MiB half a second after cleanup. The same processes reached 359.1 MiB during cancellation and settled at 321.0 MiB. Sampling can miss peaks and count shared pages more than once. Total browser memory and physical mobile peaks remain unmeasured.
+In a separate Chrome run, sampling the sum of the three renderer processes' resident sizes with `ps` approximately every 10 ms plus sampling overhead gave 318.2 MiB before the 16 MiB run, 358.1 MiB at the observed peak and 320.5 MiB half a second after cleanup. The same processes reached 359.1 MiB during cancellation and settled at 321.0 MiB. Sampling can miss peaks and count shared pages more than once. Physical mobile peaks remain unmeasured.
 
-**Cancellation.** Terminate the worker immediately after it opens the stream and allocates its stage. On all six tested builds the terminate call returned within timer precision, no late result arrived during the next 500 ms and a fresh worker verified the public fixture. Termination time is not evidence of erasure or immediate memory reclamation.
+**Cancellation.** Terminate the worker immediately after it opens the stream and allocates its stage. In the table above and retail Firefox the terminate call returned within timer precision, no late result arrived during the next 500 ms and a fresh worker verified the public fixture. Termination time is not evidence of erasure or immediate memory reclamation.
+
+#### Verification and download memory
+
+On 30 December 2026 on the same Mac, the `f21a99f` [probe](../tests/guest/verify.py) ran a bad digest, a valid 4 MiB file, cancellation during a second verification and a fresh retry. Only successful verification made a download available. After Rust released its private stage, the worker generated a separate 4 MiB pattern and transferred the buffer to the page. The page terminated the worker and built an octet-stream Blob. One second after the click it revoked the URL and removed the link. Automation checked every downloaded byte. Neither rejection nor cancellation caused a download. This measures a possible transfer path without releasing fixture contents. The integrated guest verifier, actual stage lifetime and approval step still need measurement.
+
+Chrome, Edge and Playwright Firefox 146 went offline after each new worker and Wasm runtime were ready, before the worker received the file. Playwright WebKit 26.0 failed a local Blob read with `NotReadableError` when switched offline at that point. The probe now reports an unreadable input immediately. In a separate WebKit run the harness blocked HTTP(S) during verification and enabled offline mode for the click. All four builds passed under those conditions. No HTTP(S) request was observed during verification. A separate control caught an injected request. Test the actual offline workflow in retail Safari.
+
+Each cell gives the browser tree's resident memory **before / highest sampled during the operation / 500 ms after** in MiB. The first download starts after the bad digest. Chromium used the file picker in the harness. Retail Firefox used a separate WebDriver run after the 16 cases, fetched synthetic Blobs over loopback with external HTTP(S) blocked and checked the temporary destination after each click.
+
+| Desktop build | First 4 MiB download | Cancel before transfer | Fresh 4 MiB download |
+| --- | ---: | ---: | ---: |
+| Chrome 159.0.8154.113 | 684.8 / 716.5 / 715.6 | 715.6 / 730.2 / 716.8 | 716.8 / 734.0 / 726.5 |
+| Edge 159.0.4402.72 | 597.6 / 768.6 / 759.9 | 761.8 / 787.7 / 742.6 | 742.6 / 758.0 / 753.1 |
+| Firefox 162.0.2 | 1964.2 / 1993.5 / 1980.4 | 1980.4 / 1985.2 / 1923.9 | 1923.9 / 1939.2 / 1956.4 |
+
+The sampler ran `ps` every 10 ms plus collection time and summed resident sizes for the disposable browser and its current descendants. Chrome had seven processes, Edge six to ten and Firefox nine. Edge started additional processes during the first download, so its increase cannot be attributed to file copies. The harness reports renderer totals separately when the renderer set matches before and after the trial. Sampling can miss peaks, double-count shared pages and omit detached services. Memory can rise after the observation window. These values cannot establish a memory ceiling or erasure.
 
 ### Proposed limits for the next experiment
 
@@ -214,8 +247,11 @@ cargo rustc --release --locked -p mooseoft-file --example guest_probe \
 for browser in chrome msedge firefox webkit; do
   python3 -B tests/guest/save.py "$browser"
   python3 -B tests/guest/verify.py "$browser"
+  python3 -B tests/guest/verify.py "$browser" --handoff
 done
 python3 -B tests/guest/verify.py chrome --rss
+python3 -B tests/guest/verify.py chrome --rss --handoff
+python3 -B tests/guest/verify.py msedge --rss --handoff
 
 # Optional forced destinations inside disposable Chromium test directories
 python3 -B tests/guest/save.py chrome --check-targets
@@ -228,9 +264,9 @@ python3 -B tests/guest/save.py firefox --compare-opfs
 python3 -B tests/guest/save.py webkit --compare-opfs
 ```
 
-The [desktop harness](../tests/guest/browser.py) intercepts asset requests and uses temporary profiles. The Edge measurements used the signed macOS binary from an extracted package with Playwright’s executable path set explicitly. The commands above use the installed channel. Browser helpers can run outside the profile. Use a disposable OS account for isolation. The [verification runner](../tests/guest/verify.py) generates disposable inputs and checks all 16 outcomes. The separate Chrome memory run uses the DevTools process list and macOS `ps`. For the failed bare target check, use `cargo check --release --locked -p mooseoft-file --target wasm32-unknown-unknown --keep-going` with that Rust target installed.
+The [desktop harness](../tests/guest/browser.py) intercepts asset requests and uses temporary profiles. The Edge measurements used the signed macOS binary from an extracted package with Playwright’s executable path set explicitly. The commands above use the installed channel. Browser helpers can run outside the profile. Use a disposable OS account for isolation. The [verification runner](../tests/guest/verify.py) generates disposable inputs and checks all 16 outcomes. The optional `--handoff` run checks [four transfer outcomes](#verification-and-download-memory). Use `--rss` separately on Chromium browsers with the DevTools process list and macOS `ps`. For the failed bare target check, use `cargo check --release --locked -p mooseoft-file --target wasm32-unknown-unknown --keep-going` with that Rust target installed.
 
-Run `python3 -B tests/guest/test_device.py` for the local server checks. For a simulator, use `python3 -B tests/guest/verify.py serve` and open the printed loopback address. For a phone on a trusted private network, pass the Mac's specific private IPv4 address, for example `python3 -B tests/guest/verify.py serve --bind "$(ipconfig getifaddr en0)"` when Wi-Fi uses en0. The random path is temporary. Stop with Ctrl+C or let it expire after one hour.
+Run `python3 -B tests/guest/test_device.py` for the local server and memory accounting checks. For a desktop browser or simulator, use `python3 -B tests/guest/verify.py serve` and open the printed loopback address. For a phone on a trusted private network, pass the Mac's specific private IPv4 address, for example `python3 -B tests/guest/verify.py serve --bind "$(ipconfig getifaddr en0)"` when Wi-Fi uses en0. The random path is temporary. Stop with Ctrl+C or let it expire after one hour.
 
 1. Open the address in the browser and keep the tab visible. The [benchmark](../tests/guest/simulator.html) loads synthetic fixtures and a fresh worker per case. Capture the result table, device, OS and browser version. The reusable server accepts no result uploads.
 2. Select **Continue to the download test**. When the [sample page](../tests/guest/samples.html) loads, disconnect the network. Test browser cancellation if offered, then the empty and 4 MiB samples. Keep both files and decline any replacement. Record prompts, renaming, previews, sizes, errors and leftovers separately from the page message. Compare with the [independent byte expectations](#try-the-download-on-a-device).
