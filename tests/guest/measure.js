@@ -1,16 +1,26 @@
-const measure = (file, cancel) => new Promise((resolve, reject) => {
+const measure = (file, cancel, marker = false, beforeInput = null) => new Promise((resolve, reject) => {
     const start = performance.now();
-    const worker = new Worker("/worker.js");
+    const worker = new Worker("worker.js");
     const timer = setTimeout(() => {
         worker.terminate();
         reject(Error("worker timed out"));
     }, 15000);
     const metrics = {};
-    worker.onerror = event => reject(Error(event.message));
-    worker.onmessage = ({data}) => {
+    const fail = error => {
+        clearTimeout(timer);
+        worker.terminate();
+        reject(error);
+    };
+    worker.onerror = event => fail(Error(event.message));
+    worker.onmessage = async ({data}) => {
         if (data.status === "ready") {
             metrics.startup = performance.now() - start;
-            worker.postMessage(file);
+            try {
+                if (beforeInput) await beforeInput();
+                worker.postMessage({file, marker});
+            } catch (error) {
+                fail(error);
+            }
             return;
         }
         if (data.status === "opened" && !cancel) return;
