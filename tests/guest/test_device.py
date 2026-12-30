@@ -1,15 +1,45 @@
-"""Local checks for the opt-in device fixture server. No phone or SDK needed."""
+"""Local checks for the opt-in device probes. No phone or SDK needed."""
 
 from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
+from unittest.mock import patch
 
+import simulator
 import verify
 
 
 class DeviceTest(unittest.TestCase):
+    def test_safari_refuses_any_target_outside_the_booted_ios_simulators(self):
+        booted = b'{"devices":{"runtime.iOS-27-0":[{"udid":"sim"}],"runtime.tvOS-27-0":[{"udid":"tv"}]}}'
+        with patch("simulator.subprocess.check_output", return_value=booted) as listing, \
+                patch("simulator.subprocess.Popen") as driver:
+            for other in ("phone", "tv", ""):
+                with self.assertRaises(ValueError), simulator.safari(other):
+                    self.fail("unexpected driver session")
+            listing.assert_called_with(["xcrun", "simctl", "list", "devices", "booted", "-j"])
+            driver.assert_not_called()
+
+    def test_simulator_memory_is_scoped_to_the_selected_safari(self):
+        # Safari and the WebKit services are siblings under this simulator's launchd.
+        rows = b"""11 10 1024 /iOS Simulator/MobileSafari
+12 10 1024 /iOS Simulator/com.apple.WebKit.WebContent
+13 10 2048 /iOS Simulator/com.apple.WebKit.WebContent
+14 10 1024 /iOS Simulator/com.apple.WebKit.Networking
+15 10 1024 /iOS Simulator/com.apple.WebKit.GPU
+16 10 1024 /iOS Simulator/Other
+21 20 8192 /Other/MobileSafari
+22 20 8192 /Other/com.apple.WebKit.WebContent
+"""
+        self.assertEqual(simulator.safari_rss(rows, 11), (3, 6))
+        for missing in (12, 17):
+            with self.assertRaises(ValueError):
+                simulator.safari_rss(rows, missing)
+        with self.assertRaises(ValueError):
+            simulator.safari_rss(rows.splitlines()[0], 11)
+
     def test_browser_total_survives_renderer_replacement(self):
         # A renderer can exit between the DevTools query and the ps snapshot.
         rows = b"41 1 512\n43 41 1024\n99 1 4096\n"

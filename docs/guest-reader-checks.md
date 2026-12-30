@@ -20,7 +20,7 @@ Follow the [phone walkthrough](../infra/reader/README.md#scan-a-key-from-a-phone
 
 ## Tested build
 
-The measurements below describe the original #187 build. The [accessibility follow-up](guest-usability.md#automated-evidence) records the rebuilt document and header hashes and the connected and disconnected privacy reruns.
+The [original matrix](#browser-matrix) describes the earlier #187 build. The [simulator follow-up](#safari-on-the-iphone-simulator) covers the integrated candidate. The [accessibility follow-up](guest-usability.md#automated-evidence) records the rebuilt document and header hashes and the connected and disconnected privacy reruns.
 
 The Apple M4 Mac ran macOS 27.0.1 (26A434) with 16 GiB RAM. The checkout was `a298a981825e6496631bb58ae700221977776f33` plus local guest changes. The [local build](../infra/reader/build.py) used Rust 1.101.0, the workspace lockfile and Emscripten 7.0.5. Rebuilding with `--check` matched all bytes.
 
@@ -44,11 +44,11 @@ The first timing in each pair covers navigation through the first enabled file c
 | Firefox 162.0.2 | macOS 27.0.1 | Unmeasured | Unmeasured | Destination tests with the server stopped |
 | Playwright WebKit 26.0 | macOS 27.0.1 | 234 / 242 | 12.5 | Privacy and exact downloads with the server stopped |
 | Safari 27.0.1 | macOS 27.0.1 | Unmeasured | Unmeasured | Automation disabled. [Earlier sample only](guest-feasibility.md#desktop-safari-downloads) |
-| Mobile Safari | iOS 27.0 simulator, iPhone 17 | Unmeasured | Unmeasured | Reached offline readiness with the server stopped. No file or download result |
+| Mobile Safari | iOS 27.0 simulator, iPhone 17 | Unmeasured | Unmeasured | Readiness only in this run. [Later integrated tests](#safari-on-the-iphone-simulator) |
 | iOS Safari | Physical iPhone | Unmeasured | Unmeasured | [Earlier sample only](guest-feasibility.md#iphone-safari-downloads) |
 | Android Chrome | Physical Android | Unmeasured | Unmeasured | No integrated measurements |
 
-In a separate run during a simulator boot and Rust compilation, Firefox exceeded the harness's original 10-second wait for review. The harness now allows the reader's own 30-second timeout to fire first. Both runs passed on retry with startup times of 2,495 and 292 ms. The simulator used the loopback HTTP server. Its automation timed out during setup and the run ended after visually confirming readiness. Keep physical-device qualification open.
+In a separate run during a simulator boot and Rust compilation, Firefox exceeded the harness's original 10-second wait for review. The harness now allows the reader's own 30-second timeout to fire first. Both runs passed on retry with startup times of 2,495 and 292 ms. The original simulator run used the loopback HTTP server. Its automation timed out during setup and the run ended after visually confirming readiness. Keep physical-device qualification open.
 
 For the 4 MiB selection through completed download, the [macOS sampler](../tests/guest/verify.py) observed the following peaks in MiB. It polls the process tree about every 10 ms plus the time for `ps`. These sums include shared pages and other browser allocations and may miss short peaks. No total memory bound for mobile or other engines follows from them.
 
@@ -81,6 +81,64 @@ These runs used the integrated reader in separate headless browser profiles with
 
 Every complete file matched the original. Every nonempty partial file matched the corresponding prefix. The page reported **Download requested** even when the disk lacked space. A stopped browser gave no reliable page result. The race and interruption outcomes depend on timing. No guarantee about future destination behavior follows from a preserved marker.
 
+## Safari on the iPhone simulator
+
+On 30 December 2026 the [integrated candidate at 88582fd](https://github.com/ricn/encrypter/commit/88582fdd3d9992247c0b4a237e44199000cc8edc) ran on iPhone 17 simulators in Xcode 27.0 on an Apple M4 Mac with 16 GiB and macOS 27.0.1. The [current reader](guest-release.md#build-identity-and-delivery) had document SHA-256 `75679b70d12556d6fb3aaf35d23eb11781fd93abf1f4edb1a63a14425c24f4e7` and header inventory SHA-256 `2d8710c77917093274e97bd05c44a61871b60c78089155d9f27ab2230c079fe7`. The loopback HTTP server stopped at readiness, before file selection. The simulator still had its network connection.
+
+### Verification and cancellation
+
+On fresh simulators the file chooser was enabled within 4,135 ms of navigation on iOS 26.2 (23C54) and 3,315 ms on iOS 27.0 (24A434). The maximum Wasm heap reported by the verification worker was 12.5 MiB. Each cell gives the elapsed time in milliseconds followed by combined host resident memory (RSS) in MiB before the test, at the highest sample during it and 500 ms after it.
+
+| Original bytes and action | iOS 26.2 · ms and RSS | iOS 27.0 · ms and RSS |
+| --- | ---: | ---: |
+| Empty · review | 114 · 1080.7/1305.6/1486.4 | 184 · 1261.0/1374.6/1376.0 |
+| 65,536 · review | 135 · 1486.2/1618.3/1319.3 | 111 · 1376.0/1383.5/1384.4 |
+| 65,537 · company review | 123 · 1437.0/1508.8/1489.9 | 90 · 1384.4/1388.8/1423.0 |
+| 4 MiB · wrong key | 115 · 1495.8/1712.2/1121.9 | 170 · 1427.5/1778.1/1780.6 |
+| 4 MiB · cancel during verification | 107 · 1121.9/1127.0/1123.3 | 80 · 1748.1/1913.9/1929.1 |
+| 4 MiB · retry and review | 237 · 1123.3/1134.0/1132.4 | 259 · 1929.3/2096.6/1941.4 |
+
+The [runner](../tests/guest/simulator.py) sets the file input through Safari WebDriver and enters a synthetic key in the page. Timing runs from **Check file** to the first observed review, error or cancellation, polling every 5 ms. The memory window starts before file selection and includes cleanup through 500 ms after returning to key entry. The sampler sums MobileSafari and the same simulator’s WebContent, Networking and GPU processes every 10 ms plus the time for `ps`. Other tabs and services can contribute, shared pages can count twice and short peaks can be missed. These are host observations. Keep the 4 MiB input and 5 MiB attachment limits provisional until physical-device measurements include selection, verification and download.
+
+On both runtimes, the review showed the expected name and size with **Go back** focused. A wrong key produced an error. Cancellation fired at the worker’s verifying message. Retry succeeded. After each refusal or return from review, the [observer](../tests/guest/observe_reader.js) found no active worker, live object URL, download request or entry in the inspected application stores. These checks cover application state. They cannot establish memory erasure.
+
+During a separate 4 MiB review the runner navigated to a blank page and used **Back** with the server stopped. Both browsers reported an actual persisted page restore. The file, key and review fields were clear. Clicking the previous download control produced no request. This run used no network capture and the observer was installed after startup. Repeat the network and storage audit on the final origin.
+
+### Files and native download confirmation
+
+A separate iOS 26.2 run used native taps and typing. In a fresh simulator without a signed-in account, put the synthetic attachments in **On My iPhone**. Open the reader, stop the server at readiness and check that the address is unreachable. Use **Choose file → Choose File → Browse**. Enter the matching key from the [independent fixtures](../tests/guest/test_privacy.py) in a private session. Keep keys out of command arguments, screenshots and logs. These steps exercise Safari’s actual picker and download prompt separately from the automated verifier above.
+
+| Action | Observed result |
+| --- | --- |
+| Wrong key, then a matching key and **Go back** | Key cleared. No download appeared. |
+| **Download decrypted file**, then dismiss Safari’s prompt | The reader continued to say **Download requested**. No output file appeared. |
+| Repeat, accept **Download** for the empty file, then accept the 4 MiB file and the 65,537-byte company case | Safari listed same-name downloads separately. Each completed file matched the expected bytes. Earlier files retained their IDs and bytes. |
+| Leave the next 4 MiB prompt open for at least 80 seconds, then accept | The entire file arrived, even past the reader’s scheduled 60-second URL cleanup. |
+| Reload with the server stopped, then quit Safari | Reload failed. All four accepted files still matched after Safari exited. |
+
+From selection through the first approved 4 MiB download, the combined RSS started at 693.5 MiB and peaked at 775.3 MiB. WebContent peaked at 286.4 MiB. The sampler collected 773 observations at intervals of 25 ms plus collection time. Safari WebDriver and the native UI have different overhead.
+
+Inspect Safari’s Downloads list and the disposable browser’s data container from `xcrun simctl get_app_container "$id" com.apple.mobilesafari data`. In this run each accepted file occupied its own directory under `Library/Safari/Downloads` with the same basename `sample.bin`. Compare each file outside the browser with the sequence of bytes 0 through 255 repeated and truncated to the expected length. Preserve only counts and results. The occupied-name check covers this simulator’s download location. Concurrent writers, interruption, low storage, other Files providers and physical phones remain untested here.
+
+### Reproduce the simulator checks
+
+Use the [reader build](../infra/reader/README.md#run-the-local-reader) and [Python environment](formats/interop-guest-v1.md#reproduce-the-checks). Run in an unrecorded test account with Xcode selected, Playwright 1.58.0 installed for the shared fixtures and WebDriver diagnostics off. Run one fresh simulator at a time. Substitute `iOS-26-2` for `iOS-27-0` to change the runtime. The runner requires the exact ID of a booted iOS simulator. It leaves physical devices and browser settings alone.
+
+```sh
+(
+  set -e
+  id=$(xcrun simctl create "Guest Safari test" com.apple.CoreSimulator.SimDeviceType.iPhone-17 \
+    com.apple.CoreSimulator.SimRuntime.iOS-27-0)
+  trap 'xcrun simctl shutdown "$id" || true
+        xcrun simctl delete "$id"' EXIT
+  xcrun simctl boot "$id"
+  xcrun simctl bootstatus "$id"
+  # Let startup services settle as in the measurements above.
+  sleep 9
+  python3 -B tests/guest/simulator.py "$id"
+)
+```
+
 ## Reproduce
 
 Use the [local build instructions](../infra/reader/README.md#run-the-local-reader) and [Python environment](formats/interop-guest-v1.md#reproduce-the-checks) with Python 3.12, Playwright 1.58.0, installed browsers and `openssl`. Use a disposable OS account. Disable tracing, debugging and recording. The runner needs about two minutes per browser for the real cleanup timers. Omit `--rss` outside macOS. For an extracted signed Edge distribution, set `MOOSEOFT_TEST_EDGE` to the absolute path of its executable.
@@ -103,4 +161,4 @@ The [privacy runner](../tests/guest/test_privacy.py) generates disposable pairs 
 
 ## Evidence still needed for #169
 
-Repeat on retail Safari, physical iOS Safari and Android Chrome, including device disconnection, permission prompts, low storage and interruptions. Measure full-process memory on the remaining targets. Check actual history cache restoration, denied permissions and interactive cancellation with the release assets. Repeat the network and storage inspection on the reviewed HTTPS deployment, with sanitized counts only. Avoid HAR files, screenshots of keys, browser profiles and downloaded content in evidence. Keep the [public sample](../infra/open/README.md) separate. The [usability trial](https://github.com/ricn/encrypter/issues/188), [deferred protocol review](https://github.com/ricn/encrypter/issues/174) and [independent release review](https://github.com/ricn/encrypter/issues/189) remain open. See the [release hold](guest-release.md) for the current assets and scope.
+Repeat on retail Safari, physical iOS Safari and Android Chrome, including device disconnection, permission prompts, low storage and interruptions. Measure full-process memory on the remaining targets. Repeat the simulator history check on each real browser. Test denied permissions and interactive cancellation with the release assets. Repeat the network and storage inspection on the reviewed HTTPS deployment, with sanitized counts only. Avoid HAR files, screenshots of keys, browser profiles and downloaded content in evidence. Keep the [public sample](../infra/open/README.md) separate. The [usability trial](https://github.com/ricn/encrypter/issues/188), [deferred protocol review](https://github.com/ricn/encrypter/issues/174) and [independent release review](https://github.com/ricn/encrypter/issues/189) remain open. See the [release hold](guest-release.md) for the current assets and scope.

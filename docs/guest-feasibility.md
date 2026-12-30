@@ -8,7 +8,7 @@
 
 Follow the [local test guide](../infra/reader/README.md) to build the opt-in Desktop and CLI senders and run the standalone reader with synthetic inputs. Enter the guest key manually or [scan the code on a phone](../infra/reader/README.md#scan-a-key-from-a-phone) with the computer’s camera. The loopback server and the public sample site have separate builds. No changes to the hosted site are required.
 
-The [integrated reader matrix](guest-reader-checks.md) records the exact build, network and storage checks, startup and memory measurements and what happened to downloads during conflicts, interruptions and low storage. Its results are separate from the early sample experiments below.
+The [integrated reader matrix](guest-reader-checks.md) records the exact build, network and storage checks, startup and memory measurements and what happened to downloads during conflicts, interruptions and low storage. The [Safari simulator runs](guest-reader-checks.md#safari-on-the-iphone-simulator) cover the integrated verifier, cancellation, history restoration and download confirmation. Physical-device measurements remain open. The sample experiments below used earlier builds.
 
 The [guest handoff trial](guest-usability.md) covers Desktop and browser accessibility, the ten planned setups and aggregate scoring. Human trials are pending. The [release decision](guest-release.md) keeps guest sharing off.
 
