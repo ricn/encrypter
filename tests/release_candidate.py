@@ -266,7 +266,7 @@ def build(client, target):
         "cargo", "auditable", "build", "--locked", "--release", "-p", client,
         "--message-format=json-render-diagnostics",
     ])
-    compiled, static = set(), set()
+    compiled, static = set(), {}
     binary = None
     for message in map(json.loads, messages.splitlines()):
         if message["reason"] == "compiler-artifact":
@@ -274,14 +274,21 @@ def build(client, target):
             if message["package_id"] == metadata["resolve"]["root"] and message["executable"]:
                 binary = Path(message["executable"])
         if message["reason"] == "build-script-executed":
-            if any(lib.startswith("static") for lib in message["linked_libs"]):
-                static.add(message["package_id"])
+            for lib in message["linked_libs"]:
+                if lib.startswith("static"):
+                    static.setdefault(message["package_id"], set()).add(lib)
     if binary is None:
         raise ValueError(f"No executable produced for {client}")
 
     embedded = read_inventory(binary)
     components = check_inventory(client, metadata, compiled, embedded)
     versions = {p["name"]: p["version"] for p in components}
+    if client == DESKTOP and target == "aarch64-apple-darwin":
+        # Desktop builds this library from its own source in apps/desktop/build.rs.
+        if static.pop(metadata["resolve"]["root"], set()) != {"static=device_camera"}:
+            raise ValueError(f"Review static library inventory for {client}")
+        components.append({"type": "library", "name": "device_camera", "version": versions[client],
+                           "description": "Built from apps/desktop/src/device_code/camera.m"})
     providers = {p["name"] for p in metadata["packages"] if p["id"] in static}
     components.extend(native_components(versions, providers))
     if client == DESKTOP:

@@ -130,10 +130,8 @@ jobs:
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
           path: *cargo-paths
 
-  # Keep the required check visible as skipped on PRs until runner capacity recovers (#143).
   macos:
     name: workspace (macos-latest)
-    if: vars.MOOSEOFT_MACOS_CI == 'true'
     runs-on: macos-latest
     steps:
       - *checkout

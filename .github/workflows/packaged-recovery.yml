@@ -13,11 +13,6 @@ on:
       - 'docs/guides/recovery.md'
       - 'docs/guides/company-recovery.md'
   workflow_dispatch:
-    inputs:
-      include_macos:
-        description: Include Apple Silicon when replaying the published baseline
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -29,8 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Reserve Apple Silicon for publication or an explicit release replay (#143).
-        os: ${{ fromJSON((github.event_name == 'release' || inputs.include_macos) && '["ubuntu-24.04","ubuntu-24.04-arm","macos-latest","windows-latest","windows-11-arm"]' || '["ubuntu-24.04","ubuntu-24.04-arm","windows-latest","windows-11-arm"]') }}
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 18
     steps:

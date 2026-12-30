@@ -7,6 +7,8 @@ The repository maintainer reviews failures and overdue checks on `main`. All tim
 | RustSec advisories | Daily 05:27 | [Security](https://github.com/ricn/encrypter/actions/workflows/security.yml) |
 | CodeQL (Rust) and, when installed, CodeQL (Actions) | Monday 05:27 | [Security](https://github.com/ricn/encrypter/actions/workflows/security.yml) |
 | replay | Wednesday 03:41 | [Archive parser replay](https://github.com/ricn/encrypter/actions/workflows/parser-replay.yml) |
+| enrollment | Thursday 04:23 | [Linux native enrollment](https://github.com/ricn/encrypter/actions/workflows/linux-native.yml) |
+| macOS Keychain and Windows DPAPI | Thursday 04:37 | [Native recovery](https://github.com/ricn/encrypter/actions/workflows/native-recovery.yml) |
 | formats | Daily 02:13 | [Coverage-guided format tests](https://github.com/ricn/encrypter/actions/workflows/format-tests.yml) |
 | mutations, when installed | Saturday 04:23 | [Mutation tests](https://github.com/ricn/encrypter/actions/workflows/mutation-tests.yml) |
 | monitor | Every six hours at minute 17 | [Scheduled check health](https://github.com/ricn/encrypter/actions/workflows/scheduled-health.yml) |
