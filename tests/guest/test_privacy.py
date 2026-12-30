@@ -80,7 +80,7 @@ def check_controls(engine):
         print("Mixed script and privacy controls detected")
 
 
-def fixtures(root):
+def fixtures(root, names=("guest-only", f"size-{LIMIT}")):
     directory = root / "vectors"
     write_vectors.write(directory, replay=False, boundaries=True)
     index = json.loads((directory / "vectors.json").read_bytes())
@@ -93,7 +93,7 @@ def fixtures(root):
         key = credential(read_vectors.seed(salt, "guest/" + name), False)
         return wire, key.decode("ascii")
 
-    return pair("guest-only"), pair(f"size-{LIMIT}")
+    return tuple(pair(name) for name in names)
 
 
 @contextmanager
