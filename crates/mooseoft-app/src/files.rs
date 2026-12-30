@@ -15,6 +15,19 @@ use std::{
 };
 use thiserror::Error;
 
+#[cfg(feature = "guest-candidate")]
+mod guest_files;
+#[cfg(feature = "guest-candidate")]
+pub use guest_files::{GuestDelivery, GuestPlan, GuestSource};
+#[cfg(feature = "guest-candidate")]
+use mooseoft_file::guest::KeyKind;
+
+enum CheckedPackage {
+    Signed(VerifiedPackage),
+    #[cfg(feature = "guest-candidate")]
+    Guest(mooseoft_file::guest::Verified),
+}
+
 /// No additional byte cap by default. Available disk space is always enforced.
 pub const DEFAULT_MAX_STAGING_BYTES: u64 = u64::MAX;
 pub const WARN_CONFLICT: &str = "Identity state conflicted; verification required";
@@ -26,6 +39,10 @@ pub const WARN_HISTORICAL: &str = "Valid signature; historical device status unc
 pub enum FileError {
     #[error("no matching key for this archive")]
     WrongKey,
+    #[error(
+        "This identity could not open the guest attachment. Use an included identity or its recovery words, or ask the sender for a new copy."
+    )]
+    WrongGuestKey,
     #[error("the active identity has no signed recipient or retained-sender role")]
     WrongAudience,
     #[error("Review this signed file before export. In the CLI, use decrypt --review.")]
@@ -60,11 +77,15 @@ impl Destination<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnvelopeSuite {
     MlKem1024P384Aes256,
+    #[cfg(feature = "guest-candidate")]
+    Guest,
 }
 
 impl EnvelopeSuite {
     pub fn label(self) -> &'static str {
         match self {
+            #[cfg(feature = "guest-candidate")]
+            Self::Guest => "Guest attachment · ML-KEM-1024 + P-384 / AES-256-GCM",
             Self::MlKem1024P384Aes256 => "ML-KEM-1024 + P-384 / AES-256-GCM",
         }
     }
@@ -277,6 +298,8 @@ pub struct ReaderIdentity<'a> {
     profile: Option<&'a Profile>,
     reviewer: ReviewIdentity,
     key: recipient::Identity,
+    #[cfg(feature = "guest-candidate")]
+    kind: KeyKind,
     max_staging_bytes: u64,
 }
 
@@ -292,6 +315,8 @@ impl<'a> ReaderIdentity<'a> {
                 recovery_digest: mooseoft_identity::digest(&profile.card.signed_keys()[1].bytes()),
             },
             key: device.signed_reading(),
+            #[cfg(feature = "guest-candidate")]
+            kind: KeyKind::Daily,
             max_staging_bytes: DEFAULT_MAX_STAGING_BYTES,
         })
     }
@@ -317,6 +342,8 @@ impl<'a> ReaderIdentity<'a> {
                 ),
             },
             key: owner.signed_reading.clone(),
+            #[cfg(feature = "guest-candidate")]
+            kind: KeyKind::Paper,
             max_staging_bytes: DEFAULT_MAX_STAGING_BYTES,
         })
     }
@@ -357,6 +384,12 @@ impl<'a> ReaderIdentity<'a> {
 
     /// Keep a completely verified file private while the user reviews the sender and chooses a destination.
     pub fn check_file(&self, source: impl Read) -> Result<CheckedExport> {
+        #[cfg(feature = "guest-candidate")]
+        let (guest, source) = guest_files::detect(source)?;
+        #[cfg(feature = "guest-candidate")]
+        if guest {
+            return self.check_guest(source);
+        }
         let mut stage = StagingFile::new(self.max_staging_bytes)?;
         let stream = self.open_package(source)?;
         let package = verify_into_staging(stream, &mut stage)?;
@@ -365,6 +398,7 @@ impl<'a> ReaderIdentity<'a> {
             .is_collection()
             .then(|| CollectionIndex::read_seekable(&mut stage, package.manifest.length))
             .transpose()?;
+        let package = CheckedPackage::Signed(package);
         let report = self.reviewer.assess(&package)?.0;
         Ok(CheckedExport {
             report,
@@ -396,6 +430,13 @@ impl<'a> ReaderIdentity<'a> {
         profile.allow_archive_copy()?;
         profile.authorize_machine()?;
         device.validate(&profile.card)?;
+        #[cfg(feature = "guest-candidate")]
+        let (guest, source) = guest_files::detect(source)?;
+        #[cfg(feature = "guest-candidate")]
+        ensure!(
+            !guest,
+            "cannot rewrap a guest attachment. Review and export the original file first"
+        );
         let mut inner = StagingFile::new(self.max_staging_bytes)?;
         let stream = self.open_package(source)?;
         let archive = ArchiveReader {
@@ -406,6 +447,7 @@ impl<'a> ReaderIdentity<'a> {
         let mut stage = inner.into_reader()?;
         let collection = package.archive_collection(&mut stage)?;
         let keys = profile.card.signed_keys().clone();
+        let package = CheckedPackage::Signed(package);
         let report = self.reviewer.assess(&package)?.0;
         Ok(CheckedExport {
             report,
@@ -433,7 +475,7 @@ struct ReviewIdentity {
 }
 
 impl ReviewIdentity {
-    fn assess(&self, package: &VerifiedPackage) -> Result<(Report, Option<File>)> {
+    fn assess(&self, package: &CheckedPackage) -> Result<(Report, Option<File>)> {
         // Contact imports and branch confirmations take this same lock.
         let (current, guard) = match self.home.as_deref() {
             Some(home)
@@ -449,29 +491,52 @@ impl ReviewIdentity {
             _ => (None, None),
         };
         let profile = current.as_ref();
-        let role = package
-            .role(&self.fingerprint)
-            .ok_or(FileError::WrongAudience)?;
-        ensure!(
-            role.recovery == self.recovery_digest,
-            "incorrect signed recovery recipient"
-        );
-        if let (Some(profile), Some(guard)) = (profile, guard.as_ref()) {
-            // The recovery digest above identifies the reader across generations.
-            // Only a matching membership can attest the archived daily key.
-            if role.head == profile.card.head() {
+        let (sender, name, length, retained_copy, envelope) = match package {
+            CheckedPackage::Signed(package) => {
+                let role = package
+                    .role(&self.fingerprint)
+                    .ok_or(FileError::WrongAudience)?;
                 ensure!(
-                    role.matches_card(&profile.card),
-                    "incorrect signed account reading recipient"
+                    role.recovery == self.recovery_digest,
+                    "incorrect signed recovery recipient"
                 );
+                if let Some(profile) = profile
+                    && role.head == profile.card.head()
+                {
+                    ensure!(
+                        role.matches_card(&profile.card),
+                        "incorrect signed account reading recipient"
+                    );
+                }
+                (
+                    &package.sender,
+                    package.manifest.name.clone(),
+                    package.manifest.length,
+                    role.retained,
+                    EnvelopeSuite::MlKem1024P384Aes256,
+                )
             }
-            profile.observe_sender_locked(&package.sender, guard)?;
+            #[cfg(feature = "guest-candidate")]
+            CheckedPackage::Guest(proof) => {
+                let retained =
+                    guest::verify_native(proof, &self.fingerprint, profile.map(|p| &p.card))
+                        .map_err(|_| FileError::WrongAudience)?;
+                (
+                    proof.sender(),
+                    proof.name().to_owned(),
+                    proof.length() as u64,
+                    retained,
+                    EnvelopeSuite::Guest,
+                )
+            }
+        };
+        if let (Some(profile), Some(guard)) = (profile, guard.as_ref()) {
+            profile.observe_sender_locked(sender, guard)?;
         }
         let book = profile
             .map(Profile::contacts)
             .transpose()?
             .unwrap_or_default();
-        let sender = &package.sender;
         let contact = book.by_root(sender.fingerprint());
         let own = profile.filter(|p| p.card.fingerprint() == sender.fingerprint());
         let mut warnings = Vec::new();
@@ -519,14 +584,14 @@ impl ReviewIdentity {
         }
         Ok((
             Report {
-                envelope: EnvelopeSuite::MlKem1024P384Aes256,
-                name: package.manifest.name.clone(),
-                length: package.manifest.length,
+                envelope,
+                name,
+                length,
                 fingerprint: sender.fingerprint().into(),
                 trusted_name,
                 signing_device: sender.signing_device_id(),
                 head: sender.head().into(),
-                retained_copy: role.retained,
+                retained_copy,
                 warnings,
             },
             guard,
@@ -579,7 +644,7 @@ fn check_reprotection_policy(
 /// A staged export owns the exact bytes covered by the displayed report. Dropping it cancels.
 pub struct CheckedExport {
     reviewer: ReviewIdentity,
-    package: VerifiedPackage,
+    package: CheckedPackage,
     collection: Option<CollectionIndex>,
     report: Report,
     stage: File,
@@ -760,10 +825,8 @@ impl CheckedExport {
             if let Some(policy) = current.company_policy() {
                 let company =
                     current.resolve_company_recipient(policy, &current.signing_contacts()?)?;
-                let authorized = self
-                    .package
-                    .role(company.fingerprint())
-                    .is_some_and(|r| r.matches_card(&company));
+                let authorized = matches!(&self.package, CheckedPackage::Signed(package)
+                    if package.role(company.fingerprint()).is_some_and(|r| r.matches_card(&company)));
                 ensure!(
                     authorized,
                     "the original signature does not authorize company recovery; export the reviewed contents and protect them as a new company archive"

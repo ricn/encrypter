@@ -4,9 +4,11 @@ The [format workflow](../.github/workflows/format-tests.yml) runs a single instr
 
 The envelope test reads the public file through authenticated EOF. The package test checks verified bytes, allowing equivalent framing. The collection test compares streaming and seekable structural checks on the public collection. Only the enclosing package authenticates the collection. Contact, policy and profile tests use disposable records, vaults and temporary homes. They never unlock edited credentials.
 
+The guest check uses the public retained-sender fixture and its published test credential. Only the original bytes may reach guest review. The harness drops the review without approving an export. The separate fuzz workspace enables the candidate and test helpers for this check.
+
 ## Reproduce a run
 
-On Linux, start in the repository root with the usual native build dependencies. Use the revision, format and seed from the job. Omit `--format` to run all six. On macOS, set `DYLD_LIBRARY_PATH` to the nightly compiler's `rustc --print target-libdir` for the instrumented binary.
+On Linux, start in the repository root with the usual native build dependencies. Use the revision, format and seed from the job. Omit `--format` to run all seven. On macOS, set `DYLD_LIBRARY_PATH` to the nightly compiler's `rustc --print target-libdir` for the instrumented binary.
 
 ```sh
 rustup toolchain install nightly-2026-12-10 --profile minimal

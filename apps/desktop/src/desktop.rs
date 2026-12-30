@@ -1,3 +1,5 @@
+#[cfg(feature = "guest-candidate")]
+use crate::controls::ButtonFocus;
 use crate::{Launch, contacts::Person, files::Document, identity::Enrollment};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{prelude::*, *};
@@ -73,11 +75,24 @@ pub struct Draft {
     pub page: usize,
     pub show_contents: bool,
     pub recipients: BTreeSet<String>,
+    #[cfg(feature = "guest-candidate")]
+    pub guest: bool,
     pub retained: bool,
     pub key: KeySource,
     pub details: bool,
 }
 impl Draft {
+    pub fn guest_share(&self) -> bool {
+        #[cfg(feature = "guest-candidate")]
+        {
+            self.guest
+        }
+        #[cfg(not(feature = "guest-candidate"))]
+        {
+            false
+        }
+    }
+
     pub fn testing_recovery(&self) -> bool {
         matches!(self.key, KeySource::TestPaper(_))
     }
@@ -118,13 +133,24 @@ impl Default for Draft {
             page: 0,
             show_contents: false,
             recipients: BTreeSet::new(),
+            #[cfg(feature = "guest-candidate")]
+            guest: false,
             retained: true,
             key: KeySource::Device,
             details: false,
         }
     }
 }
+#[cfg(feature = "guest-candidate")]
+pub struct GuestFocus {
+    pub choose: ButtonFocus,
+    pub save: ButtonFocus,
+    pub attachment: ButtonFocus,
+    pub done: ButtonFocus,
+}
 pub struct Receipt {
+    #[cfg(feature = "guest-candidate")]
+    pub guest: Option<crate::guest_delivery::GuestReceipt>,
     pub title: String,
     pub message: String,
     pub path: Option<PathBuf>,
@@ -146,6 +172,8 @@ pub struct Desktop {
     pub(crate) device_code: Option<crate::device_code::DeviceCode>,
     pub(crate) paper: Option<Entity<crate::recovery_words::RecoveryWords>>,
     pub focus: FocusHandle,
+    #[cfg(feature = "guest-candidate")]
+    pub guest_focus: GuestFocus,
     pub error: Option<String>,
     pub info: Option<String>,
     pub busy: Option<&'static str>,
@@ -198,6 +226,13 @@ impl Desktop {
             device_code: None,
             paper: None,
             focus: cx.focus_handle(),
+            #[cfg(feature = "guest-candidate")]
+            guest_focus: GuestFocus {
+                choose: ButtonFocus::new(cx),
+                save: ButtonFocus::new(cx),
+                attachment: ButtonFocus::new(cx),
+                done: ButtonFocus::new(cx),
+            },
             profile_error: error,
             management: core::provision::status(None),
             error: None,
@@ -225,6 +260,23 @@ impl Desktop {
         app.refresh();
         if !open && !stdin && app.empty_profile_folder() {
             app.screen = Screen::Identity;
+        }
+        #[cfg(feature = "guest-candidate")]
+        {
+            let view = cx.weak_entity();
+            w.on_window_should_close(cx, move |w, cx| {
+                view.update(cx, |v, cx| {
+                    if v.has_guest_receipt() {
+                        if v.busy.is_none() {
+                            v.confirm_clear_guest(None, w, cx);
+                        }
+                        false
+                    } else {
+                        true
+                    }
+                })
+                .unwrap_or(true)
+            });
         }
         Self::watch_profiles(w, cx);
         w.focus(&app.focus, cx);
@@ -499,6 +551,11 @@ impl Desktop {
         if self.busy.is_some() {
             return;
         }
+        #[cfg(feature = "guest-candidate")]
+        if self.has_guest_receipt() {
+            self.confirm_clear_guest(Some(to), w, cx);
+            return;
+        }
         self.offer_first_file = false;
         self.enrollment = None;
         self.restored = None;
@@ -634,11 +691,11 @@ impl Desktop {
                     cx.notify();
                     return;
                 }
+                w.focus(&v.focus, cx);
                 match result {
                     Ok(value) => finish(v, value, w, cx),
                     Err(e) => v.set_error(e, cx),
                 }
-                w.focus(&v.focus, cx);
                 cx.notify();
             });
         })
@@ -686,6 +743,10 @@ impl Desktop {
             let result = picker.await.map_err(anyhow::Error::from).and_then(|v| v);
             let _ = view.update_in(cx, |v, w, cx| {
                 v.busy = None;
+                #[cfg(feature = "guest-candidate")]
+                if v.draft.guest_share() && v.screen == Screen::File(Mode::Share) {
+                    v.guest_focus.choose.restore(w, cx);
+                }
                 match result {
                     Ok(Some(paths)) => {
                         if !paths.is_empty() {
@@ -723,6 +784,10 @@ impl Desktop {
             let result = picker.await.map_err(anyhow::Error::from).and_then(|v| v);
             let _ = view.update_in(cx, |v, w, cx| {
                 v.busy = None;
+                #[cfg(feature = "guest-candidate")]
+                if v.draft.guest_share() && v.screen == Screen::File(Mode::Share) {
+                    v.guest_focus.save.restore(w, cx);
+                }
                 match result {
                     Ok(Some(path)) => selected(v, path, w, cx),
                     Ok(None) => (),
@@ -748,7 +813,7 @@ impl Desktop {
         cx.notify();
     }
     pub fn pick_source(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.mode, Mode::Protect | Mode::Share) {
+        if matches!(self.mode, Mode::Protect | Mode::Share) && !self.draft.guest_share() {
             self.pick_inputs(false, w, cx);
         } else {
             self.pick(false, "Choose file", w, cx, |v, path, _, cx| {
@@ -870,6 +935,8 @@ impl Desktop {
         self.draft.file = None;
         self.screen = Screen::Done;
         self.receipt = Some(Receipt {
+            #[cfg(feature = "guest-candidate")]
+            guest: None,
             title: title.into(),
             message,
             path,

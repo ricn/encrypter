@@ -15,6 +15,29 @@ enum ButtonTone {
     Selected,
 }
 
+// Returning from a native dialog replaces the busy page. Request one
+// reveal after layout, then let the user scroll away from the button.
+#[cfg(feature = "guest-candidate")]
+pub struct ButtonFocus {
+    handle: FocusHandle,
+    reveal: std::cell::Cell<bool>,
+}
+
+#[cfg(feature = "guest-candidate")]
+impl ButtonFocus {
+    pub fn new(cx: &App) -> Self {
+        Self {
+            handle: cx.focus_handle(),
+            reveal: false.into(),
+        }
+    }
+
+    pub fn restore(&self, w: &mut Window, cx: &mut App) {
+        self.reveal.set(true);
+        w.focus(&self.handle, cx);
+    }
+}
+
 #[derive(IntoElement)]
 pub struct ActionButton {
     control: Button,
@@ -22,6 +45,7 @@ pub struct ActionButton {
     leading: Option<AnyElement>,
     tone: ButtonTone,
     disabled: bool,
+    reveal: bool,
 }
 
 pub fn focus_outline(style: StyleRefinement, color: u32) -> StyleRefinement {
@@ -41,10 +65,18 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Actio
         leading: None,
         tone: ButtonTone::Secondary,
         disabled: false,
+        reveal: false,
     }
 }
 
 impl ActionButton {
+    #[cfg(feature = "guest-candidate")]
+    pub fn focus_target(mut self, target: &ButtonFocus) -> Self {
+        self.control = self.control.track_focus(&target.handle);
+        self.reveal = target.reveal.replace(false);
+        self
+    }
+
     pub fn primary(mut self) -> Self {
         self.tone = ButtonTone::Primary;
         self
@@ -131,6 +163,13 @@ impl RenderOnce for ActionButton {
             .text_size(px(14.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(rgb(if self.disabled { 0x676f63 } else { ink }))
+            .when(self.reveal, |row| {
+                row.on_children_prepainted(|bounds, w, _| {
+                    if let Some(label) = bounds.last() {
+                        w.request_autoscroll(label.dilate(px(15.)));
+                    }
+                })
+            })
             .children(self.leading)
             .child(div().line_height(relative(1.)).child(self.label));
 
@@ -167,6 +206,7 @@ pub fn segmented_control() -> Div {
 
 pub fn segment(id: &'static str, label: &'static str, selected: bool) -> ActionButton {
     let mut control = button(id, label).px_2p5().ghost();
+    control.control = control.control.aria_selected(selected);
     let mark = h_flex()
         .flex_none()
         .size(px(15.))

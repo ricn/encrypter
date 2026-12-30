@@ -110,6 +110,31 @@ class InventoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.inventory()
 
+    def test_guest_candidate_cannot_enter_either_release_executable(self):
+        for client in ("mooseoft", rc.DESKTOP):
+            self.setup_client(client, package("mooseoft-app", local=True))
+            self.metadata["workspace_members"].append("mooseoft-app")
+            for enabled in (None, client, "mooseoft-app"):
+                artifacts = [
+                    {"reason": "compiler-artifact", "package_id": name, "fresh": True,
+                     "features": ["guest-candidate"] if enabled == name else [],
+                     "executable": client if name == client else None}
+                    for name in ("mooseoft-app", client)
+                ]
+                output = "\n".join(map(json.dumps, artifacts))
+                with (self.subTest(client=client, enabled=enabled),
+                      patch.object(subprocess, "check_output", side_effect=[json.dumps(self.metadata), output]),
+                      patch.object(rc, "read_inventory") as read,
+                      patch.object(rc, "check_inventory", return_value=[{"name": client, "version": "1"}]),
+                      patch.object(rc, "native_components", return_value=[]),
+                      patch.object(rc, "desktop_assets", return_value=[])):
+                    if enabled:
+                        with self.assertRaisesRegex(ValueError, "guest-candidate"):
+                            rc.build(client, "x86_64-unknown-linux-gnu")
+                        read.assert_not_called()
+                    else:
+                        self.assertEqual(rc.build(client, "x86_64-unknown-linux-gnu")[0], Path(client))
+
     def test_unreviewed_local_replacement_is_not_a_workspace_package(self):
         self.metadata["packages"][2]["source"] = None
         self.embedded["packages"][2]["source"] = "local"

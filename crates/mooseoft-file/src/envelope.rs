@@ -14,7 +14,7 @@ pub const ENVELOPE_PREFIX: &[u8; 7] = b"MOOSECT";
 const MAGIC: &[u8; 9] = b"MOOSECT\x01\x01"; // envelope version, then suite
 const MAX_SLOTS: usize = 64;
 const SEGMENT: usize = 4096;
-const HEADER: usize = 40;
+pub(crate) const HEADER: usize = 40;
 const TAG: usize = 16;
 
 #[derive(Debug, thiserror::Error)]
@@ -110,7 +110,7 @@ pub fn signed_envelope_size(inner: u64, keys: usize) -> u64 {
 
 pub fn encrypt_signed<T>(
     keys: &[Recipient],
-    mut out: impl Write,
+    out: impl Write,
     write: impl FnOnce(&mut dyn Write) -> Result<T>,
 ) -> Result<T> {
     ensure!(
@@ -124,19 +124,28 @@ pub fn encrypt_signed<T>(
     for key in keys {
         header.extend_from_slice(&key.wrap(&secret)?);
     }
+    encrypt_stream(secret, &header, out, |stream, _| write(stream))
+}
+
+pub(crate) fn encrypt_stream<T>(
+    secret: Zeroizing<[u8; 32]>,
+    header: &[u8],
+    mut out: impl Write,
+    write: impl FnOnce(&mut dyn Write, &[u8; HEADER]) -> Result<T>,
+) -> Result<T> {
     let mut stream_header = [0; HEADER];
     stream_header[0] = HEADER as u8;
     SysRng.try_fill_bytes(&mut stream_header[1..])?;
-    let key = StreamKey::new(&secret, &header, &stream_header)?;
+    let key = StreamKey::new(&secret, header, &stream_header)?;
     drop(secret);
-    out.write_all(&header)?;
+    out.write_all(header)?;
     out.write_all(&stream_header)?;
     let mut stream = SegmentWriter {
         out,
         key,
         buffer: Zeroizing::new(Vec::with_capacity(SEGMENT)),
     };
-    let value = write(&mut stream)?;
+    let value = write(&mut stream, &stream_header)?;
     stream.emit(true)?;
     stream.flush()?;
     Ok(value)
@@ -229,7 +238,16 @@ pub fn open_signed<R: Read>(mut source: R, identity: &Identity) -> Result<impl R
         .ok_or(NoMatchingRecipient)?;
     let mut stream_header = [0; HEADER];
     source.read_exact(&mut stream_header)?;
-    let key = StreamKey::new(&secret, &header, &stream_header)?;
+    open_stream(source, secret, &header, &stream_header)
+}
+
+pub(crate) fn open_stream<R: Read>(
+    source: R,
+    secret: Zeroizing<[u8; 32]>,
+    header: &[u8],
+    stream_header: &[u8; HEADER],
+) -> Result<impl Read + use<R>> {
+    let key = StreamKey::new(&secret, header, stream_header)?;
     Ok(SegmentReader {
         source: BufReader::new(source),
         key,

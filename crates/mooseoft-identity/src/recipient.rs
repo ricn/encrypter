@@ -49,7 +49,11 @@ impl Recipient {
     }
 
     pub fn wrap(&self, key: &[u8; 32]) -> Result<Vec<u8>> {
-        self.wrap_with_seed_source(key, |seed| {
+        self.wrap_with_info(key, INFO)
+    }
+
+    pub(crate) fn wrap_with_info(&self, key: &[u8; 32], info: &[u8]) -> Result<Vec<u8>> {
+        self.wrap_with_seed_source(key, info, |seed| {
             #[cfg(feature = "test-support")]
             if let Some(slot) = FAIL_SLOT.take() {
                 if slot == 0 {
@@ -64,6 +68,7 @@ impl Recipient {
     fn wrap_with_seed_source(
         &self,
         key: &[u8; 32],
+        info: &[u8],
         fill_seed: impl FnOnce(&mut [u8; 32]) -> Result<(), SysError>,
     ) -> Result<Vec<u8>> {
         // HPKE requires an infallible CryptoRng. Seed a fresh one per slot
@@ -74,7 +79,7 @@ impl Recipient {
         let (enc, body) = hpke::single_shot_seal_with_rng::<AesGcm256, HkdfSha384, Hybrid>(
             &OpModeS::Base,
             &self.0,
-            INFO,
+            info,
             key,
             &[],
             rng.write(ChaCha12Rng::from_seed(*seed)),
@@ -98,6 +103,10 @@ impl Identity {
     }
 
     pub fn unwrap(&self, slot: &[u8]) -> Option<Zeroizing<[u8; 32]>> {
+        self.unwrap_with_info(slot, INFO)
+    }
+
+    pub(crate) fn unwrap_with_info(&self, slot: &[u8], info: &[u8]) -> Option<Zeroizing<[u8; 32]>> {
         if slot.len() != WRAP_BYTES {
             return None;
         }
@@ -108,7 +117,7 @@ impl Identity {
                 &OpModeR::Base,
                 &self.0,
                 &enc,
-                INFO,
+                info,
                 body,
                 &[],
             )
@@ -146,7 +155,7 @@ mod tests {
     fn unavailable_randomness_stops_key_wrapping() {
         let recipient = Identity::from_seed(&[7; 32]).to_public();
         for filled in [0, 16] {
-            let result = recipient.wrap_with_seed_source(&[3; 32], |seed| {
+            let result = recipient.wrap_with_seed_source(&[3; 32], INFO, |seed| {
                 seed[..filled].fill(42);
                 Err(SysError::UNSUPPORTED)
             });

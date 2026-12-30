@@ -7,6 +7,8 @@ license.workspace = true
 publish.workspace = true
 
 [features]
+# Candidate 1 interoperability experiments only. No shipping client enables this.
+guest-candidate = []
 test-support = []
 
 [dependencies]

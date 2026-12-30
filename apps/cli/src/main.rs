@@ -749,7 +749,7 @@ fn finish(result: Result<()>) -> ExitCode {
                 );
             }
             ExitCode::from(match e.downcast_ref::<app::FileError>() {
-                Some(app::FileError::WrongKey) => 3,
+                Some(app::FileError::WrongKey | app::FileError::WrongGuestKey) => 3,
                 Some(app::FileError::WrongAudience) => 4,
                 Some(app::FileError::ReviewRequired | app::FileError::ReviewChanged) => 5,
                 None => 1,

@@ -97,6 +97,18 @@ The sender can share their own card through **Contacts → Receive a file → Ex
 
 Choose **Return to sharing draft**. Your files, other recipients and **Include me** choice stay in place. Select the renewed contact again and check the recipient list before saving.
 
+## Try a guest attachment locally
+
+Guest sharing is [on hold for release](../guest-release.md). These steps require the [test build](../../infra/reader/README.md), a disposable identity and a synthetic document. For a known colleague, keep using verified sharing.
+
+1. Choose **File desk → Share**, select one regular file of at most 4 MiB and choose **Guest**. Review the signing identity, **Include me** and any required company recovery. Anyone with both parts can reopen or forward the file. You cannot revoke that access.
+2. Choose **Save guest attachment…** and a new path. If you cancel or the destination exists, retry with the draft. After saving, choose **Show in folder**. Check that you attach only the saved `.mguest` file. If it has changed or moved unexpectedly, create a fresh pair.
+3. Edit **Attachment instructions** and choose **Copy instructions**. Paste into the attachment message and check it before sending. Desktop adds the public reference and the fixed local address. The guest needs the test server running on their own computer. Keep the receipt open.
+4. In a separate private chat, choose **Copy key message** for the matching reference, address check and grouped key. For a guest using their phone, choose **Show QR**. Paste **Copy QR caption** into the private chat, then use **Copy QR** on macOS or Windows to add the image. Linux can display the code or copy text. **Reveal key** and **Copy key** still give the key alone.
+5. Treat the image and the text key as secrets. Anyone with access to both histories or synced clipboards may obtain both parts. Choose **Done** and confirm **Clear key** after delivery. **Keep key** returns to the receipt. Losing the key requires a fresh pair. Earlier pairs still work. [Recovery](recovery.md#recover-a-guest-attachment-in-a-local-test) can restore eligible contents only.
+
+See the [guest’s steps](guest-reader.md) for the local address and download warnings. There is no public reader for this test.
+
 ## Launcher options
 
 Pass an archive path to open it directly. With `cargo run`, put launcher arguments after `--`.

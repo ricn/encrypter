@@ -53,6 +53,12 @@ Run the status command even if the update fails. Record both results. Reapplying
 
 Times in JSON are UTC Unix seconds. Monitor `card_expires`, `confirmation_expires`, `effective_expiry` and `last_update_failed`. Permanently disconnected machines need an authenticated offline delivery before the deadline. Employees have no renewal prompts, override or grace period. A valid update resumes encryption without restarting the app.
 
+## Guest sharing in the lab
+
+The [guest release hold](../guest-release.md) applies to managed and personal installations. Keep test binaries out of deployment kits. Use a disposable managed machine and synthetic files for the [custodian drill](company-recovery.md#test-guest-recovery). Do not change production enrollment for a test.
+
+In both test clients, check the mandatory recovery identity and device, including from an alternate home. Turning off the sender copy cannot remove company access. Missing, stale, revoked, unreadable or conflicting requirements must pause creation. After a changed recipient or device, verify the new details and start a fresh review. Check that an earlier authorized copy still opens during a pause. Renewal and removal cannot recall any pair or change who can decrypt an existing file.
+
 ## Respond to changes
 
 - **Lost recovery device.** Deploy `mooseoft provision revoke` immediately to pause new writes. A disconnected machine learns about the loss at its next update or stops at expiry. Independently confirm the replacement, issue a new kit and deploy `mooseoft provision update Northstar --approve-device "$NEW_DEVICE"`. Each machine retires the previous code. A routine update cannot replace it. The same approval flag is required for a new policy revision even when the device stays the same. A replacement card also retires its signed predecessor on a first installation.

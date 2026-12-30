@@ -61,6 +61,21 @@ jobs:
       - run: cargo test --locked --workspace --release
         env:
           MOOSEOFT_TEST_CLI: ${{ github.workspace }}/target/release/mooseoft
+      - &guest-fixtures
+        name: Test the opt-in guest candidate against the pinned fixtures
+        run: |
+          cargo test --locked --release -p mooseoft-file -p mooseoft-identity --features guest-candidate --lib guest::
+          cargo test --locked --release -p mooseoft-app --features guest-candidate,test-support --test guest_candidate --test guest_sharing --test company_policy
+          cargo test --locked --release -p mooseoft-app --features guest-candidate --lib guest
+      # The Linux exchange below also runs these tests with its own guest CLI.
+      - &guest-clients
+        name: Exercise guest review, policy and the Desktop handoff
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          cargo test --locked --release -p mooseoft --features guest-candidate --bin mooseoft managed_preview_and_stream
+          cargo test --locked --release -p mooseoft-desktop --features guest-candidate --bin mooseoft-desktop \
+            -- --test-threads=1 guest_share guest_exchange share_card_refresh_preserves
       - run: ./target/release/mooseoft --help
       - name: Verify terminal approval with redirected output
         if: runner.os != 'Windows'
@@ -80,12 +95,14 @@ jobs:
             grep -E '^test result: ok\. 1 passed; 0 failed;'
           "$RUNNER_TEMP/interop-env/bin/python" tests/signature_interop.py target/release/mooseoft
           "$RUNNER_TEMP/interop-env/bin/python" tests/write_v1.py target/release/mooseoft
-      - name: Check guest probes and inputs, replay guest v1 candidates and check a fresh exchange
+      - name: Exchange guest attachments across Desktop, CLI and the independent reader
         if: runner.os == 'Linux'
+        timeout-minutes: 12
         run: |
-          "$RUNNER_TEMP/interop-env/bin/python" -B tests/guest/test_device.py
-          "$RUNNER_TEMP/interop-env/bin/python" -B tests/guest/test_inputs.py
-          "$RUNNER_TEMP/interop-env/bin/python" -B tests/guest/test_vectors.py target/release/mooseoft
+          export PATH="$RUNNER_TEMP/interop-env/bin:$PATH"
+          python3 -B infra/reader/test_build.py
+          python3 -B tests/guest/test_device.py
+          tests/guest/exchange.sh --native-only
       - name: Report Linux workspace coverage
         if: runner.os == 'Linux'
         run: |
@@ -137,5 +154,7 @@ jobs:
       - *checkout
       - *restore-cargo
       - run: bash tests/check-macos-workspace.sh
+      - *guest-fixtures
+      - *guest-clients
       - *clean-cargo
       - *save-cargo

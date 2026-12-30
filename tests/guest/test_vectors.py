@@ -51,8 +51,8 @@ def check_mutations(index):
 
 
 def check_legacy(binary, directory):
-    # The current signed-v1 CLI must reject guest bytes even with the correct
-    # paper and a .moose extension. Replace with an exchange when native support lands.
+    # Test the signed-only build or a pre-guest release with the correct
+    # paper credential and a misleading .moose extension.
     source = directory / "renamed.moose"
     source.write_bytes((CORPUS / "retained-sender.mguest").read_bytes())
     words = json.loads((ROOT / "testdata/identity/recovery-v1.json").read_bytes())["mnemonic"]
@@ -72,6 +72,11 @@ def check_legacy(binary, directory):
 def check(binary):
     index = (CORPUS / "vectors.json").read_bytes()
     assert sha256(index).hexdigest() == INDEX_SHA256, "guest-v1 candidate index changed"
+    for module, digest in (
+        (reader, "6f3c323c6709028d0b34af65e9cec921d93fde38148f4dce999e0f5400fee1c2"),
+        (writer, "984c24c7125689ff32c4193f10103447c5db58b8ba5c9958e6e2e77dbc6f180d"),
+    ):
+        assert sha256(Path(module.__file__).read_bytes()).hexdigest() == digest, module.__name__
     expected = json.loads(index)
     streaming_aead.register()
     with tempfile.TemporaryDirectory() as tmp:

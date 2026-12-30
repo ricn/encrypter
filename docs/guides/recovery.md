@@ -25,6 +25,18 @@ mooseoft decrypt parcel.moose --recovery --review --out recovered.pdf
 
 For a collection, use `--out-dir "Recovered folder"`. This one-time plaintext export can also work when the matching local profile uses an unsupported credential store. A protected copy for a replacement device requires a working profile.
 
+## Recover a guest attachment in a local test
+
+The [guest candidate](../guest-release.md) allows a sender who selected **Include me** and any required company custodian to recover the contents. Each native export requires a fresh review and a new destination. Use the included device or its matching paper backup in the [test clients](../../infra/reader/README.md). In Desktop choose **Decrypt**, then **This device** or **Recovery words**. In the CLI, omit `--recovery` to use the included device.
+
+```sh
+target/guest-test/mooseoft --home "$trial/home" decrypt "$trial/attachment.mguest" --recovery --review --out "$trial/recovered.txt"
+```
+
+Check the signing name, review any warnings and save to a new private path. A replacement device has a different daily key. Use the original paper for these attachments. The replacement-device rewrap procedure below applies only to ordinary signed archives.
+
+Recovery gives you the contents. It cannot retrieve a guest key or revoke a pair. With no included identity, you need both the attachment and its guest key or a fresh copy from the sender. Never enter recovery words in the browser.
+
 ## Restore daily access on a new computer
 
 A replacement has the same identity fingerprint and a new device key. If **This device** cannot open an older archive, keep the original. If the sender included your identity, try [Recovery words](#open-an-archive-with-just-the-paper) for a one-time read or recover an encrypted copy for daily use. If you already restored your identity, start at step 2.

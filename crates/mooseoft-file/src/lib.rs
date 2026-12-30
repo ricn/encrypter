@@ -2,6 +2,8 @@
 mod collection;
 mod envelope;
 pub use envelope::*;
+#[cfg(feature = "guest-candidate")]
+pub mod guest;
 mod package;
 mod selection;
 pub use collection::{CollectionEntry, CollectionIndex};

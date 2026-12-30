@@ -12,8 +12,8 @@ ORIGIN = "https://probe.invalid"
 
 
 @contextmanager
-def browser(assets=None):
-    name = sys.argv[1]
+def browser(assets=None, *, name=None, local_https=False, tab_zoom=False, fake_video=None):
+    name = name or sys.argv[1]
     files = {"/": ("text/html", b'<input type="file">'), **(assets or {})}
 
     def respond(route):
@@ -29,6 +29,26 @@ def browser(assets=None):
         root = Path(tmp).resolve()
         chromium = name in ("chrome", "msedge", "chromium")
         engine = pw.chromium if chromium else getattr(pw, name)
+        channel = name if name in ("chrome", "msedge") else None
+        args = []
+        if fake_video is not None:
+            if not chromium or tab_zoom or not fake_video.is_file():
+                raise ValueError("A local virtual camera fixture requires Chromium")
+            args = ["--use-fake-device-for-media-stream",
+                    f"--use-file-for-fake-video-capture={fake_video.resolve()}"]
+        if tab_zoom:
+            if name != "chromium":
+                raise ValueError("Tab zoom requires Playwright's full Chromium build")
+            # Only the explicit zoom test uses a temporary extension. It has
+            # no host permissions or content scripts. The reader is unchanged.
+            channel = "chromium"
+            extension = root / "zoom"
+            extension.mkdir()
+            (extension / "manifest.json").write_text(
+                '{"name":"Test zoom","version":"1","manifest_version":3,'
+                '"background":{"service_worker":"worker.js"}}')
+            (extension / "worker.js").write_text("chrome.runtime.onInstalled.addListener(() => {});")
+            args = [f"--disable-extensions-except={extension}", f"--load-extension={extension}"]
         env = None
         if name == "firefox" and sys.platform == "darwin":
             # Firefox looks up shared app data outside -profile on macOS.
@@ -39,7 +59,10 @@ def browser(assets=None):
             env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home)}
         context = engine.launch_persistent_context(
             root / "profile",
-            channel=name if name in ("chrome", "msedge") else None,
+            channel=channel,
+            args=args,
+            executable_path=os.environ.get("MOOSEOFT_TEST_EDGE") if name == "msedge" else None,
+            ignore_https_errors=local_https,
             env=env,
             downloads_path=root / "downloads",
             accept_downloads=True,

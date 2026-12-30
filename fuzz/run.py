@@ -8,7 +8,7 @@ import resource
 import subprocess
 import tempfile
 
-FORMATS = ("envelope", "package", "collection", "contact", "policy", "profile")
+FORMATS = ("envelope", "guest", "package", "collection", "contact", "policy", "profile")
 # A header change, truncation, removal and insertion in the fixture edit language.
 SEEDS = (b"\x00\x00\x01\x00", b"\xff\xff\x00\x01", b"\x08\x00\x00\x02", b"\x01\x00\x00\x03")
 

@@ -188,3 +188,37 @@ pub fn bytes(n: u64) -> String {
     }
     unreachable!()
 }
+
+pub(crate) fn qr_symbol(symbol: qr_code::QrCode, id: &'static str) -> Div {
+    // Leave the standard four-module quiet zone on every side.
+    let width = symbol.width();
+    let unit = px(6.);
+    h_flex().justify_center().child(
+        div()
+            .flex_none()
+            .size(unit * (width + 8) as f32)
+            .bg(white())
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, (), w, _| {
+                        for y in 0..width {
+                            for x in 0..width {
+                                if symbol[(x, y)] == qr_code::Color::Dark {
+                                    let origin = bounds.origin
+                                        + point(unit * (x + 4) as f32, unit * (y + 4) as f32);
+                                    w.paint_quad(fill(
+                                        Bounds::new(origin, size(unit, unit)),
+                                        black(),
+                                    ));
+                                }
+                            }
+                        }
+                    },
+                )
+                .size_full(),
+            )
+            .id(id)
+            .test_support(),
+    )
+}

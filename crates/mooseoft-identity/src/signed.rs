@@ -82,6 +82,38 @@ impl Signed {
         Ok(kind)
     }
 
+    /// Bound candidate arrays and strings before Serde visits them. The typed
+    /// decoder and canonical round trip still enforce exact types and lengths.
+    #[cfg(feature = "guest-candidate")]
+    pub fn check_guest_shape(&self, membership: bool) -> Result<()> {
+        fn item(input: &mut &[u8], widths: &[usize], max_bytes: usize) -> Result<()> {
+            let mut reader = Decoder::from(*input);
+            let header = reader.pull().map_err(|_| anyhow::anyhow!("invalid CBOR"))?;
+            *input = &input[reader.offset()..];
+            match header {
+                Header::Array(Some(n)) if widths.first().is_some_and(|&limit| n <= limit) => {
+                    for _ in 0..n {
+                        item(input, &widths[1..], max_bytes)?;
+                    }
+                }
+                Header::Text(Some(n @ 1..=255)) | Header::Bytes(Some(n)) if n <= max_bytes => {
+                    *input = input.get(n..).context("truncated CBOR string")?;
+                }
+                Header::Positive(_) => {}
+                _ => anyhow::bail!("unsupported guest record shape"),
+            }
+            Ok(())
+        }
+        let mut bytes = self.0.payload.as_deref().expect("attached payload");
+        if membership {
+            item(&mut bytes, &[4, 6], 2592)?;
+        } else {
+            item(&mut bytes, &[10, 3, 5], 255)?;
+        }
+        ensure!(bytes.is_empty(), "trailing guest record data");
+        Ok(())
+    }
+
     pub fn payload_for<T: DeserializeOwned + Serialize>(&self, supported: &[&str]) -> Result<T> {
         let kind = self.record_type()?;
         ensure!(

@@ -7,13 +7,12 @@ use gpui_component::{ActiveTheme, scroll::ScrollableElement};
 use gpui_component::{IconName, h_flex, spinner::Spinner, v_flex};
 use std::path::PathBuf;
 
-pub(crate) fn notification(
-    id: impl Into<ElementId>,
-    message: &str,
-    icon: IconName,
-    color: u32,
-    background: u32,
-) -> Div {
+pub(crate) fn notification(id: impl Into<ElementId>, message: &str, role: Role) -> Div {
+    let (icon, color, background) = if role == Role::Alert {
+        (IconName::TriangleAlert, RED, 0xffeee8)
+    } else {
+        (IconName::Info, GREEN, 0xedf5ed)
+    };
     h_flex()
         .gap_2()
         .p_3()
@@ -26,6 +25,8 @@ pub(crate) fn notification(
                 .flex_1()
                 .text_color(rgb(color))
                 .id(id)
+                .role(role)
+                .aria_label(message.to_owned())
                 .test_support(),
         )
 }
@@ -185,15 +186,27 @@ impl Desktop {
                         .on_click(cx.listener(|v, _, w, cx| v.start_recovery_test(w, cx))),
                 );
             }
-            footer = footer.child(
-                button("reveal", "Show in folder")
-                    .icon(IconName::FolderOpen)
-                    .on_click(move |_, _, cx| cx.reveal_path(&path)),
-            );
+            let reveal = button("reveal", "Show in folder")
+                .icon(IconName::FolderOpen)
+                .on_click(move |_, _, cx| cx.reveal_path(&path));
+            #[cfg(feature = "guest-candidate")]
+            if r.guest.is_some() {
+                outcome = outcome.child(reveal.focus_target(&self.guest_focus.attachment));
+            } else {
+                footer = footer.child(reveal);
+            }
+            #[cfg(not(feature = "guest-candidate"))]
+            {
+                footer = footer.child(reveal);
+            }
         } else {
             outcome = outcome.child(note("Output written to standard output."));
         }
-        sheet()
+        #[cfg(feature = "guest-candidate")]
+        if let Some(guest) = &r.guest {
+            outcome = outcome.child(guest.controls(cx));
+        }
+        let card = sheet()
             .child(
                 h_flex()
                     .gap_3()
@@ -208,8 +221,12 @@ impl Desktop {
                             .min_w_0(),
                     ),
             )
-            .child(outcome)
-            .child(footer.child(self.nav_button("done", "Done", Screen::Home, cx).primary()))
+            .child(outcome);
+        #[cfg(feature = "guest-candidate")]
+        if r.guest.is_some() {
+            return card;
+        }
+        card.child(footer.child(self.nav_button("done", "Done", Screen::Home, cx).primary()))
     }
     pub(crate) fn drop_paths(&mut self, paths: &[PathBuf], w: &mut Window, cx: &mut Context<Self>) {
         if self.busy.is_some() || !matches!(self.screen, Screen::Home | Screen::File(_)) {
@@ -219,14 +236,24 @@ impl Desktop {
             return;
         }
         if self.screen == Screen::Home {
-            let open = matches!(paths, [p] if p.is_file() && p.extension().is_some_and(|s| s.eq_ignore_ascii_case("moose")));
+            let open = matches!(paths, [p] if p.is_file() && p.extension().is_some_and(|s| {
+                s.eq_ignore_ascii_case("moose")
+                    || (cfg!(feature = "guest-candidate") && s.eq_ignore_ascii_case("mguest"))
+            }));
             self.navigate(
                 Screen::File(if open { Mode::Open } else { Mode::Protect }),
                 w,
                 cx,
             );
         }
-        if matches!(self.mode, Mode::Protect | Mode::Share) {
+        if self.draft.guest_share() {
+            if let [file] = paths {
+                self.selected_file(file.clone(), cx);
+            } else {
+                self.error = Some("Choose one file for a guest attachment.".into());
+                cx.notify();
+            }
+        } else if matches!(self.mode, Mode::Protect | Mode::Share) {
             let mut selected = self.draft.paths.clone();
             let mut seen: std::collections::HashSet<_> = self.draft.paths.iter().collect();
             for path in paths {
@@ -303,36 +330,21 @@ impl Render for Desktop {
             .when(compact, |p| p.p_4())
             .gap_3();
         if self.management.managed {
-            let (icon, color, background) = if self.management.ready {
-                (IconName::Info, GREEN, 0xedf5ed)
-            } else {
-                (IconName::TriangleAlert, RED, 0xffeee8)
-            };
             page = page.child(notification(
                 "managed-installation",
                 &self.management.summary(),
-                icon,
-                color,
-                background,
+                if self.management.ready {
+                    Role::Status
+                } else {
+                    Role::Alert
+                },
             ));
         }
         for (i, error) in self.profile_error.iter().chain(&self.error).enumerate() {
-            page = page.child(notification(
-                ("error-text", i),
-                error,
-                IconName::TriangleAlert,
-                RED,
-                0xffeee8,
-            ));
+            page = page.child(notification(("error-text", i), error, Role::Alert));
         }
         if let Some(message) = &self.info {
-            page = page.child(notification(
-                "info-text",
-                message,
-                IconName::Info,
-                GREEN,
-                0xedf5ed,
-            ));
+            page = page.child(notification("info-text", message, Role::Status));
         }
         let shell = h_flex()
             .track_focus(&self.focus)
@@ -369,19 +381,23 @@ impl Render for Desktop {
             )
             .child(self.sidebar(compact, cx));
         let page = page.child(content);
-        let scrollable = if matches!(
-            self.screen,
-            Screen::Identity
-                | Screen::Exposed
-                | Screen::ExportCard
-                | Screen::Verify
-                | Screen::RetireContact
-                | Screen::Backup
-                | Screen::Confirm
-                | Screen::CompanyPolicy
-                | Screen::IssuePolicy
-                | Screen::File(Mode::Open | Mode::Archive)
-        ) {
+        let guest_page = cfg!(feature = "guest-candidate")
+            && (matches!(self.screen, Screen::File(Mode::Protect | Mode::Share))
+                || self.draft.guest_share());
+        let scrollable = if guest_page
+            || matches!(
+                self.screen,
+                Screen::Identity
+                    | Screen::Exposed
+                    | Screen::ExportCard
+                    | Screen::Verify
+                    | Screen::RetireContact
+                    | Screen::Backup
+                    | Screen::Confirm
+                    | Screen::CompanyPolicy
+                    | Screen::IssuePolicy
+                    | Screen::File(Mode::Open | Mode::Archive)
+            ) {
             self.page_with_focus_scroll(page, w, cx).into_any_element()
         } else {
             div()
@@ -397,6 +413,17 @@ impl Render for Desktop {
                 .min_h_0()
                 .child(scrollable),
         );
+        // A guest receipt has two delivery steps and can be taller than the window.
+        #[cfg(feature = "guest-candidate")]
+        let document = document.when(self.busy.is_none() && self.has_guest_receipt(), |d| {
+            d.child(
+                sheet_footer().flex_none().child(
+                    self.nav_button("done", "Done", Screen::Home, cx)
+                        .primary()
+                        .focus_target(&self.guest_focus.done),
+                ),
+            )
+        });
         let workspace = shell.child(document.when(
             self.busy.is_none()
                 && matches!(self.screen, Screen::File(_))
@@ -466,7 +493,9 @@ impl Desktop {
                 return;
             };
             let viewport = handle.bounds();
-            let dy = if target.top() < viewport.top() {
+            // Anchor the controlling button when its revealed content (e.g.
+            // a QR or large text) cannot fit together with it.
+            let dy = if target.top() < viewport.top() || target.size.height > viewport.size.height {
                 viewport.top() - target.top()
             } else if target.bottom() > viewport.bottom() {
                 viewport.bottom() - target.bottom()

@@ -8,13 +8,7 @@ use mooseoft_app::{self as core, CompanyPolicy, CompanyRecoveryDevice, Recovery}
 use std::{fs::File, io::Write, path::PathBuf};
 
 fn recovery_warning(message: &str) -> Div {
-    crate::views::notification(
-        "recovery-device-warning",
-        message,
-        IconName::TriangleAlert,
-        RED,
-        0xffeee8,
-    )
+    crate::views::notification("recovery-device-warning", message, Role::Alert)
 }
 
 impl Desktop {

@@ -75,7 +75,7 @@ impl FileOperation {
 
 /// Check the peak additional space before starting work with a known input size.
 /// Callers pass only the new allocation when a checked copy is already staged.
-fn check_file_space(temporary: u64, output: Option<(&Path, u64)>) -> Result<()> {
+pub(crate) fn check_file_space(temporary: u64, output: Option<(&Path, u64)>) -> Result<()> {
     let stage = (temporary > 0)
         .then(|| directory_volume(&std::env::temp_dir()))
         .transpose()

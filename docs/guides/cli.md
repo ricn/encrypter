@@ -60,6 +60,21 @@ Alice sends `shared.moose` to Bob. He imports and verifies Alice’s card the sa
 mooseoft decrypt shared.moose --out received.pdf
 ```
 
+## Try guest encryption locally
+
+Only the [test CLI](../../infra/reader/README.md) accepts `--guest`. The [release decision](../guest-release.md) keeps it out of ordinary builds. With a disposable vault and synthetic file from the test guide, preview the audience first.
+
+```sh
+target/guest-test/mooseoft --home "$trial/home" encrypt --guest "$trial/note.txt" --preview
+target/guest-test/mooseoft --home "$trial/home" encrypt --guest "$trial/note.txt" --out "$trial/attachment.mguest"
+```
+
+Use one regular file up to 4 MiB, no `--to`, and a new output path. Guest creation excludes pipes, folders, links and executable inputs. Add `--no-sender-copy` to both commands to omit your own recovery access. A required company recipient still has access. A preview prints no key.
+
+Use a private, unrecorded controlling terminal. Confirm creation, then confirm separately to show the key. Redirecting standard output or errors cannot capture it. A skipped reveal or interruption can leave an attachment without a usable key. If a sync error reports publication, check the destination. Preserve the original and make a fresh pair at a new path when needed.
+
+Send the attachment and the key through separate trusted channels. The short reference only matches messages. Anyone with both parts can reopen or forward them, even after you create another pair. See the [guest reader guide](guest-reader.md).
+
 ## Open a folder or selection
 
 One regular file uses `--out`, even if the input file was itself a tar archive. Encrypting one folder or several paths makes a collection. Use `--out-dir` to open it in a new directory.
