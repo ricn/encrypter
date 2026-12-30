@@ -12,6 +12,42 @@ import verify
 
 
 class DeviceTest(unittest.TestCase):
+    def test_interruption_requires_the_browser_under_our_own_driver(self):
+        from test_destinations import check_process
+
+        rows = b"10 1\n11 10\n12 11\n13 12\n21 1\n22 21\n"
+        check_process(rows, 10, 12)
+        for pid in (1, 10, 11, 13, 22, 99):
+            with self.assertRaises(ValueError):
+                check_process(rows, 10, pid)
+
+    def test_download_inspection_rejects_non_prefix_partial_bytes(self):
+        from test_destinations import inspect_downloads
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            (path / "sample.bin").write_bytes(b"occupied")
+            partial = path / "sample.bin.crdownload"
+            partial.write_bytes(bytes(range(37)))
+            self.assertEqual(inspect_downloads(path), ("preserved", [37]))
+            partial.write_bytes(bytes(range(36)) + b"\0")
+            with self.assertRaises(AssertionError):
+                inspect_downloads(path)
+
+    def test_space_probe_refuses_an_ordinary_directory_or_large_filesystem(self):
+        from limited_volume import low_space
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            for mounted, capacity in ((False, 8), (True, 33)):
+                with patch.object(Path, "is_mount", return_value=mounted), \
+                        patch("limited_volume.disk_usage") as usage:
+                    usage.return_value.total = capacity << 20
+                    usage.return_value.free = capacity << 20
+                    with self.assertRaises(ValueError), low_space(path):
+                        self.fail("unexpected disk allocation")
+                    self.assertFalse(list(path.iterdir()))
+
     def test_safari_refuses_any_target_outside_the_booted_ios_simulators(self):
         booted = b'{"devices":{"runtime.iOS-27-0":[{"udid":"sim"}],"runtime.tvOS-27-0":[{"udid":"tv"}]}}'
         with patch("simulator.subprocess.check_output", return_value=booted) as listing, \

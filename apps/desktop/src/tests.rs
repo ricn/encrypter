@@ -5026,6 +5026,58 @@ fn guest_share_preserves_selection_and_dismisses_the_secret(cx: &mut TestAppCont
     assert_eq!(fs::read(&saved).unwrap(), b"selected");
 }
 
+#[cfg(all(unix, feature = "guest-candidate"))]
+#[gpui::test]
+#[ignore = "run tests/guest/test_space.py with an isolated small volume"]
+fn guest_publication_on_a_small_volume(cx: &mut TestAppContext) {
+    let destination = std::env::var_os("MOOSEOFT_TEST_GUEST_DISK").unwrap();
+    let small = tempfile::tempdir_in(destination).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("note.txt");
+    fs::write(&input, b"synthetic note").unwrap();
+    let owner = Recovery::derive(&core::new_phrase().unwrap()).unwrap();
+    Profile::create(dir.path(), "Sender", &owner, Some("test vault".into())).unwrap();
+    let (view, cx) = desk(
+        cx,
+        Launch {
+            home: Some(dir.path().into()),
+            identity: None,
+            file: None,
+            stdout: false,
+        },
+    );
+    cx.update(|w, cx| {
+        view.update(cx, |v, cx| {
+            v.navigate(Screen::File(Mode::Share), w, cx);
+            v.set_inputs(vec![input.clone()], w, cx);
+        })
+    });
+    cx.run_until_parked();
+    click(cx, "guest-copy");
+    set_field(&view, cx, "pass", "test vault");
+    click(cx, "run-file");
+    save_to(cx, &small.path().join("attachment.mguest"));
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        let error = v.error.as_deref().unwrap();
+        assert!(error.contains("Not enough space") && !error.contains("MG1-"));
+        assert!(v.receipt.is_none() && v.draft.guest && v.draft.file.is_some());
+    });
+    assert!(element_bounds(cx, "guest-reveal").is_none());
+    assert_eq!(fs::read_dir(small.path()).unwrap().count(), 0);
+    assert_eq!(fs::read(&input).unwrap(), b"synthetic note");
+
+    // Retry the same draft on a drive with room for both copies.
+    let retry = dir.path().join("retry.mguest");
+    set_field(&view, cx, "pass", "test vault");
+    click(cx, "run-file");
+    save_to(cx, &retry);
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.error.is_none() && v.has_guest_receipt() && retry.is_file());
+    });
+}
+
 #[cfg(feature = "guest-candidate")]
 #[gpui::test]
 fn guest_share_rechecks_enrollment_after_the_picker_and_refuses_stdout(cx: &mut TestAppContext) {
@@ -5132,24 +5184,24 @@ fn guest_share_requires_managed_recovery_without_sender_access(cx: &mut TestAppC
         issuer.sign_company_policy(&vault.card, 1).unwrap(),
     )
     .unwrap();
-    fs::write(
-        kit.join("company.contact"),
-        vault
+    let renew = |sequence| {
+        let contact = vault
             .introduction(&vault.unlock(vault_pass()).unwrap())
-            .unwrap(),
-    )
-    .unwrap();
-    let renewal = signer
-        .issue_renewal(
-            &signer.unlock(pass()).unwrap(),
-            &kit,
-            &pins,
-            vault.card.head(),
-            1,
-        )
-        .unwrap();
-    fs::write(kit.join("company.renewal"), renewal).unwrap();
-    core::provision::install(&kit, pins, vault.card.head(), 1, 1).unwrap();
+            .unwrap();
+        fs::write(kit.join("company.contact"), contact).unwrap();
+        let renewal = signer
+            .issue_renewal(
+                &signer.unlock(pass()).unwrap(),
+                &kit,
+                &pins,
+                vault.card.head(),
+                sequence,
+            )
+            .unwrap();
+        fs::write(kit.join("company.renewal"), renewal).unwrap();
+    };
+    renew(1);
+    core::provision::install(&kit, pins.clone(), vault.card.head(), 1, 1).unwrap();
 
     let home = root.join("employee");
     let sender = fixture_profile(&home, "Sender");
@@ -5194,6 +5246,34 @@ fn guest_share_requires_managed_recovery_without_sender_access(cx: &mut TestAppC
     click(cx, "run-file");
     cx.simulate_prompt_answer("Continue to save");
     cx.run_until_parked();
+    // The approval expires with the save picker open. No key or bytes may escape.
+    let day = |days: u64| core::test_support::at_time(1_800_000_001 + days * 86_400);
+    let _expired = day(31);
+    save_to(cx, &out);
+    assert!(!out.exists() && element_bounds(cx, "guest-reveal").is_none());
+    cx.update(|_, cx| {
+        let v = view.read(cx);
+        assert!(v.error.is_some() && v.receipt.is_none() && v.draft.guest);
+    });
+
+    renew(2);
+    core::provision::update(&kit, None).unwrap();
+    cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.refresh();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    set_field(&view, cx, "pass", "synthetic");
+    click(cx, "run-file");
+    cx.simulate_prompt_answer("Continue to save");
+    cx.run_until_parked();
+    // Renewal during this picker extends only the reviewed device's deadline.
+    let _renewed = day(55);
+    renew(3);
+    core::provision::update(&kit, None).unwrap();
+    let _past_original_deadline = day(62);
     save_to(cx, &out);
     let bytes = fs::read(&out).unwrap();
     cx.update(|_, cx| {

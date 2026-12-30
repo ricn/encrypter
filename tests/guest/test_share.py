@@ -115,6 +115,37 @@ def check_custodian(binary, folder, share, source):
     assert daily.read_bytes() == restored.read_bytes() == source.read_bytes()
 
 
+def interrupted_handoff(cli, source, folder):
+    """Stop the disposable process on either side of publication, before key reveal."""
+    class StopAtPrompt(Exception):
+        pass
+
+    target = folder / "interrupted.mguest"
+    command = cli + ["encrypt", source, "--guest", "--out", target]
+    for published in (False, True):
+        def stop(prompt):
+            assert b"MG1-" not in prompt and target.exists() == published
+            assert (b"Public reference" in prompt) == published
+            # run_prompted kills and reaps its child if a reply callback exits.
+            raise StopAtPrompt
+
+        replies = [(COMMIT, b"yes")]
+        replies.extend([VAULT, (REVEAL, stop)] if published else [(VAULT[0], stop)])
+        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+            try:
+                run_prompted(command, replies, stdout=stdout, stderr=stderr, private=True)
+            except StopAtPrompt:
+                pass
+            else:
+                raise AssertionError("missed the interruption point")
+            stderr.seek(0)
+            assert not stdout.tell() and b"MG1-" not in stderr.read()
+        assert target.exists() == published
+    recovered = folder / "interrupted-retained"
+    run_prompted(cli + ["decrypt", target, "--out", recovered], [VAULT], private=True)
+    assert recovered.read_bytes() == source.read_bytes()
+
+
 def check(binary, folder):
     cli = enroll(binary, folder)
     source = folder / "sample.txt"
@@ -136,6 +167,7 @@ def check(binary, folder):
     create(cli, source, out, cancel=True)
     create(cli, source, folder / "collision", collision=True)
     create(cli, source, folder / "unrevealed", reveal=False)
+    interrupted_handoff(cli, source, folder)
     first = create(cli, source, out)
     second = create(cli, source, folder / "no-copy", extra=["--no-sender-copy"])
     assert first != second
