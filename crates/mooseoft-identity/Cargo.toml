@@ -10,7 +10,7 @@ publish.workspace = true
 test-support = []
 
 [dependencies]
-hpke = { version = "=0.15.2", default-features = false, features = ["aes", "alloc", "mlkem", "nistp"] }
+hpke = { version = "=0.15.3", default-features = false, features = ["aes", "alloc", "mlkem", "nistp"] }
 anyhow.workspace = true
 bip39.workspace = true
 ciborium.workspace = true
