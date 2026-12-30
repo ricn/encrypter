@@ -41,7 +41,7 @@ The selected route is a local download on all targets. The probe checks syntheti
 | Desktop Edge | 159.0.4402.72 delivered both files offline. Naming, races, low storage, interruption and forced paths tested. | Interactive prompts and user cancellation |
 | Desktop Firefox | Playwright Firefox 146.0.1 and 162.0.1 delivered both files offline. Retail 162.0.2 delivered both with the server stopped. Naming, races, low storage and interruption tested. | Interactive prompts and user cancellation |
 | Desktop Safari | [Safari 27.0.1 in Private Browsing](#desktop-safari-downloads) delivered both files with the server stopped. Permission cancellation, retry and naming conflicts tested. | Disconnected network, low storage and mid-write interruption |
-| iOS Safari | Physical iPhone Air verified v1 files. No completed download observation. | Offline downloads, prompts and Files workflow |
+| iOS Safari | [Both samples downloaded offline](#iphone-safari-downloads). Safari asked for confirmation and renamed the second file. Both SHA-256 values matched. | Cancellation, concurrent writes, low storage and interruption |
 | Android Chrome | API review only | Physical device run |
 
 To complete #172, repeat ordinary downloads in clean profiles with disposable data, offline after startup. Record the browser, OS, settings, user gestures and any extra steps. Test empty and maximum files, an occupied name, concurrent writers, user cancellation, low storage and interruptions. Independently compare completed bytes, inspect existing files and record leftovers. Separate those observations from page-visible results. Repeat with the integrated reader in [#187](https://github.com/ricn/encrypter/issues/187), including denial before handoff, retry, network and storage checks. No target is release-qualified by this probe alone.
@@ -53,7 +53,14 @@ For the hosted test, see the [synthetic deployment and rollback guide](../infra/
 1. Use a disposable OS account or device with an empty download folder. Copy just [download.html](../tests/guest/download.html) to an isolated local test origin. Use HTTPS or loopback. The page has no external assets, file input or key field.
 2. Select **Check browser**. It starts a local Blob worker and validates an empty WebAssembly module. Only after the ready message, disconnect the network. The production reader must separately demonstrate that all its assets and the real verification worker are ready.
 3. Select **Prepare empty file**. No download should start. Select **Download decrypted file** twice. Only one request should appear. Repeat with **Prepare 4 MiB file**. Both suggest `probe.bin`, so record any conflict handling before inspecting both files.
-4. Compare the bytes outside the page. The first file should be empty. The second contains bytes 0 through 255 repeated 16,384 times. Its SHA-256 is `2b07811057df887086f06a67edc6ebf911de8b6741156e7a2eb1416a4b8b1b2e`. Record the page message separately from the browser's result.
+4. Compare both saved files with the expected bytes or SHA-256 hashes below. Record the page message separately from the browser's result.
+
+The hosted and local tests use the same [sample bytes](../infra/open/sample.wat). The 4 MiB file contains bytes 0 through 255 repeated 16,384 times.
+
+| Sample | Expected bytes | Expected SHA-256 |
+| --- | ---: | --- |
+| Empty file | 0 | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| 4 MiB file | 4,194,304 | `2b07811057df887086f06a67edc6ebf911de8b6741156e7a2eb1416a4b8b1b2e` |
 
 In Chrome 159, Edge 159, Firefox 146 and WebKit 26, removing either Worker or Blob support prevented preparation. Replacing a prepared action invalidated the old button even if code retained it. Playwright WebKit's offline setting also blocked startup of a new Blob worker. For the download runs the worker check finished before switching offline. The earlier Playwright Firefox 162 run omitted this startup and retained-button check.
 
@@ -92,6 +99,14 @@ On 30 December 2026, Safari 27.0.1 (22625.1.29.11.28) ran in a private window on
 | Create an 11-byte file exclusively under a fresh suggested name while the [worker test](#desktop-safari-verification) permission prompt is open, then allow | The competing file retained its ID and bytes. Safari again added `-2` and delivered the exact 4 MiB marker. The page confirmed URL revocation. |
 
 There was no additional save or replacement dialog and no observed preview or auto-open. The competing write took place during the permission prompt, before Safari started writing. Its outcome cannot guarantee collision safety during a write. Low storage and forced interruption still need a disposable environment.
+
+#### iPhone Safari downloads
+
+On 30 December 2026, a tester loaded [open.mooseoft.com](https://open.mooseoft.com/) in Safari on a physical iPhone and downloaded the empty and 4 MiB samples offline. The page suggested the same `.bin` filename for both. Safari asked for confirmation and renamed the second file. The tester found both downloads in the Files app and confirmed that their SHA-256 hashes matched the [expected values](#try-the-download-on-a-device).
+
+To repeat the [hosted trial](../infra/open/README.md#try-it), wait for **Ready for offline use**, disconnect and keep the tab open. Tap **Download** once for each sample. In Shortcuts, run **Select File → Generate Hash (SHA256) → Copy to Clipboard** separately on each saved file and compare the full hashes.
+
+The device model, iOS and Safari versions and download location were unconfirmed for this run. The result covers synthetic downloads only. The [signed v1 verifier trial](#physical-iphone-air) ran separately. Guest authorization and download of the reviewed plaintext still need an [integrated test](https://github.com/ricn/encrypter/issues/187).
 
 #### Forced destination checks
 
@@ -174,7 +189,7 @@ The [repeatable offline check](#verify-after-stopping-the-server) covers verific
 
 #### Physical iPhone Air
 
-On 30 December 2026, Safari 27.2 on an iPhone Air running iOS 27.2.1 passed all 16 cases in a complete foreground run. The first attempt ended in an unclassified failure. The repeat recorded one numeric result per case. It rejected the collection, four corruptions and both size violations. Cancellation returned within timer precision, no result arrived in the next 500 ms and a fresh worker verified the public fixture. These observations cover signed v1. They establish neither guest authorization nor download success.
+On 30 December 2026, Safari 27.2 on an iPhone Air running iOS 27.2.1 passed all 16 cases in a complete foreground run. The first attempt ended in an unclassified failure. The repeat recorded one numeric result per case. It rejected the collection, four corruptions and both size violations. Cancellation returned within timer precision, no result arrived in the next 500 ms and a fresh worker verified the public fixture. This run covered signed v1 verification. The [iPhone Safari download trial](#iphone-safari-downloads) used separate synthetic files.
 
 | First worker startup | Empty | 4 KiB | 65,537 B | 1 MiB | 4 MiB | 16 MiB stress |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

@@ -409,9 +409,17 @@ version = "0.13.0"
 criteria = "safe-to-run"
 
 [[exemptions.hpke]]
-version = "0.15.2"
+version = "0.15.3"
 criteria = "safe-to-run"
-notes = "Pre-existing at 2790bf6, review entropy, secret handling and provider boundaries before renewal."
+notes = """
+reviewer = "ricn"
+reason = "Take the upstream export-only setup fix in 0.15.3. The approved peer audits do not cover this release."
+mitigation = "Keep the exact version pin, draft-04 receiver vector, independent v1 exchange and refusal tests. Recheck peer coverage before expiry and remove the exemption when covered."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "Compared verified 0.15.2 and 0.15.3 archives. Traced recipient.rs through single_shot.rs and aead.rs. Mooseoft uses AES-256-GCM and HKDF-SHA384. The Linux draft vector and Python exchange, Windows workspace and format jobs passed on 2d8d277. Other modes and primitive internals remain outside this review."
+"""
 
 [[exemptions.hybrid-array]]
 version = "0.4.15"
@@ -500,9 +508,17 @@ criteria = "safe-to-run"
 notes = "Pre-existing at 2790bf6, review native access, credential lifetime and file permissions before renewal."
 
 [[exemptions.libc]]
-version = "0.2.191"
+version = "0.2.192"
 criteria = "safe-to-run"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
+notes = """
+reviewer = "ricn"
+reason = "Adopt the upstream platform binding fixes in 0.2.192. The approved peer audits stop short of this release."
+mitigation = "Keep the nonblocking file selection, terminal restoration and directory permission checks. Recheck peer coverage before expiry and remove the exemption when covered."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "Compared the verified 0.2.191 and 0.2.192 archives. The build.rs change adds qtee to check-cfg. Reviewed Unix, Apple and GNU bindings used by rpassword, file selection and state checks. Linux terminal approval, Linux and Windows workspace tests and format checks passed on 998109a. This review excludes other ABIs and indirect native callers."
+"""
 
 [[exemptions.libdbus-sys]]
 version = "0.2.7"
