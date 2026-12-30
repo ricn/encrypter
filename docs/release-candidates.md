@@ -58,7 +58,7 @@ For the Linux commands, work in the download directory and set `FILE` to the ver
 
 ## Create a draft from a version tag
 
-Pull requests changing the workflow, its scripts or the macOS bundler exercise both architectures on Linux and Windows. While [runner capacity is limited](https://github.com/ricn/encrypter/issues/143), only tagged builds exercise the Apple Silicon target. Pull requests keep all downloads on the runners. Ordinary branch pushes do not trigger packaging.
+Pull requests changing the workflow, its scripts or the macOS bundler audit all five targets, including Apple Silicon. Pull requests keep all downloads on the runners. Ordinary branch pushes do not trigger packaging.
 
 The workflow checks the Rust host against the expected target, then checks each extracted executable header before launching that client. Linux also checks glibc requirements and looks for a visible Desktop window on a private X display. On ARM64 Linux and Windows 11, the extracted Desktop encrypts synthetic input and the extracted CLI must restore the exact bytes with the same temporary profile. The test uses a private Secret Service session on Linux and the disposable runner account on Windows. A failed exchange blocks upload.
 
@@ -125,7 +125,7 @@ Use a fresh account in an ARM64 Linux session or a Windows 11 ARM64 VM. Verify b
 
 After publishing, check **Actions → Packaged recovery** for the release event. Match the tag, source commit, target and both SHA-256 digests in each job summary against the verified manifest. The workflow runs on a fresh account per target. The original profiles, input files and credential session are removed before the second phase. Only the test archives, their expected content digests and the old public device code pass between phases. The second phase uses the public test words and a new vault passphrase or a fresh native store.
 
-For a repeatable comparison, **Run workflow** replays the v0.1.6 baseline on x86-64 and ARM64 Linux and Windows. Select **Include Apple Silicon** to replay the Mac check as well. Pull requests changing the drill or the recovery guides run the four Linux and Windows jobs. Publication runs cover all five targets, including macOS. The [security policy](../SECURITY.md#release-recovery-evidence) lists the client coverage on each system.
+For a repeatable comparison, **Run workflow** replays the v0.1.6 baseline on all five targets. Pull requests changing the drill or the recovery guides run the same checks. Publication runs test the newly published release. The [security policy](../SECURITY.md#release-recovery-evidence) lists the client coverage on each system.
 
 Use the [paper recovery guide](guides/recovery.md) and [company recovery guide](guides/company-recovery.md) to reproduce a failure with a fresh test account and synthetic files. Never copy a personal profile or use real recovery words. Keep only the public build details, pass or fail and a description of the affected step. Discard the account and rerun the failing case after a fix.
 
