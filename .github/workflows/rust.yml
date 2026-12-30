@@ -47,7 +47,7 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks
       - name: Install Linux coverage tool
         if: runner.os == 'Linux'
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-llvm-cov@0.9.4
           fallback: none
@@ -137,10 +137,8 @@ jobs:
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
           path: *cargo-paths
 
-  # Keep the required check visible as skipped on PRs until runner capacity recovers (#143).
   macos:
     name: workspace (macos-latest)
-    if: vars.MOOSEOFT_MACOS_CI == 'true'
     runs-on: macos-latest
     steps:
       - *checkout

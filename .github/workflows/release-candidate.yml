@@ -42,13 +42,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Reserve Apple Silicon runners for tagged builds (#143).
           - &linux-x64
             os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
           - &linux-arm64
             os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
           - &windows-x64
             os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -110,7 +111,7 @@ jobs:
       - name: Require a matching version tag on a commit from main
         run: python3 -B tests/release_tag.py check
 
-  # Keep the first Mac we acquire through the installer audit (#143).
+  # The tagged build packages the Mac clients here, before the other four targets.
   draft:
     name: Check workspace and package aarch64-apple-darwin
     needs: validate
