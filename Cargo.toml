@@ -10,6 +10,10 @@ resolver = "3"
 # prompt inside the backend's guarded read until upstream includes this fix.
 rpassword = { path = "compat/rpassword" }
 
+# The release-tool installer applies compat/cargo-auditable/client-tree.patch
+# to keep inactive options out of stable Cargo's embedded package list. Drop
+# it once stable Cargo reports the build graph directly to cargo-auditable.
+
 [workspace.package]
 version = "0.1.6"
 edition = "2024"

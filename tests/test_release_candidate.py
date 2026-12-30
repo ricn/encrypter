@@ -54,7 +54,7 @@ class InventoryTests(unittest.TestCase):
         self.embedded = {"packages": [
             {"name": p["name"], "version": p["version"],
              "source": "crates.io" if p["source"] else "local"}
-            for p in packages[:-1]
+            for p in packages if p["id"] in self.actual
         ]}
         self.embedded["packages"][0]["root"] = True
 
@@ -68,6 +68,17 @@ class InventoryTests(unittest.TestCase):
         self.assertNotIn("purl", components["rpassword"])
         self.assertIn("compat/rpassword", json.dumps(components))
         self.assertNotIn(str(rc.ROOT), json.dumps(components))
+
+    def test_resolution_only_package_must_not_appear_in_the_binary(self):
+        optional = {"name": "optional", "version": "1", "source": "crates.io"}
+        self.embedded["packages"].append(optional)
+        with self.assertRaises(ValueError):
+            self.inventory()
+        self.actual.add("optional")
+        self.assertIn("optional", {p["name"] for p in self.inventory()})
+        self.embedded["packages"].pop()
+        with self.assertRaises(ValueError):
+            self.inventory()
 
     def test_missing_wrong_version_source_or_root_fails(self):
         for field, value in [("version", "2"), ("source", "crates.io"), ("root", True)]:
