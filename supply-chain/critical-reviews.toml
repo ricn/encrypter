@@ -122,3 +122,14 @@ scope = "Reviewed src/shared_signature.rs ownership of nested signatures, Arc an
 evidence = "Compared verified releases 5.15.1 and 5.15.2. Isolated Linux ARM64 tests returned IncorrectType for short tuples and derived structures and accepted a complete structure. The desktop header tests passed."
 method = "ai-assisted"
 model = "OpenAI GPT-6"
+
+[[review]]
+name = "hpke"
+version = "0.15.3"
+checksum = "3b4701beb608543585b5bfe6bb8e8b3cad9ed9164146917f438d40bd02878b38"
+reviewer = "ricn"
+reviewed = 2026-12-30
+scope = "Traced recipient.rs wrapping and opening through single_shot.rs, aead.rs, kdf.rs and kem/mlkem_nistp.rs. AES-256-GCM bypasses the new export-only guards. The hybrid KEM uses the unchanged labeled_derive helper and the context uses HKDF-SHA384. Reviewed slot length, authenticated opening and randomness failure. Other suites and primitive internals are outside this review."
+evidence = "Compared the checksummed 0.15.2 and 0.15.3 archives. Linux job 163190253575 on 2d8d277 passed fresh encapsulation, randomness failure, the draft-04 receiver case and independent Python v1 archive exchange. Windows and format checks also passed."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
