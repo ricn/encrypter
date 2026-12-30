@@ -3349,16 +3349,29 @@ version = "4.4.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.zbus]]
-version = "6.9.0"
+version = "5.19.2"
 criteria = "safe-to-deploy"
 notes = """
 reviewer = "ricn"
-reason = "This is the first upstream release with the D-Bus header compatibility fix."
-mitigation = "Exercise both clients on Linux and seek a full deployment audit of the fixed release."
+reason = "The Linux accessibility and portal clients need the fixed upstream 5.x line to retire our backport."
+mitigation = "Pin this release, keep Linux D-Bus regressions in CI and seek peer coverage before renewal."
 expires = 2027-02-25
 method = "ai-assisted"
 model = "OpenAI GPT-6"
-evidence = "Reviewed message/parser/fields.rs and quick_fields.rs. The Linux ARM64 header tests passed on 6.9.0 and rejected invalid fields."
+evidence = "Compared the archived release with compat/zbus. Reviewed connection/socket_reader.rs invalid message handling, pending replies, field parsing and the null result check in connection/socket/unix.rs. Other transports and dispatch paths remain outside this review. The locked archive matched Cargo.lock. In an offline Linux ARM64 harness the four desktop D-Bus tests passed with and without a passwd entry, including header extensions, flag handling, field rejection and peer credentials."
+"""
+
+[[exemptions.zbus]]
+version = "6.10.0"
+criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "The Linux desktop notification and portal clients use the fixed 6.x bus reader."
+mitigation = "Pin this release, keep Linux D-Bus regressions in CI and seek peer coverage before renewal."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "Traced connection/socket_reader.rs ignore_message, pending reply errors and message/parser/fields.rs through the Linux desktop dependency graph. This review does not cover every executor or bus implementation. Compared the verified 6.9.0 and 6.10.0 archives. The Linux ARM64 desktop D-Bus tests passed in isolation, including reply serial preservation and rejection of invalid field codes and types."
 """
 
 [[exemptions.zbus-lockstep]]
@@ -3376,21 +3389,29 @@ criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
 
 [[exemptions.zbus_macros]]
-version = "5.19.0"
-criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
-
-[[exemptions.zbus_macros]]
-version = "6.9.0"
+version = "5.19.2"
 criteria = "safe-to-deploy"
 notes = """
 reviewer = "ricn"
-reason = "The fixed D-Bus client requires matching procedural macros."
-mitigation = "Retain the locked macro version and recheck generated code when upgrading or obtaining an audit."
+reason = "The fixed upstream 5.x bus client requires matching macros."
+mitigation = "Pin this release, keep Linux D-Bus regressions in CI and seek peer coverage before renewal."
 expires = 2027-02-25
 method = "ai-assisted"
 model = "OpenAI GPT-6"
-evidence = "Compared src/iface.rs and src/lib.rs to 6.6.0. StateMethods handles save and resume separately from D-Bus method dispatch."
+evidence = "Compared src/iface.rs against 5.19.0. The source change propagates signal documentation and provides default text. Other generated paths retain baseline risk. The matching macros built in the offline Linux ARM64 header test harness."
+"""
+
+[[exemptions.zbus_macros]]
+version = "6.10.0"
+criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "The fixed 6.x bus client needs matching procedural macros."
+mitigation = "Pin this release, keep Linux D-Bus regressions in CI and seek peer coverage before renewal."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "The src trees in the verified 6.9.0 and 6.10.0 packages match. This comparison does not cover every macro expansion. The matching macros built in the offline Linux ARM64 header test harness."
 """
 
 [[exemptions.zbus_names]]
@@ -3402,8 +3423,17 @@ version = "4.3.5"
 criteria = "safe-to-deploy"
 
 [[exemptions.zbus_utils]]
-version = "6.2.0"
+version = "6.2.1"
 criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "The 6.x D-Bus code generator needs checked structure conversions."
+mitigation = "Pin this release, keep Linux D-Bus regressions in CI and seek peer coverage before renewal."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "Inspected src/derive/variant.rs against 6.2.0. Generated fields use iterator access and return IncorrectType for missing values. Other generated code was outside the delta. Verified the release archive and the Linux desktop dependency path."
+"""
 
 [[exemptions.zbus_xml]]
 version = "5.2.1"
@@ -3512,6 +3542,19 @@ model = "OpenAI GPT-6"
 evidence = "Read src/recv.rs and src/control.rs for truncation reporting, descriptor ownership and Linux close-on-exec flags. Other OS paths remain unverified."
 """
 
+[[exemptions.zocket]]
+version = "0.3.0"
+criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "The updated D-Bus runtime uses this Unix socket transport."
+mitigation = "Pin this release, keep Linux D-Bus regressions in CI and seek peer coverage before renewal."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "Traced recv_with_space in src/recv.rs, control buffer sizing, OwnedFd ownership and close-on-exec paths in src/control.rs. Alternate platforms and full FFI behavior remain unverified. Verified the archive and traced the Linux dependency through zruntime to zbus 6.10.0."
+"""
+
 [[exemptions.zoter]]
 version = "0.3.0"
 criteria = "safe-to-deploy"
@@ -3526,16 +3569,16 @@ evidence = "Inspected src/memfd.rs and src/limit.rs. The Linux desktop feature g
 """
 
 [[exemptions.zruntime]]
-version = "0.2.5"
+version = "0.3.1"
 criteria = "safe-to-deploy"
 notes = """
 reviewer = "ricn"
-reason = "zbus 6.9 uses the updated runtime with zocket support."
-mitigation = "Retain the lockfile pin pending review of the reactor and socket changes."
+reason = "The updated 6.x bus client requires this runtime line."
+mitigation = "Pin this release, keep Linux D-Bus regressions in CI and seek peer coverage before renewal."
 expires = 2027-02-25
 method = "ai-assisted"
 model = "OpenAI GPT-6"
-evidence = "Compared 0.2.4 and 0.2.5. src/net/connect.rs uses nonblocking zocket calls and checks the connection outcome after readiness."
+evidence = "Compared 0.2.5 and 0.3.1, focusing on src/net/connect.rs readiness and socket errors, channel capacity and close behavior in src/broadcast. Scheduler interleavings and other backends need further review. Verified the archive and traced the Linux desktop path from the portal, notification and credential clients through zbus."
 """
 
 [[exemptions.zune-core]]
@@ -3555,8 +3598,17 @@ version = "4.2.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.zvariant]]
-version = "5.15.1"
+version = "5.15.2"
 criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "The 5.x D-Bus client needs the corrected container and conversion behavior."
+mitigation = "Pin this release, keep Linux D-Bus regressions in CI and seek peer coverage before renewal."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "Reviewed src/shared_signature.rs ownership of nested signatures, Arc and static lifetimes, read-only pointer access and Send and Sync invariants. Checked value and structure conversion error paths. This is a targeted review with no full unsafe-code audit. Compared verified releases 5.15.1 and 5.15.2. Isolated Linux ARM64 tests returned IncorrectType for short tuples and derived structures and accepted a complete structure. The desktop header tests passed."
+"""
 
 [[exemptions.zvariant_derive]]
 version = "4.2.0"
@@ -3573,5 +3625,14 @@ version = "2.1.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.zvariant_utils]]
-version = "4.2.0"
+version = "4.2.1"
 criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "The 5.x value derive needs checked field access on conversion."
+mitigation = "Pin this release, keep Linux D-Bus regressions in CI and seek peer coverage before renewal."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+evidence = "Compared src/derive/value.rs against 4.2.0. The generated iterator reports IncorrectType when fields run out. Other derive paths retain baseline risk. A short derived structure returned IncorrectType in a Linux ARM64 test."
+"""

@@ -89,3 +89,36 @@ scope = "Checked SysRng error propagation, per-slot ChaCha12Rng initialization, 
 evidence = "PR #141 at 24db3b64. Both apps use seq/index.rs sample(24, 2), which takes the unchanged Floyd branch. Linux and Windows CI 52195644220 passed the unavailable randomness and fresh encapsulation tests. The library source matched rust-random/rand 8833a502."
 method = "ai-assisted"
 model = "OpenAI GPT-6"
+
+[[review]]
+name = "zbus"
+version = "5.19.2"
+checksum = "ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b"
+reviewer = "ricn"
+reviewed = 2026-12-30
+scope = "Compared the archived release with compat/zbus. Reviewed connection/socket_reader.rs invalid message handling, pending replies, field parsing and the null result check in connection/socket/unix.rs. Other transports and dispatch paths remain outside this review."
+evidence = "The locked archive matched Cargo.lock. In an offline Linux ARM64 harness the four desktop D-Bus tests passed with and without a passwd entry, including header extensions, flag handling, field rejection and peer credentials."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+
+[[review]]
+name = "zbus"
+version = "6.10.0"
+checksum = "864b30029321e952c93213b115aa6d5f66380f0ae60d2b754acabcf5917cec74"
+reviewer = "ricn"
+reviewed = 2026-12-30
+scope = "Traced connection/socket_reader.rs ignore_message, pending reply errors and message/parser/fields.rs through the Linux desktop dependency graph. This review does not cover every executor or bus implementation."
+evidence = "Compared the verified 6.9.0 and 6.10.0 archives. The Linux ARM64 desktop D-Bus tests passed in isolation, including reply serial preservation and rejection of invalid field codes and types."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
+
+[[review]]
+name = "zvariant"
+version = "5.15.2"
+checksum = "e00fd8728c81d48b67a05acc60dae50faeefd3e22affd54593d1012f6d766346"
+reviewer = "ricn"
+reviewed = 2026-12-30
+scope = "Reviewed src/shared_signature.rs ownership of nested signatures, Arc and static lifetimes, read-only pointer access and Send and Sync invariants. Checked value and structure conversion error paths. This is a targeted review with no full unsafe-code audit."
+evidence = "Compared verified releases 5.15.1 and 5.15.2. Isolated Linux ARM64 tests returned IncorrectType for short tuples and derived structures and accepted a complete structure. The desktop header tests passed."
+method = "ai-assisted"
+model = "OpenAI GPT-6"
