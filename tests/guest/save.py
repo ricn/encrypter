@@ -9,6 +9,7 @@ from browser import ORIGIN, browser
 
 REQUESTED = "Download requested. Check your browser’s downloads."
 FAILED = "Download request failed. Verify the file again to retry."
+UNAVAILABLE = "This browser can’t download the decrypted file locally. Try a supported browser."
 
 SETUP = """
 async folder => {
@@ -34,6 +35,33 @@ async folder => {
 """
 
 
+def check_readiness(page):
+    check = page.get_by_role("button", name="Check browser")
+    prepare = page.get_by_role("button", name="Prepare 4 MiB file")
+    status = page.locator("output")
+    assert check.count() == 1 and prepare.is_disabled()
+    for api in ("Worker", "Blob"):
+        page.evaluate("api => { window.saved = window[api]; window[api] = undefined; }", api)
+        check.click()
+        assert status.text_content() == UNAVAILABLE and prepare.is_disabled()
+        page.evaluate("api => { window[api] = saved; }", api)
+    check.click()
+    page.wait_for_function("() => !document.querySelector('#check').disabled", timeout=6000)
+    assert status.text_content() == "Ready for a synthetic file."
+    assert prepare.is_enabled() and page.evaluate("handoffs") == 0
+
+
+def check_replaced_action(page):
+    # A previously prepared action loses its approval when replaced.
+    page.get_by_role("button", name="Prepare empty file").click()
+    page.evaluate("""() => {
+        const previous = document.querySelector('#review button');
+        stageDownload(32, 'declined');
+        previous.click();
+    }""")
+    assert page.evaluate("handoffs") == 0
+
+
 def check_downloads(page):
     # Model pre-handoff decisions separately from any real key or guest reader.
     events = []
@@ -42,55 +70,12 @@ def check_downloads(page):
     page.on("download", lambda download: events.append(download))
     page.on("pageerror", lambda _: errors.append(True))
     page.on("request", lambda request: requests.append(request.url.split(":", 1)[0]))
+    # WebKit's offline emulation blocks even a new Blob worker. Finish startup
+    # before going offline, then prepare every synthetic file without a network.
+    check_readiness(page)
     page.context.set_offline(True)
     try:
-        page.evaluate("""() => {
-            window.handoffs = 0;
-            window.stageDownload = (size, change) => {
-                const bytes = new Uint8Array(size);
-                for (let i = 0; i < size; i++) bytes[i] = i % 256;
-                let file = {}, key = {};
-                const result = {file, key, bytes};
-                let review = null;
-                function receive(checked) {
-                    if (checked.file === file && checked.key === key) review = checked;
-                }
-                if (change === 'late-result') file = {};
-                receive(result);
-                if (change === 'file-changed') file = {};
-                if (change === 'key-changed') key = {};
-                if (change === 'declined' || change === 'cancelled') review = null;
-
-                const button = document.createElement('button');
-                button.textContent = 'Download decrypted file';
-                const status = document.createElement('output');
-                button.onclick = () => {
-                    if (!review || review.file !== file || review.key !== key) return;
-                    const checked = review;
-                    review = null;
-                    const link = document.createElement('a');
-                    link.download = 'probe.bin';
-                    try {
-                        const blob = new Blob([checked.bytes], {type: 'application/octet-stream'});
-                        link.href = URL.createObjectURL(blob);
-                        document.body.append(link);
-                        link.click();
-                    } catch {
-                        if (link.href) URL.revokeObjectURL(link.href);
-                        link.remove();
-                        status.textContent = 'Download request failed. Verify the file again to retry.';
-                        return;
-                    }
-                    handoffs++;
-                    status.textContent = 'Download requested. Check your browser’s downloads.';
-                    setTimeout(() => {
-                        URL.revokeObjectURL(link.href);
-                        link.remove();
-                    }, 1000);
-                };
-                document.body.replaceChildren(button, status);
-            };
-        }""")
+        check_replaced_action(page)
         status = page.locator("output")
         # Keep a stale action reachable so the test actually attempts every click.
         for change in ("declined", "cancelled", "file-changed", "key-changed", "late-result"):
@@ -116,7 +101,8 @@ def check_downloads(page):
         print("invalidated approvals and failed requests issued no downloads")
 
         for number, size in enumerate((0, 4 * 1024 * 1024), 1):
-            page.evaluate("size => stageDownload(size)", size)
+            label = "Prepare 4 MiB file" if size else "Prepare empty file"
+            page.get_by_role("button", name=label).click()
             with page.expect_download(timeout=10000) as event:
                 button.click()
             button.click()
@@ -282,7 +268,8 @@ def check_private_storage(page):
 
 
 if __name__ == "__main__":
-    with browser() as page:
+    fixture = Path(__file__).with_name("download.html")
+    with browser({"/": ("text/html", fixture.read_bytes())}) as page:
         check_downloads(page)
         if "--compare-opfs" in sys.argv:
             check_private_storage(page)

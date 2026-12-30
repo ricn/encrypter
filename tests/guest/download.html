@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; worker-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Guest download test</title>
+<style>
+    body { font: 1rem/1.5 system-ui; margin: 2rem auto; max-width: 34rem; padding: 0 1rem }
+    button { font: inherit; padding: .6rem .9rem; margin: .25rem .25rem .25rem 0 }
+    output { display: block; margin-top: 1rem; font-weight: 600 }
+</style>
+<h1>Guest download test</h1>
+<p>Use a disposable download folder. This test generates <code>probe.bin</code>
+with synthetic bytes. The browser may replace an existing file.</p>
+<p>Check the browser, then go offline before preparing a file. This simulates a successful
+review. No real files, keys or decryption are involved.</p>
+<button id="check">Check browser</button>
+<p>
+    <button id="empty" disabled>Prepare empty file</button>
+    <button id="maximum" disabled>Prepare 4 MiB file</button>
+</p>
+<div id="review"></div>
+<output></output>
+<noscript>This test needs JavaScript.</noscript>
+<script>
+const check = document.querySelector('#check');
+const empty = document.querySelector('#empty');
+const maximum = document.querySelector('#maximum');
+const actions = document.querySelector('#review');
+const message = document.querySelector('output');
+let handoffs = 0;
+
+// Exercise local worker startup and a minimal empty Wasm module before staging.
+async function checkBrowser() {
+    check.disabled = empty.disabled = maximum.disabled = true;
+    actions.replaceChildren();
+    message.textContent = 'Checking local support…';
+    let url, worker, timer;
+    try {
+        if (!isSecureContext || !('download' in document.createElement('a')) ||
+            typeof URL.revokeObjectURL !== 'function') throw Error();
+        const code = 'postMessage(WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0])))';
+        url = URL.createObjectURL(new Blob([code], {type: 'text/javascript'}));
+        worker = new Worker(url);
+        await new Promise((resolve, reject) => {
+            timer = setTimeout(reject, 5000);
+            worker.onerror = event => { event.preventDefault(); reject(); };
+            worker.onmessage = event => event.data === true ? resolve() : reject();
+        });
+        empty.disabled = maximum.disabled = false;
+        message.textContent = 'Ready for a synthetic file.';
+    } catch {
+        message.textContent = 'This browser can’t download the decrypted file locally. Try a supported browser.';
+    } finally {
+        clearTimeout(timer);
+        if (worker) worker.terminate();
+        if (url) URL.revokeObjectURL(url);
+        check.disabled = false;
+    }
+}
+
+function stageDownload(size, change) {
+    if (maximum.disabled) return;
+    const bytes = new Uint8Array(size);
+    for (let i = 0; i < size; i++) bytes[i] = i % 256;
+    let file = {}, key = {};
+    const result = {file, key, bytes};
+    let review = null;
+    // Leave an invalidated button clickable so automation can attempt stale actions.
+    if (change === 'late-result') file = {};
+    if (result.file === file && result.key === key) review = result;
+    if (change === 'file-changed') file = {};
+    if (change === 'key-changed') key = {};
+    if (change === 'declined' || change === 'cancelled') review = null;
+
+    message.textContent = '';
+    const button = document.createElement('button');
+    button.textContent = 'Download decrypted file';
+    actions.replaceChildren(button);
+    button.onclick = () => {
+        if (actions.firstChild !== button || !review || review.file !== file || review.key !== key) return;
+        const checked = review;
+        review = null;
+        button.onclick = null;
+        const link = document.createElement('a');
+        link.download = 'probe.bin';
+        try {
+            const blob = new Blob([checked.bytes], {type: 'application/octet-stream'});
+            link.href = URL.createObjectURL(blob);
+            document.body.append(link);
+            link.click();
+        } catch {
+            if (link.href) URL.revokeObjectURL(link.href);
+            link.remove();
+            message.textContent = 'Download request failed. Verify the file again to retry.';
+            return;
+        }
+        handoffs++;
+        message.textContent = 'Download requested. Check your browser’s downloads.';
+        setTimeout(() => {
+            URL.revokeObjectURL(link.href);
+            link.remove();
+        }, 1000);
+    };
+}
+check.onclick = checkBrowser;
+empty.onclick = () => stageDownload(0);
+maximum.onclick = () => stageDownload(4 * 1024 * 1024);
+</script>
+</html>

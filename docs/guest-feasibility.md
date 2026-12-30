@@ -40,6 +40,15 @@ The selected route is a local download on all targets. The probe checks syntheti
 
 To complete #172, repeat ordinary downloads in clean profiles with disposable data, offline after startup. Record the browser, OS, settings, user gestures and any extra steps. Test empty and maximum files, an occupied name, concurrent writers, user cancellation, low storage and interruptions. Independently compare completed bytes, inspect existing files and record leftovers. Separate those observations from page-visible results. Repeat with the integrated reader in [#187](https://github.com/ricn/encrypter/issues/187), including denial before handoff, retry, network and storage checks. No target is release-qualified by this probe alone.
 
+### Try the download on a device
+
+1. Use a disposable OS account or device with an empty download folder. Copy just [download.html](../tests/guest/download.html) to an isolated local test origin. Use HTTPS or loopback. The page has no external assets, file input or key field.
+2. Select **Check browser**. It starts a local Blob worker and validates an empty WebAssembly module. Only after the ready message, disconnect the network. The production reader must separately demonstrate that all its assets and the real verification worker are ready.
+3. Select **Prepare empty file**. No download should start. Select **Download decrypted file** twice. Only one request should appear. Repeat with **Prepare 4 MiB file**. Both suggest `probe.bin`, so record any conflict handling before inspecting both files.
+4. Compare the bytes outside the page. The first file should be empty. The second contains bytes 0 through 255 repeated 16,384 times. Its SHA-256 is `2b07811057df887086f06a67edc6ebf911de8b6741156e7a2eb1416a4b8b1b2e`. Record the page message separately from the browser's result.
+
+In Chrome 159, Firefox 146 and WebKit 26, removing either Worker or Blob support prevented preparation. Replacing a prepared action invalidated the old button even if code retained it. Playwright WebKit's offline setting also blocked startup of a new Blob worker. For the download runs the worker check finished before switching offline. The earlier Edge and Firefox 162 runs omitted this startup and retained-button check.
+
 ### Disposable save observations
 
 [The save probe](../tests/guest/save.py) switches a disposable Playwright profile offline after loading its test page. It models review with synthetic bytes and deliberately leaves an invalidated button clickable. In Chrome, Edge, both Firefox builds and Playwright WebKit, decline, cancellation before handoff, file or key replacement and a late result each produced zero download requests and zero download events. An approved click dispatched a local Blob through a temporary link. A second click produced no extra download. Automation observed no remote request from the page during these checks.
