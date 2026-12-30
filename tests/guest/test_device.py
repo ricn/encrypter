@@ -10,6 +10,12 @@ import verify
 
 
 class DeviceTest(unittest.TestCase):
+    def test_browser_total_survives_renderer_replacement(self):
+        # A renderer can exit between the DevTools query and the ps snapshot.
+        rows = b"41 1 512\n43 41 1024\n99 1 4096\n"
+        self.assertEqual(verify.browser_rss(rows, 41, {42}), (None, 1.5, 2))
+        self.assertEqual(verify.browser_rss(rows, 41, set()), (None, 1.5, 2))
+
     def test_rss_includes_new_browser_children_but_not_unrelated_processes(self):
         # pid, parent pid, RSS in KiB. The newest subprocess precedes its parent.
         rows = b"44 43 1024\n42 41 2048\n41 1 512\n43 41 1024\n99 1 4096\n"
@@ -55,9 +61,12 @@ class DeviceTest(unittest.TestCase):
                 self.assertEqual(request(prefix, "POST")[0], 501)
 
     def test_public_and_wildcard_binds_are_rejected(self):
-        for address in ("0.0.0.0", "224.0.0.1", "8.8.8.8", "::", "example.org"):
-            with self.assertRaises(ValueError):
-                verify.device_server(Path("."), address)
+        with TemporaryDirectory() as folder:
+            for address in ("0.0.0.0", "224.0.0.1", "8.8.8.8", "::", "example.org"):
+                with self.subTest(address=address), self.assertRaises(ValueError):
+                    with verify.device_server(Path(folder), address):
+                        self.fail("unexpected public or wildcard listener")
+            self.assertEqual(list(Path(folder).iterdir()), [])
 
 
 if __name__ == "__main__":

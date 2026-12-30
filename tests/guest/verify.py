@@ -65,17 +65,33 @@ def check_handoff(page, root, name, expected):
     })""", expected == "cancelled")
     # Playwright WebKit emulates offline by blocking even File.arrayBuffer().
     # Deny HTTP(S) from readiness on, and enable its offline mode at download.
-    blocked = []
+    network = re.compile(r"^https?://")
+    attempted = False
+
+    def observe(request):
+        nonlocal attempted
+        if network.match(request.url):
+            attempted = True
 
     def deny_request(route):
-        blocked.append(True)
         route.abort()
 
-    network = re.compile(r"^https?://")
-    page.context.route(network, deny_request)
-    if page.context.browser.browser_type.name != "webkit":
-        page.context.set_offline(True)
-        assert not page.evaluate("navigator.onLine")
+    context = page.context
+    # Offline requests can fail before Playwright dispatches a route handler.
+    context.on("request", observe)
+    context.route(network, deny_request)
+    try:
+        if context.browser.browser_type.name != "webkit":
+            context.set_offline(True)
+            assert not page.evaluate("navigator.onLine")
+        finish_handoff(page, picker, name, expected)
+    finally:
+        context.unroute(network, deny_request)
+        context.remove_listener("request", observe)
+    assert not attempted, "unexpected network request during verification or download"
+
+
+def finish_handoff(page, picker, name, expected):
     result = page.evaluate("""async () => {
         window.sendInput();
         const result = await window.pending;
@@ -97,8 +113,6 @@ def check_handoff(page, root, name, expected):
         return result;
     }""")
     page.context.set_offline(True)
-    page.context.unroute(network, deny_request)
-    assert not blocked, "unexpected network request during verification"
     picker.set_input_files([])
     print(name, result)
     assert result["status"] == expected
@@ -131,10 +145,12 @@ def browser_rss(rows, browser_pid, renderers):
             if child not in group:
                 pending.append(child)
                 group.add(child)
-    if not renderers or not renderers <= group:
-        raise ValueError("renderer left the test browser during sampling")
-    return (sum(sizes[p] for p in renderers) / 1024,
-            sum(sizes[p] for p in group) / 1024, len(group))
+    if any(pid in sizes and pid not in group for pid in renderers):
+        raise ValueError("renderer outside the test browser")
+    renderer_mib = None
+    if renderers and renderers <= group:
+        renderer_mib = sum(sizes[p] for p in renderers) / 1024
+    return renderer_mib, sum(sizes[p] for p in group) / 1024, len(group)
 
 
 @contextmanager
@@ -167,15 +183,17 @@ def sample_memory(page, session):
             future.result()
     page.wait_for_timeout(500)
     assert len(samples) > 1, "no in-operation memory samples"
-    stable = renderers == processes("renderer")
     after = resident_mib()
-    print("Process counts", sorted({row[2] for row in samples}), "samples", len(samples))
+    stable = (renderers == processes("renderer") and after[0] is not None
+              and all(row[0] is not None for row in samples))
+    before, during = samples[0], samples[1:]
+    print("Process counts", sorted({row[2] for row in during}), "samples", len(during))
     for i, label in enumerate(("Renderer", "Browser tree")):
         if i == 0 and not stable:
             print("Renderer comparison unavailable because the renderer set changed")
             continue
         print(label, "RSS in MiB before, peak, after",
-              samples[0][i], max(row[i] for row in samples), after[i])
+              before[i], max(row[i] for row in during), after[i])
 
 
 def automate(root, rss, handoff):
