@@ -126,6 +126,35 @@ class InventoryTests(unittest.TestCase):
                 self.setup_client(rc.DESKTOP, package(name, local=True))
                 self.inventory()
 
+    def test_mac_desktop_inventories_only_the_expected_camera_library(self):
+        self.setup_client(rc.DESKTOP, package("aws-lc-sys", "0.48.0"))
+
+        def build(target, libraries):
+            messages = [
+                {"reason": "compiler-artifact", "package_id": rc.DESKTOP, "executable": "desktop"},
+                {"reason": "compiler-artifact", "package_id": "aws-lc-sys"},
+                {"reason": "build-script-executed", "package_id": "aws-lc-sys",
+                 "linked_libs": ["static=crypto"]},
+                {"reason": "build-script-executed", "package_id": rc.DESKTOP,
+                 "linked_libs": ["framework=Vision", *libraries]},
+            ]
+            outputs = [json.dumps(self.metadata), "\n".join(map(json.dumps, messages))]
+            with patch.object(subprocess, "check_output", side_effect=outputs), \
+                 patch.object(rc, "read_inventory", return_value=self.embedded):
+                return rc.build(rc.DESKTOP, target)[3]
+
+        mac = "aarch64-apple-darwin"
+        camera = "static=device_camera"
+        components = build(mac, [camera])
+        library, = [c for c in components if c["name"] == "device_camera"]
+        self.assertEqual(library["type"], "library")
+        self.assertEqual(library["version"], "1")
+        self.assertIn("src/device_code/camera.m", library["description"])
+        for target, links in [(mac, []), (mac, [camera, "static=extra"]),
+                              ("x86_64-unknown-linux-gnu", [camera])]:
+            with self.subTest(target=target, links=links), self.assertRaisesRegex(ValueError, rc.DESKTOP):
+                build(target, links)
+
     def test_only_linux_embeds_the_desktop_png(self):
         for platform in ("linux", "darwin", "win32"):
             with self.subTest(platform=platform), patch.object(rc.sys, "platform", platform):
