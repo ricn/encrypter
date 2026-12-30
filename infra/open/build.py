@@ -20,6 +20,11 @@ def csp_hash(text):
     return "'sha256-" + base64.b64encode(hashlib.sha256(text.encode()).digest()).decode() + "'"
 
 
+def source(path):
+    # Normalize checkout line endings before computing any content hashes.
+    return path.read_text(encoding="utf-8")
+
+
 def build(output, check=False):
     if not check and output.exists():
         sys.exit(f"{output} already exists. Use a fresh directory.")
@@ -31,13 +36,13 @@ def build(output, check=False):
         wasm = path.read_bytes()
     if digest(wasm) != "c646535b9ec463260a4a24d85561c0638bbff82310b3a8bea58a9a396531ea6a":
         sys.exit("Unexpected sample module")
-    worker = (HERE / "worker.js").read_bytes()
+    worker = source(HERE / "worker.js").encode()
     wasm_name = f"sample-{digest(wasm)}.wasm"
     worker_name = f"worker-{digest(worker)}.js"
-    script = (HERE / "app.js").read_text().replace("@WASM@", wasm_name).replace("@WORKER@", worker_name)
-    style = (HERE / "style.css").read_text()
-    page = (HERE / "index.html").read_text()
-    page = page.replace("@MARK@", MARK.read_text()).replace("@SCRIPT@", script).replace("@STYLE@", style)
+    script = source(HERE / "app.js").replace("@WASM@", wasm_name).replace("@WORKER@", worker_name)
+    style = source(HERE / "style.css")
+    page = source(HERE / "index.html")
+    page = page.replace("@MARK@", source(MARK)).replace("@SCRIPT@", script).replace("@STYLE@", style)
     headers = f"""/*
   Content-Security-Policy: default-src 'none'; script-src {csp_hash(script)} 'wasm-unsafe-eval'; style-src {csp_hash(style)}; worker-src blob:; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
   Referrer-Policy: no-referrer
@@ -51,7 +56,7 @@ def build(output, check=False):
     site = output / "site"
     assets = {"index.html": page.encode(), "_headers": headers.encode(),
               worker_name: worker, wasm_name: wasm}
-    inventory = "".join(f"{digest(assets[name])}  {name}\n" for name in sorted(assets))
+    inventory = "".join(f"{digest(assets[name])}  {name}\n" for name in sorted(assets)).encode()
     manifest = output / "SHA256SUMS"
     if check:
         if (output.is_symlink() or site.is_symlink() or not site.is_dir()
@@ -59,13 +64,13 @@ def build(output, check=False):
                 or any(f.is_symlink() or not f.is_file() or f.read_bytes() != assets[f.name]
                        for f in site.iterdir())
                 or manifest.is_symlink() or not manifest.is_file()
-                or manifest.read_text() != inventory):
+                or manifest.read_bytes() != inventory):
             sys.exit(f"Unexpected contents in {output}. Build again in a fresh directory.")
         return
     site.mkdir(parents=True)
     for name, data in assets.items():
         (site / name).write_bytes(data)
-    manifest.write_text(inventory)
+    manifest.write_bytes(inventory)
 
 
 if __name__ == "__main__":

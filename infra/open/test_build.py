@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -48,6 +49,40 @@ class SyntheticBuild(unittest.TestCase):
             self.assertIn("frame-ancestors 'none'", headers)
             self.assertNotIn("unsafe-inline", headers)
             self.assertNotIn("unsafe-eval'", headers.replace("wasm-unsafe-eval'", ""))
+
+    def test_windows_checkout_produces_the_same_inventory(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(build(root / "original").returncode, 0)
+            source = root / "infra/open"
+            source.mkdir(parents=True)
+            shutil.copyfile(HERE / "build.py", source / "build.py")
+            mark = Path("apps/desktop/assets/moose-mark.svg")
+            (root / mark).parent.mkdir(parents=True)
+            inputs = ("index.html", "style.css", "worker.js", "app.js", "sample.wat")
+            for path in [mark] + [Path("infra/open") / name for name in inputs]:
+                text = (HERE.parents[1] / path).read_text(encoding="utf-8")
+                (root / path).write_bytes(text.replace("\n", "\r\n").encode())
+            subprocess.run([sys.executable, source / "build.py", root / "windows"], check=True)
+            self.assertEqual((root / "windows/SHA256SUMS").read_bytes(),
+                             (root / "original/SHA256SUMS").read_bytes())
+
+    def test_preflight_compares_manifest_bytes(self):
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp) / "build"
+            self.assertEqual(build(out).returncode, 0)
+            manifest = out / "SHA256SUMS"
+            data = manifest.read_bytes()
+            self.assertNotIn(b"\r", data)
+            manifest.write_bytes(data.replace(b"\n", b"\r\n"))
+            self.assertNotEqual(build(out, "--check").returncode, 0)
+
+    def test_browser_check_requires_assertions(self):
+        result = subprocess.run(
+            [sys.executable, "-B", "-O", HERE / "check.py", "chrome", "http://127.0.0.1:0"],
+            capture_output=True, text=True,
+        )
+        self.assertIn("requires Python assertions", result.stderr)
 
     def test_refuse_to_mix_with_stale_output(self):
         with TemporaryDirectory() as tmp:

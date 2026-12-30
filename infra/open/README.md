@@ -37,9 +37,9 @@ wrangler deploy --cwd infra/open --no-autoconfig --dry-run
 wrangler dev --cwd infra/open --local --ip 127.0.0.1 --port 8787 --no-live-reload
 ```
 
-The build refuses an existing output directory. Move a previous `target/open-synthetic` aside before rebuilding. Wrangler's build command checks a fresh compilation against **every** staged file. The SHA-256 inventory stays outside `site/`. Keep Wrangler's working directory at `infra/open` so its preflight and local state stay there.
+The build refuses an existing output directory. Move a previous `target/open-synthetic` aside before rebuilding. The build normalizes text inputs to UTF-8 with LF line endings. Wrangler's build command compares a fresh compilation byte for byte with every staged file and the SHA-256 inventory outside `site/`. Keep Wrangler's working directory at `infra/open` so its preflight and local state stay there.
 
-In a second terminal at the root, run the browser checks. Each uses a disposable profile and download directory.
+In a second terminal at the root, run the browser checks with Python assertions enabled. Each uses a disposable profile and download directory. The HTTP preflight rejects redirects before following them.
 
 ```sh
 for browser in chrome msedge firefox webkit

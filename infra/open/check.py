@@ -5,12 +5,21 @@ import re
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+if not __debug__:
+    sys.exit("The deployment check requires Python assertions. Remove -O and PYTHONOPTIMIZE.")
 
 from playwright.sync_api import expect
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/guest"))
 from browser import browser  # noqa: E402
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
 
 ROOT = Path(__file__).resolve().parents[2] / "target/open-synthetic/site"
 ORIGIN = sys.argv[2].rstrip("/")
@@ -20,15 +29,16 @@ assets = {"/" if path.name == "index.html" else "/" + path.name: path.read_bytes
 assert len(assets) == 3
 
 reporting = set()
+opener = build_opener(NoRedirect)
 for path, data in assets.items():
     request = Request(ORIGIN + path, headers={"User-Agent": "Mooseoft-Deployment-Check/1.0"})
-    with urlopen(request, timeout=15) as response:
-        assert response.url == ORIGIN + path
-        assert response.read() == data, path
+    with opener.open(request, timeout=15) as response:
+        assert response.status == 200 and response.url == ORIGIN + path
+        assert response.read(len(data) + 1) == data, path
         headers = response.headers
         if path.endswith(".wasm"):
             assert headers.get_content_type() == "application/wasm"
-        for line in (ROOT / "_headers").read_text().splitlines()[1:]:
+        for line in (ROOT / "_headers").read_text(encoding="utf-8").splitlines()[1:]:
             name, value = line.strip().split(": ", 1)
             assert headers[name] == value, (name, headers[name])
         assert "Set-Cookie" not in headers
@@ -87,6 +97,6 @@ with browser() as page:
     assert not context.cookies()
     assert not page.evaluate("localStorage.length + sessionStorage.length")
     assert not page.evaluate("navigator.serviceWorker.getRegistrations().then(rs => rs.length)")
-    print("Verified", hashlib.sha256(assets["/"]).hexdigest(), "and both offline downloads")
 
 assert not reporting, f"Provider reporting headers present: {sorted(reporting)}"
+print("Verified", hashlib.sha256(assets["/"]).hexdigest(), "and both offline downloads")
