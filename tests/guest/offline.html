@@ -37,11 +37,26 @@ function cancelTrial() {
 }
 window.addEventListener("pagehide", cancelTrial);
 cancel.onclick = cancelTrial;
+cancel.disabled = false;
+
+async function loadSample(signal) {
+    const timer = setTimeout(() => {
+        cancelTrial();
+        message.textContent = "Sample loading timed out. Reconnect and reload.";
+    }, 15000);
+    try {
+        const response = await fetch("4194304", {cache: "no-store", signal});
+        if (!response.ok) throw Error();
+        return await response.blob();
+    } finally {
+        clearTimeout(timer);
+    }
+}
 
 function waitForDisconnect() {
     return new Promise(start => {
         message.textContent = "Ready to disconnect";
-        verify.disabled = cancel.disabled = false;
+        verify.disabled = false;
         verify.onclick = () => {
             verify.disabled = true;
             verify.onclick = null;
@@ -53,9 +68,8 @@ function waitForDisconnect() {
 
 async function run() {
     const signal = trial.signal;
-    const response = await fetch("4194304", {cache: "no-store", signal});
-    if (!response.ok) throw Error();
-    const file = await response.blob();
+    const file = await loadSample(signal);
+    if (signal.aborted) return;
     const result = await measure(file, false, {marker: true, beforeInput: waitForDisconnect, signal});
     if (signal.aborted) return;
     if (result.status === "rejected" && result.sample === undefined) {
