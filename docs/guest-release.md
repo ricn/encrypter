@@ -28,7 +28,7 @@ The [release builder](../tests/release_candidate.py) rejects either client if Ca
 
 ### Build identity and delivery
 
-The tested code is a local working tree based on `a298a981825e6496631bb58ae700221977776f33`. The table identifies the retained test builds after the Desktop delivery and deployment rehearsal. It makes no claim that an archived release or a deployed page exists.
+These local builds used the working tree recorded in `503a902a0b22e1f10d376f30f216de76fd3614ba` before integration with main. The deployment provenance records the original base `a298a981825e6496631bb58ae700221977776f33`. To reproduce that provenance, apply the patch below on that base without committing it. Record new inventories for any other checkout. The table identifies the retained test builds after the Desktop delivery and deployment rehearsal. It makes no claim that an archived release or a deployed page exists.
 
 | Input or output | SHA-256 |
 | --- | --- |
@@ -47,7 +47,7 @@ The tested code is a local working tree based on `a298a981825e6496631bb58ae70022
 For comparison the Git tree after applying only this patch to the base is `b00167d192044c77aac6497177801c59ef92640f`. Markdown is outside this identifier. The [protocol and vector hashes](formats/interop-guest-v1.md#provenance) identify the frozen test inputs separately.
 
 ```sh
-git diff --binary a298a981825e6496631bb58ae700221977776f33 -- \
+git diff --binary a298a981825e6496631bb58ae700221977776f33 503a902a0b22e1f10d376f30f216de76fd3614ba -- \
   .github Cargo.lock Cargo.toml apps compat crates infra/reader tests testdata \
   fuzz supply-chain rust-toolchain.toml ':(exclude)*.md' | shasum -a 256
 shasum -a 256 target/guest-test/mooseoft target/guest-test/mooseoft-desktop \
