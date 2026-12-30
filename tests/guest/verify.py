@@ -57,10 +57,13 @@ def check_handoff(page, root, name, expected):
     picker.set_input_files(root / name)
     page.evaluate("""cancel => new Promise((ready, reject) => {
         const input = document.querySelector("input").files[0];
-        window.pending = measure(input, cancel, true, () => new Promise(resolve => {
-            window.sendInput = resolve;
-            ready();
-        }));
+        window.pending = measure(input, cancel, {
+            marker: true,
+            beforeInput: () => new Promise(resolve => {
+                window.sendInput = resolve;
+                ready();
+            }),
+        });
         window.pending.catch(reject);
     })""", expected == "cancelled")
     # Playwright WebKit emulates offline by blocking even File.arrayBuffer().
@@ -228,11 +231,12 @@ def device_server(root, bind):
                                            ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
         raise ValueError("use loopback or a specific private IPv4 interface")
     prefix = f"/{secrets.token_urlsafe(16)}/"
-    assets = {"measure.js", "worker.js", "guest_probe.wasm", "samples.html", "index.html",
+    assets = {"measure.js", "worker.js", "guest_probe.wasm", "samples.html", "offline.html", "index.html",
               *(name for name, _ in CASES)}
     page = (HERE / "simulator.html").read_text(encoding="utf-8").replace("CASES", json.dumps(CASES))
     (root / "index.html").write_text(page, encoding="utf-8")
-    shutil.copyfile(HERE / "samples.html", root / "samples.html")
+    for name in ("samples.html", "offline.html"):
+        shutil.copyfile(HERE / name, root / name)
 
     class FixtureHandler(SimpleHTTPRequestHandler):
         timeout = 15
@@ -284,6 +288,20 @@ def serve(root, bind):
             timer.cancel()
 
 
+def prepare_fixtures(root):
+    subprocess.run(["target/release/examples/guest_probe", root], check=True)
+    with (root / "oversized").open("xb") as file:
+        file.truncate(17 * 1024 * 1024 + 1)
+    for name in ("signed-v1.moose", "collection-v1.moose"):
+        shutil.copyfile(Path("testdata/packages") / name, root / name)
+    # Put Module configuration before Emscripten in a single worker script.
+    # This also avoids importScripts() bypassing the local route in Firefox 146.
+    worker = (HERE / "worker.js").read_bytes() + b"\n" + (WASM / "guest_probe.js").read_bytes()
+    (root / "worker.js").write_bytes(worker)
+    for path in (HERE / "measure.js", WASM / "guest_probe.wasm"):
+        shutil.copyfile(path, root / path.name)
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Enable Python assertions for browser verification checks")
@@ -299,17 +317,7 @@ if __name__ == "__main__":
         parser.error("--rss requires a Chromium browser")
     with TemporaryDirectory() as tmp:
         root = Path(tmp) / "fixtures"
-        subprocess.run(["target/release/examples/guest_probe", root], check=True)
-        with (root / "oversized").open("xb") as file:
-            file.truncate(17 * 1024 * 1024 + 1)
-        for name in ("signed-v1.moose", "collection-v1.moose"):
-            shutil.copyfile(Path("testdata/packages") / name, root / name)
-        # Put Module configuration before Emscripten in a single worker script.
-        # This also avoids importScripts() bypassing the local route in Firefox 146.
-        worker = (HERE / "worker.js").read_bytes() + b"\n" + (WASM / "guest_probe.js").read_bytes()
-        (root / "worker.js").write_bytes(worker)
-        for path in (HERE / "measure.js", WASM / "guest_probe.wasm"):
-            shutil.copyfile(path, root / path.name)
+        prepare_fixtures(root)
         if args.target == "serve":
             serve(root, args.bind)
         else:
