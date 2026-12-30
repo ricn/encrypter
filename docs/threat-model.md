@@ -12,6 +12,44 @@ Observers can see the outer filename, envelope format, number of recipient slots
 
 Signed v1 protects stored files against collection for later decryption using ML-KEM-1024 + P-384, 256-bit file keys and segmented AES-256-GCM. The same rule applies to reading, recovery, retained-sender and replacement-device copies. The signed daily private seed resides with protected device credentials. Access to an authorized private key still exposes files addressed to it. ML-DSA-87 authenticates the membership, contact card and signed file. The pinned fingerprint commits to the ML-DSA root key. Replacing a recipient key requires a verified membership and the existing branch checks.
 
+## Guest attachments (proposed)
+
+The [guest design](../ARCHITECTURE.md#guest-attachments-proposed) would let **anyone with both the attachment and the guest key** open it repeatedly, offline, and forward both pieces. There is no check of the guest's identity, expiry, single use or remote recall. Use verified sharing for a named recipient. Guest access never establishes a verified contact on either side.
+
+| Where the data goes | What is visible |
+| --- | --- |
+| Sender's device | The original bytes and name, signing identity, access choices, ciphertext and fresh guest key. The sender chooses two delivery services. |
+| Attachment channel, such as email | Ciphertext, outer filename with a short public reference, format, size, visible slot information, message and delivery metadata. Use a neutral outer name. The original name, signer and signed audience stay encrypted inside. |
+| Separate private conversation | The matching reference and secret key as text or QR, plus message metadata. Anyone who can read the message or its backups can copy the key. |
+| Static reader host | Ordinary startup requests for fixed assets can reveal IP address, time and browser information. No attachment, plaintext, filename, key, reference or per-share identifier may reach Mooseoft, including through URLs, logs, reports or telemetry. |
+| Guest's device | The browser receives both pieces locally. The checked name, size and signing name appear at review. After approval the browser receives the complete plaintext for download. Its destination may sync or back up files. |
+
+Neither piece alone should reveal the contents through the guest path. An intruder in the mailbox alone can retain the ciphertext indefinitely or replace the attachment and reader instructions. An intruder in the chat alone can retain or substitute the key. Either can disrupt delivery or try to trick the guest into disclosing the other piece. A mismatched pair must fail closed. Sending both to one mailbox, using channels with shared account recovery or syncing both histories to a compromised device can expose everything. The reference helps match messages, can correlate them and may collide. It grants no access and authenticates nobody.
+
+A valid signature binds the content and audience to a device authorized by the attached root. A fresh browser has no independent pin for that root. An attacker controlling both messages can substitute a complete, correctly signed pair under a familiar name. Confirm unexpected deliveries with the sender independently. Review cannot override invalid evidence or a missing role. Even a genuine sender can send a harmful file. Treat names and QR input as untrusted text, never navigate to scanned data, render file contents or open a saved file automatically.
+
+The [guest input rules](formats/guest-inputs-v1.md) exclude known executable names and file prefixes from creation and all guest-format reads, including recovery. Only native creation can check the selected name and local file attributes. These rules can also reject benign files. Other files can still be dangerous, including documents with macros or archives containing programs. Ask the sender about an unexpected file before opening it.
+
+### Confidentiality and recovery by access path
+
+| Access | What must remain protected |
+| --- | --- |
+| Guest | The proposed fresh random 256-bit secret and its delivery, storage and handling at both endpoints. This is a separate symmetric access path. The hybrid protection of other recipients gives no post-quantum guarantee for the chat or its recorded history. Make no end-to-end post-quantum claim for the pair. |
+| Retained sender | **Include me** would add independent daily and paper access to this attachment under the [hybrid assumptions above](#quantum-threat). Without it, signing alone grants no decryption right. Protect both credentials. |
+| Required company recovery | The verified custodian would have independent daily and paper access under the same hybrid assumptions even with **Include me** off. Compromise of either credential exposes the addressed contents. A policy signature alone grants no access. |
+
+Any one working path exposes the same contents. Post-quantum signatures cannot protect a disclosed key. Neither retained nor company access recovers the guest secret. Mooseoft has no lookup or key recovery service. If the key is lost, the sender can make a new pair from the original or an authorized recovery of the contents. This leaves the old pair usable. Losing the original, key and all independent access can make the contents unrecoverable.
+
+### Trust in the reader and local devices
+
+Check the fixed reader address independently before entering the key. A substitute site or compromised deployment can serve code that captures both pieces or lies about verification. A check supplied by the same site cannot establish its own integrity. Use reviewed, versioned first-party assets, restrictive page and worker policies and no network activity after readiness. Offline operation limits exposure but cannot establish that the code was safe when loaded. [W3C web cryptography security considerations](https://www.w3.org/TR/webcrypto-1/#security-considerations)
+
+The reader must never persist inputs or keys in browser storage, caches or history. Limit camera access to a deliberate [bounded scan](formats/guest-inputs-v1.md#hard-limits-per-scan) and stop all acquired tracks on every exit, including a late permission grant. Omit Scan if its limits cannot be enforced. Manual entry remains available. A guest QR carries the secret, unlike a public device code. Clipboard managers, synced messages, screenshots, extensions, terminal scrollback, crash dumps, swap and browser session restoration can retain data beyond dismissal. Dropping buffers and workers limits the lifetime of copies the reader controls. It cannot guarantee erasure.
+
+### Browser-managed guest downloads
+
+The [download decision](guest-feasibility.md#saving-a-verified-file) applies only to the guest's final plaintext copy. Until full verification, signed guest authorization and explicit approval, the reader must keep the bytes private. Cancellation or a failed check before handoff produces no download. After handoff, the browser may rename, replace or prompt for a file, keep a filename in download history, or leave temporary or partial files on interruption. A synced downloads folder can expose plaintext to another service. The page cannot recall those bytes, certify completion or promise that an existing file survived. Check the browser's downloads and choose a private destination. Native creation, recovery and file or directory export still require exclusive publication.
+
 ## Company recovery
 
 Every enrolled sender grants the designated company identity access to its signed archives. Compromise of the company’s device or paper backup exposes archives addressed to that credential. A separate policy-signing root authorizes future recipients and has archive access only if explicitly included. Distributing a policy file reveals public identity information. Authenticate the initial issuer independently and protect the employee’s local profile and contact pins. A higher signed revision prevents replay through the installation UI or CLI on an intact profile. Disconnected clients retain their last installed revision. Local state rollback, a new unenrolled profile and other software are outside this control. Receipt of a new policy has no effect on existing copies. Policy validation and key wrapping run locally. The custodian can use either company reading credential, and there is no central recovery access log. Keep independent ciphertext backups.

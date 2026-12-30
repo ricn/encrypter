@@ -1,5 +1,9 @@
 # Security audits
 
+## Guest design review
+
+The [30 December 2026 model-assisted review](2026-12-30-guest-v1.md) covers two identified revisions of the proposed guest format and the [candidate compatibility vectors](../formats/interop-guest-v1.md). The [input review addendum](2026-12-30-guest-inputs.md) covers QR resource limits and executable exclusions. Implementation and release reviews remain open.
+
 ## Published reviews
 
 Each model-assisted review applies to the listed commit. The reports describe the checks and gaps at the time of each review. For current guidance, see the [security policy](../../SECURITY.md).

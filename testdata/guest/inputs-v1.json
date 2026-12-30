@@ -1,0 +1,63 @@
+{
+  "format": "mooseoft.guest-inputs.v1.1",
+  "wire_spec_sha256": "ccc5bf1e87aaedaf9051a26e28fc4bc00968715fa726071a861186e58b0a5cc3",
+  "scan": {
+    "max_side": 1280,
+    "max_pixels": 921600,
+    "max_rgba_bytes": 3686400,
+    "max_decoder_bytes": 25165824,
+    "max_other_buffer_bytes": 8388608,
+    "max_frames": 150,
+    "interval_ms": 200,
+    "frame_timeout_ms": 200,
+    "session_timeout_ms": 30000,
+    "max_results": 2,
+    "payload_bytes": 73
+  },
+  "blocked_suffixes": [
+    "action", "apk", "app", "appimage", "appinstaller", "applescript", "application", "appref-ms",
+    "appx", "appxbundle", "bat", "bash", "bundle", "cab", "cjs", "class", "cmd",
+    "com", "command", "cpl", "crx", "csh", "deb", "desktop", "dll", "dmg", "dylib", "elf",
+    "exe", "gadget", "hta", "inf", "ins", "ipa", "iso", "isp", "jar", "jnlp", "js",
+    "jse", "ksh", "lnk", "mjs", "mpkg", "msc", "msi", "msix", "msixbundle", "msp",
+    "mst", "osax", "pif", "pkg", "pl", "ps1", "ps1xml", "ps2", "psc1", "psd1", "psm1",
+    "py", "pyw", "rb", "reg", "rpm", "run", "scf", "scr", "scpt", "scptd",
+    "sh", "shortcut", "so", "sys", "tool", "url", "vb", "vbe", "vbs", "wasm",
+    "webloc", "workflow", "ws", "wsc", "wsf", "wsh", "xll", "xpi", "zsh"
+  ],
+  "blocked_prefix_hex": [
+    "2321", "efbbbf2321", "4d5a", "7f454c46", "0061736d", "6465780a",
+    "feedface", "cefaedfe", "feedfacf", "cffaedfe",
+    "cafebabe", "bebafeca", "cafebabf", "bfbafeca"
+  ],
+  "frames": [
+    [640, 480, true], [1280, 720, true], [720, 1280, true], [960, 960, true],
+    [1281, 1, false], [1, 1281, false], [1280, 721, false], [721, 1280, false],
+    [0, 1, false], [1, 0, false], [-1, 2, false], [4294967295, 4294967295, false]
+  ],
+  "files": [
+    ["empty", "empty", "", "allow"],
+    ["REPORT.PDF", "report.pdf", "25504446", "allow"],
+    ["sample.bin", "sample.bin", "0001020304", "allow"],
+    ["zip.zip", "zip.zip", "504b0304", "allow"],
+    [".notes", "notes", "23", "allow"],
+    ["notes.exe.txt", "notes.txt", "61622321", "allow"],
+    ["invoice.pdf.ExE", "invoice.pdf", "", "source"],
+    ["invoice.pdf", "invoice.pdf.ExE", "", "portable"],
+    ["report", ".CmD", "", "portable"],
+    ["letter", "letter.desktop", "", "portable"],
+    ["readme", "readme.cOmMaNd", "", "portable"],
+    ["letter", "letter.Ps1", "", "portable"],
+    ["notes", "notes.LNK", "", "portable"],
+    ["renamed", "renamed.pdf", "7f454c46", "portable"],
+    ["résumé", "résumé.pdf", "4d5a", "portable"],
+    ["data", "data", "cffaedfe", "portable"],
+    ["plain", "plain", "2321", "portable"],
+    ["plain", "plain", "efbbbf2321", "portable"],
+    ["short", "short", "efbbbf23", "allow"],
+    ["note", "note.exe.", "", "portable"],
+    ["note", "note.exe ", "", "portable"],
+    ["note", "aux.txt", "", "portable"],
+    ["note", "a.txt:stream", "", "portable"]
+  ]
+}

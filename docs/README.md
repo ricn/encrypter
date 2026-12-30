@@ -18,6 +18,10 @@
 | --- | --- |
 | [Architecture](../ARCHITECTURE.md) | The two clients, the four shared crates, and the decisions made when creating or opening an archive. |
 | [Threat model](threat-model.md) | What the offline design protects and which risks depend on the device, clock, backups, and recipients. |
+| [Guest sharing feasibility](guest-feasibility.md) | Browser verification measurements, the guest download decision and remaining device tests. |
+| [Guest attachment v1 draft](formats/guest-v1.md) | Proposed framing, guest credentials, signed access, recovery and open design questions. |
+| [Guest v1 input rules](formats/guest-inputs-v1.md) | QR scanning limits, executable file exclusions and checks at preview, publication and read time. |
+| [Guest v1 compatibility checks](formats/interop-guest-v1.md) | Reproduce the candidate fixtures and check who can reach review with each credential. |
 | [Identity format](formats/identity-v1.md) | Recovery derivation, device membership, contact cards, and company policy records. |
 | [Passphrase vault](formats/vault-upgrades.md) | Retained v1 settings and a plan for upgrading local credentials. |
 | [Package format](formats/package-v1.md) | The encrypted envelope, signed payload, collection rules, and interoperability fixtures. |

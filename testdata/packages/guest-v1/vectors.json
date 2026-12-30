@@ -1,0 +1,376 @@
+{
+  "format": "mooseoft.guest-v1.vectors.1",
+  "spec_sha256": "ccc5bf1e87aaedaf9051a26e28fc4bc00968715fa726071a861186e58b0a5cc3",
+  "salt": "e69cd5a5d2155c279f415d88fca72916",
+  "public_inputs_sha256": "88ec81825b2f7c5142c7126f593f84a4ac499234ef98c2b16ea884804285119f",
+  "memberships": {
+    "sender": "6c20b2188f844adcdaf0c40a36f85c17ee62e55fc85a841b5ca8e29d821c470a",
+    "company": "8119c85027aae875b29580d9dde0abd4f8c16c35e15ba2242e3b8b015197c352"
+  },
+  "cases": [
+    {
+      "id": "guest-only",
+      "name": "sample.bin",
+      "content_length": 0,
+      "content_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "length": 23752,
+      "sha256": "b3c09d98a083a897e818656fcfe9a908fbd3c59faec68ba6a6c6d312b71ba920",
+      "expect": {
+        "guest": "review",
+        "wrong-guest": "unwrap",
+        "sender-daily": "unwrap",
+        "sender-paper": "unwrap",
+        "company-daily": "unwrap",
+        "company-paper": "unwrap"
+      },
+      "fields": {
+        "reference": "7XUQ",
+        "text_sha256": "d1fbb57bdf370dfd86d68a424fbe0808d62319e7080183adf84c0402b6e6dd53",
+        "compact_sha256": "1bcac8ea10a0af30703295c49252b9ba746794bd80c7513b35b4136725d091f4",
+        "header_sha256": "56fd064c1f51cad828591865579c8d8b5c778b33a53f5ffd8b4929bd7d0c1013",
+        "commitment": "6d32501f65e1f4ac6ceb1a677e080fcf57674fca7ebff6ea5c0856986cf4eb0e",
+        "inner_length": 23530,
+        "inner_sha256": "d20139a3ae5ed8a4f84111eebeec7be8e99c286bd2298c1ff173866b849ea523",
+        "manifest_sha256": "2f8730d6de21117bcc026c4ddd4969e6a2072639a10ec0caa7cff48237e9d40c"
+      }
+    },
+    {
+      "id": "retained-sender",
+      "name": "sample.bin",
+      "content_length": 1,
+      "content_sha256": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+      "length": 27449,
+      "sha256": "74814e5dfdb421cc781289d0a452dd2c7739bd89c6d6875810ec4b50edbb97c5",
+      "expect": {
+        "guest": "review",
+        "wrong-guest": "unwrap",
+        "sender-daily": "review",
+        "sender-paper": "review",
+        "company-daily": "unwrap",
+        "company-paper": "unwrap"
+      },
+      "fields": {
+        "reference": "7XUQ",
+        "text_sha256": "f84dd8969270596f63c991d1c76a5b2d16ee786fe628b735af367ffb32ac03c1",
+        "compact_sha256": "39922b88e4d4c8460cd74718983bbff6b4886dce67a584005b6408659a98232b",
+        "header_sha256": "d5508f3741dd7e01ca9c27f971bbb8b3ff9d9baf7292cf112795ffa57fba339f",
+        "commitment": "9308cfa89ab38cba5e3be9bd2a620d3fb6588991a09850e3ed924a0d9f99d491",
+        "inner_length": 23801,
+        "inner_sha256": "c6bb9ecd8f7075423d82de1ea18b903e410e352b9dd5a682513ce32407d3eddc",
+        "manifest_sha256": "dea744cfc291154cd08ae6b55d79b6e3186683b0284009ac3f5ab2a2c647ce82"
+      }
+    },
+    {
+      "id": "required-company",
+      "name": "sample.bin",
+      "content_length": 65537,
+      "content_sha256": "2deb0bd2129a9d3aed91e3cff58b3993752be549642890a3e853ec1065f9b617",
+      "length": 93249,
+      "sha256": "16ba885e9a5ec0852b56e2b824d37b91da113229e1669f7a3fcfdc9796b19422",
+      "expect": {
+        "guest": "review",
+        "wrong-guest": "unwrap",
+        "sender-daily": "unwrap",
+        "sender-paper": "unwrap",
+        "company-daily": "review",
+        "company-paper": "review"
+      },
+      "fields": {
+        "reference": "XWLM",
+        "text_sha256": "4ea559fa373c4a049545f3b3887487a33a23984b7b7fc4e876480edd4bee4bd5",
+        "compact_sha256": "8c666b2cc89fe07eaa4db434f17679c4020362308d332cebdff14acddd3b511e",
+        "header_sha256": "397b2a0e0465f1e30b52f3583c179fcfe5ae5ecc58fbccb67f15eaaa2c59ff87",
+        "commitment": "20bfc4b9eeba1215921394facfe15f20f383627bf23661ede1c7c90ae1b82787",
+        "inner_length": 89345,
+        "inner_sha256": "11fff102b39b364aaec5374f2f44614e11e032fe3242b2a8ca9948d364b9aad8",
+        "manifest_sha256": "836f848c60fb2f6e74eb7d8cc0af0fae0437705c8353a89fa8e247be989bdb6b"
+      }
+    },
+    {
+      "id": "all-three",
+      "name": "sample.bin",
+      "content_length": 4028,
+      "content_sha256": "1d46952e633faae239dac94381b9c07212d87c1bd5ae7a57035205b64443f0d4",
+      "length": 35186,
+      "sha256": "abd8a257aad70410f40fc6fa4bcb8a00b0b7433920113b8b428da34154b59c39",
+      "expect": {
+        "guest": "review",
+        "wrong-guest": "unwrap",
+        "sender-daily": "review",
+        "sender-paper": "review",
+        "company-daily": "review",
+        "company-paper": "review"
+      },
+      "fields": {
+        "reference": "QMXI",
+        "text_sha256": "ded6ccb788f795bc6ee947e4b2ec53b9e8c47a978639b73a3fcc2d91431ad479",
+        "compact_sha256": "09568252316a8dea3a95c63ca3a315d2a19892616e0181518dc77177fa2ff323",
+        "header_sha256": "5cde4272d55fb84d430763959f03e100f86c2636671575fe06b378130d7bad3f",
+        "commitment": "5611c85815540226bcfd8144c4b78e5568126d070b1c386580897e63c0142319",
+        "inner_length": 28096,
+        "inner_sha256": "e861883a09c6057df9c0927fe56239aa0aa87061d8396989cbd49e7d3475d163",
+        "manifest_sha256": "200adcf4ca0d379fe4d43a5ba3f77c5960c20f94173589b37abc63d05d05c8ca"
+      }
+    },
+    {
+      "id": "sender-as-company",
+      "name": "sample.bin",
+      "content_length": 4027,
+      "content_sha256": "7e4cc8fd0a4ce5eb3ba91d528388f3c1e92d27ab2ade2f95b9a55cac841922ad",
+      "length": 31493,
+      "sha256": "4a5d38582e938132c2303427d8e8d78481e396afbd38abfdd6638b69469b1a6c",
+      "expect": {
+        "guest": "review",
+        "wrong-guest": "unwrap",
+        "sender-daily": "review",
+        "sender-paper": "review",
+        "company-daily": "unwrap",
+        "company-paper": "unwrap"
+      },
+      "fields": {
+        "reference": "JQ4W",
+        "text_sha256": "67f0f1f7cffc8f250053f0f48ac7e47ec4a9996a4b8e676357978f4f7ce39978",
+        "compact_sha256": "4405e9e2ed5ce50c8bf974b734676c60160ffe08673b0ba44766652749036d52",
+        "header_sha256": "35dbd98e761daa04cc812ab6e88eb91e24d9ea27ae5a24a75210a4219d03cc3e",
+        "commitment": "41a06a641bfba58822448cb8406bf3f2b77878abe8d0788ed26b67a78e655239",
+        "inner_length": 27829,
+        "inner_sha256": "d21c06228a10eb4d56af258927fa6823474e4c5fcc073114fd0535d8ff1b6ccb",
+        "manifest_sha256": "2895b999eef482daff80632fbc67322c3df68dd5872313a84e51c837eb8f7eba"
+      }
+    },
+    {
+      "id": "combined-roles",
+      "name": "sample.bin",
+      "content_length": 4029,
+      "content_sha256": "002163ce18d0167f2d439bdfd3c5458c4950af5432ee32e6c2c5f4b28abdb60c",
+      "length": 31495,
+      "sha256": "08a588a5d20dc1c120e9875445cbfabfb3362770dcf976c372fcada22b3ab18b",
+      "expect": {
+        "guest": "review",
+        "wrong-guest": "unwrap",
+        "sender-daily": "review",
+        "sender-paper": "review",
+        "company-daily": "unwrap",
+        "company-paper": "unwrap"
+      },
+      "fields": {
+        "reference": "VVYZ",
+        "text_sha256": "8773b8fda4bf30ca9b27fa4d5c58cc46321d51e33f44d4e3ab60527358000ee4",
+        "compact_sha256": "d750153c255d1b76490758928fbf7f27c08abeb514eb0c9413dd461ed8a5da9f",
+        "header_sha256": "3f0d36327faf8cff35e5bd6b058239f2f9c0965b15a1b555732b0d1d5a6b4757",
+        "commitment": "d604d232f055da6d80b21c755938898905fcb8eaf26dabac14c764df67670523",
+        "inner_length": 27831,
+        "inner_sha256": "361ca5475bba2cc2cbbe835b3a3206da0c53a450eb9649bcb95344486a03398f",
+        "manifest_sha256": "1ec4a8a0c6413b8161b560ec31ba0c35dbacf6a19a39ddb187ed467587fa34b5"
+      }
+    },
+    {
+      "id": "mismatched-binding",
+      "name": "sample.bin",
+      "content_length": 33,
+      "content_sha256": "5d8fcfefa9aeeb711fb8ed1e4b7d5c8a9bafa46e8e76e68aa18adce5a10df6ab",
+      "length": 27482,
+      "sha256": "3c8c56243aae0e788a753eebccd14d9f56b6105c201d3fc8600ae20e2d51f16f",
+      "expect": {
+        "guest": "role",
+        "wrong-guest": "unwrap",
+        "sender-daily": "review",
+        "sender-paper": "review",
+        "company-daily": "unwrap",
+        "company-paper": "unwrap"
+      },
+      "fields": {
+        "reference": "7J6T",
+        "text_sha256": "90550245bbbed4d5008ef4af2d0e671d204020bf01a28f8f01711f46a2a6aea8",
+        "compact_sha256": "89cf3f375bab15c5df2db6dcd17766b08b1988e03598e860056d91fb7d06297c",
+        "header_sha256": "b295faafd0cb0d00409a115d5e4ec5d7298f449b693c97796af42983cb803bd8",
+        "commitment": "f5102598e8b207c6c168e718322b3ce6eddc5f8995fc28259e1e42406f694f0b",
+        "inner_length": 23834,
+        "inner_sha256": "0a1d76cbd8166dfee39e95ab38619aae603c3b36ade325586a1e2a8cb42177e0",
+        "manifest_sha256": "26b07d0d10fa4a2bbe57701a13554fc011cc61c6de2873e5221dd85d17f5339a"
+      }
+    },
+    {
+      "id": "missing-guest",
+      "name": "sample.bin",
+      "content_length": 34,
+      "content_sha256": "14cdbf171499f86bd18b262243d669067efbdbb5431a48289cf02f2b5448b3d4",
+      "length": 23755,
+      "sha256": "e54ee113edd343083172f520be56c441155082354ea6f4768ff4713e4a7349e2",
+      "expect": {
+        "guest": "role",
+        "wrong-guest": "unwrap",
+        "sender-daily": "unwrap",
+        "sender-paper": "unwrap",
+        "company-daily": "unwrap",
+        "company-paper": "unwrap"
+      },
+      "fields": {
+        "reference": "E6D6",
+        "text_sha256": "51cc127ba5f93add6cd93bb8917eff61ef95a6a0aaf0328d02b7af635b53e519",
+        "compact_sha256": "0c5f362b548f2af681cfe654519761f4587ddc0dc9d96ab1569befe37a196662",
+        "header_sha256": "3f181609a65aa93bbe28c0d74fc9a224f7a1a6fe2ffd6526874505c0f5ad3e87",
+        "commitment": "f54b92f8c528c914ac258f58f646a5d42efea0e6f05dbeec04f36f0f768e38c7",
+        "inner_length": 23533,
+        "inner_sha256": "8ffc56b76ee8c9e743ba20f34e140a395a29b45ec68e27a8f339db8c7254e348",
+        "manifest_sha256": "01790a11b73de9b387608b2ca208e2d2e69a00707d5b898a6c0abcaa71d94fec"
+      }
+    },
+    {
+      "id": "wrong-daily",
+      "name": "sample.bin",
+      "content_length": 35,
+      "content_sha256": "f12dd12340cb84e4d0d9958d62be7c59bb8f7243a7420fd043177ac542a26aaa",
+      "length": 27484,
+      "sha256": "decc92b2a72d5cb4f6a6624a312a04c6c780512a3632788f31c09ad6b398d1c1",
+      "expect": {
+        "guest": "review",
+        "wrong-guest": "unwrap",
+        "sender-daily": "unwrap",
+        "sender-paper": "unwrap",
+        "company-daily": "role",
+        "company-paper": "review"
+      },
+      "fields": {
+        "reference": "3IDY",
+        "text_sha256": "2a896a67385cd86d478a4a35e411e28e56e2d576eff1f7c626c93694fd98abda",
+        "compact_sha256": "398854617c62445d9148de4c33b08fa0d32796b1ab619dc8359337bad3743282",
+        "header_sha256": "ae18f21ff5d1c32398c066a9c52f9107e1656e128f85db5887a279f78c2ce657",
+        "commitment": "1e9c5967636848d797d938c1b581a2a7675871a9d9b16c47dd3554220a2fa500",
+        "inner_length": 23836,
+        "inner_sha256": "c80aa57fe4b9081ec9f764f91a54ef1424f88be1aa0a12e24f415be9ae42d693",
+        "manifest_sha256": "b0549a277dfbc039deb12c1478ccc666dab3639b4db45eda9b964132c7d2fce1"
+      }
+    },
+    {
+      "id": "wrong-paper",
+      "name": "sample.bin",
+      "content_length": 36,
+      "content_sha256": "5d7e2d9b1dcbc85e7c890036a2cf2f9fe7b66554f2df08cec6aa9c0a25c99c21",
+      "length": 27485,
+      "sha256": "2f90e6e93fcabd0dc6344213dafe34f3305e9a3e649eb9cb15585fe9fe79253e",
+      "expect": {
+        "guest": "review",
+        "wrong-guest": "unwrap",
+        "sender-daily": "unwrap",
+        "sender-paper": "unwrap",
+        "company-daily": "role",
+        "company-paper": "role"
+      },
+      "fields": {
+        "reference": "NTRL",
+        "text_sha256": "6dd8b9beacf2c4363efbbf21b080367d0134f7fdc90284376ef995bcb7ca0f73",
+        "compact_sha256": "ea10aeb2c14a2688dbcab116404dc73cd6efe1d61d280b8bcde43817836fc3b1",
+        "header_sha256": "db83ed8ee842c56a6a47873e2cdd7f93836c72e9f26ce25e45d0f4aed37dfcd4",
+        "commitment": "65d62ef0f987f2e10fc89f8b58e18ad5319f1ebd7751dde4172b3d0f0dcbce64",
+        "inner_length": 23837,
+        "inner_sha256": "a1b8fdd4fb36a802a233b7e9ed2dfe7f22ca9bc91d60afe85b6da32b16f9d9d4",
+        "manifest_sha256": "2a852509cacb6cf29eb31d56dee160e5b63af99eb86d8a5c02c9ca91b8d8ada6"
+      }
+    },
+    {
+      "id": "wrong-package",
+      "name": "sample.bin",
+      "content_length": 37,
+      "content_sha256": "f4d285f47a1e4959a445ea6528e5df3efab041fa15aad94db1e2600b3f395518",
+      "length": 23794,
+      "sha256": "de3383fc449e6bac20dbb545cdebf12b6b8de6d18cc71cfa7ee7b45f1bd464d6",
+      "expect": {
+        "guest": "integrity",
+        "wrong-guest": "unwrap",
+        "sender-daily": "unwrap",
+        "sender-paper": "unwrap",
+        "company-daily": "unwrap",
+        "company-paper": "unwrap"
+      },
+      "fields": {
+        "reference": "6HBJ",
+        "text_sha256": "bd0809d97c284dc305bab0b063c0abf18daedab28dcf89bb2ac7e040b7692893",
+        "compact_sha256": "f765c4aafd92e4c0ad786e071a04d6654f490acecc077bf48a336ad33840420b",
+        "header_sha256": "bad98affef7e23fa8c924d2ad91a922b12779bf87f4744bbca7c07d1c1ce9c4a",
+        "commitment": "91ce47695baf31f5c5186e8187f84116750851ccae695e495f643db2e0b9ba5f",
+        "inner_length": 23572,
+        "inner_sha256": "d00651179bce2d908d357ebff46ca4a98a3f8c988103d42819398d336af922b2",
+        "manifest_sha256": "73ca89d1a15ba6a94fad4e9426937101e5ae242aac63dda8fed1a139171c247a"
+      }
+    },
+    {
+      "id": "changed-header",
+      "name": "sample.bin",
+      "content_length": 38,
+      "content_sha256": "a2fd0e15d72c9d18f383e40016f9ddc706673c54252084285aaa47a812552577",
+      "length": 23795,
+      "sha256": "6e66a68e50202ee584be5533f94b224905d07315b7faaa4bb5df90e9032b1bea",
+      "expect": {
+        "guest": "integrity",
+        "wrong-guest": "unwrap",
+        "sender-daily": "unwrap",
+        "sender-paper": "unwrap",
+        "company-daily": "unwrap",
+        "company-paper": "unwrap"
+      },
+      "fields": {
+        "reference": "ABHR",
+        "text_sha256": "8df53409242475c38a53bf5cd1d6ab642509731f052eabd5a25be17866267691",
+        "compact_sha256": "a613d86c29750b6a970151f7550f130707022a1d71c6e1be28ad1d2565550edc",
+        "header_sha256": "af89049efa2c6e883d1f8d1d6bce09fb6ba0982a93a06d654114ac04a8889b8e",
+        "commitment": "7f597ded5c5d9416354f3d510af0fc591edbecf39649427f7c3c56cb4a78ec59",
+        "inner_length": 23573,
+        "inner_sha256": "f102bdf773755de48a5ba69364df3090e5988e7ce69cfc53a6b09fb55ec93fdd",
+        "manifest_sha256": "38d2d1f2f9be9cb02a810a7feb71929857f585633dbba605b89a340aa2beddbf"
+      }
+    },
+    {
+      "id": "foreign-retained",
+      "name": "sample.bin",
+      "content_length": 39,
+      "content_sha256": "4aba23aea5e2a91b7807cf3026cdd10a1c38533ce55332683d4ccb88456e0703",
+      "length": 27488,
+      "sha256": "934b65be3b37f8d1fcc5f801eccb6eea07b1052e8e900d147d7946ab3cfbc489",
+      "expect": {
+        "guest": "role",
+        "wrong-guest": "unwrap",
+        "sender-daily": "unwrap",
+        "sender-paper": "unwrap",
+        "company-daily": "role",
+        "company-paper": "role"
+      },
+      "fields": {
+        "reference": "ZYOW",
+        "text_sha256": "9c5ae33d09ba1024ecfd8fc318c6f04d1b61794b09359a799176517caef81d87",
+        "compact_sha256": "e33c38a8aeaf579c68cfa20cb44dcd02292ffdb091c18d54eae40353af1d5fa8",
+        "header_sha256": "6420dcc0e6158344601329e6a210f3243c4328b15adad83f3d38fe6352e0b310",
+        "commitment": "0ebef25bfcfd5d52e634c5fd8021028d5bdd06eee54e62aadb9c0224da20e54b",
+        "inner_length": 23840,
+        "inner_sha256": "f18bb8e90266c65d38d2dd26eaab7c67e3d5ee0de6dac185c18be31e72d763c7",
+        "manifest_sha256": "40362de660e2f3627b572b3a92688767e523f4b7e3c5e4c1e09e0144105aa5a6"
+      }
+    },
+    {
+      "id": "duplicate-key",
+      "name": "sample.bin",
+      "content_length": 40,
+      "content_sha256": "5faa4eec3611556812c2d74b437c8c49add3f910f10063d801441f7d75cd5e3b",
+      "length": 27489,
+      "sha256": "3ea59203e25b9d8df9cfc439019824c96151c7526abff4ac5ff55e04720d9ecf",
+      "expect": {
+        "guest": "role",
+        "wrong-guest": "unwrap",
+        "sender-daily": "unwrap",
+        "sender-paper": "unwrap",
+        "company-daily": "role",
+        "company-paper": "role"
+      },
+      "fields": {
+        "reference": "FTHS",
+        "text_sha256": "41531c6e6d19d069085ec0cf4c756c3b0aa27c88c21677a58003ec4ea6854ee0",
+        "compact_sha256": "6c51792153b5d08372695505ebb969617855fe1387e7c010a97936a1d1f06aa5",
+        "header_sha256": "bf09e2c6cbb3962972e41df3389a5f73cc3766f55a64c93dca771470a544fee2",
+        "commitment": "cc337a08110e8f5c8b6a7f8c7013c4d2d62dfbd9fb5c50337518c88f15654362",
+        "inner_length": 23841,
+        "inner_sha256": "445e7b5aa6d4d7a36c8527b77d2b10ca2319360208837a09fc07cba8e99d4905",
+        "manifest_sha256": "8f462be50d0ec6946b25be8aaed6da2b760095af4c15fe9907de34ca7ca44ebe"
+      }
+    }
+  ]
+}

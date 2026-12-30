@@ -1,0 +1,24 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>Public v1 worker test</title>
+<pre id="log">input status start load verify heap MiB</pre>
+<script src="measure.js"></script>
+<script>
+const log = document.getElementById("log");
+async function run() {
+    for (const [name, expected] of CASES) {
+        const response = await fetch(name, {cache: "no-store"});
+        if (!response.ok) throw Error(name);
+        const result = await measure(await response.blob(), expected === "cancelled");
+        const {status, startup, load, verify, heap, terminate} = result;
+        log.textContent += "\n" + [name, status, Math.round(startup),
+            Math.round(load ?? terminate ?? 0), Math.round(verify ?? 0),
+            ((heap ?? 0) / 1048576).toFixed(1)].join(" ");
+        if (status !== expected) throw Error(name);
+    }
+    log.textContent += "\nPassed";
+    log.textContent += "\nSave picker " + typeof showSaveFilePicker;
+    log.textContent += "\nDirectory picker " + typeof showDirectoryPicker;
+}
+run().catch(e => log.textContent += "\nFailed " + e);
+</script>
