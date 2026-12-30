@@ -1,8 +1,11 @@
 """Run the v1 verifier in a new worker per file, with zero plaintext output."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 from ipaddress import IPv4Address, IPv4Network
 import json
+import re
 import secrets
 import shutil
 import subprocess
@@ -27,6 +30,14 @@ CASES = [
     (str(LIMIT), "cancelled"),
     ("signed-v1.moose", "verified"),
 ]
+HANDOFF = [
+    ("digest", "rejected"),
+    (str(4 << 20), "verified"),
+    (str(4 << 20), "cancelled"),
+    (str(4 << 20), "verified"),
+]
+RSS_CASES = [(str(n), "verified") for n in (0, 1 << 20, 4 << 20, LIMIT)]
+RSS_CASES.extend([(str(LIMIT), "cancelled"), (str(LIMIT), "verified")])
 
 
 def check(page, root, name, expected):
@@ -40,42 +51,134 @@ def check(page, root, name, expected):
     assert result["status"] == expected
 
 
-def sample_memory(page, root):
-    # Separate run so process sampling does not affect the timing results.
-    session = page.context.browser.new_browser_cdp_session()
+def check_handoff(page, root, name, expected):
+    """Measure an independent 4 MiB marker. Never export fixture contents."""
+    picker = page.locator("input")
+    picker.set_input_files(root / name)
+    page.evaluate("""cancel => new Promise((ready, reject) => {
+        const input = document.querySelector("input").files[0];
+        window.pending = measure(input, cancel, true, () => new Promise(resolve => {
+            window.sendInput = resolve;
+            ready();
+        }));
+        window.pending.catch(reject);
+    })""", expected == "cancelled")
+    # Playwright WebKit emulates offline by blocking even File.arrayBuffer().
+    # Deny HTTP(S) from readiness on, and enable its offline mode at download.
+    blocked = []
 
-    def renderers():
-        processes = session.send("SystemInfo.getProcessInfo")["processInfo"]
-        return sorted(str(p["id"]) for p in processes if p["type"] == "renderer")
+    def deny_request(route):
+        blocked.append(True)
+        route.abort()
 
-    pids = renderers()
+    network = re.compile(r"^https?://")
+    page.context.route(network, deny_request)
+    if page.context.browser.browser_type.name != "webkit":
+        page.context.set_offline(True)
+        assert not page.evaluate("navigator.onLine")
+    result = page.evaluate("""async () => {
+        window.sendInput();
+        const result = await window.pending;
+        delete window.pending;
+        delete window.sendInput;
+        if (result.sample !== undefined) {
+            const blob = new Blob([result.sample], {type: "application/octet-stream"});
+            delete result.sample;
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(blob);
+            link.download = "marker.bin";
+            link.textContent = "Download marker";
+            link.onclick = () => setTimeout(() => {
+                URL.revokeObjectURL(link.href);
+                link.remove();
+            }, 1000);
+            document.body.append(link);
+        }
+        return result;
+    }""")
+    page.context.set_offline(True)
+    page.context.unroute(network, deny_request)
+    assert not blocked, "unexpected network request during verification"
+    picker.set_input_files([])
+    print(name, result)
+    assert result["status"] == expected
+    link = page.locator("a[download]")
+    assert link.count() == int(expected == "verified"), "unexpected marker availability"
+    if expected != "verified":
+        return
+    with page.expect_download(timeout=10000) as event:
+        link.click()
+    link.wait_for(state="detached", timeout=5000)
+    assert event.value.suggested_filename == "marker.bin"
+    assert event.value.path().read_bytes() == bytes(range(256)) * 16384
+    print("Offline 4 MiB marker matched after URL cleanup")
+
+
+def browser_rss(rows, browser_pid, renderers):
+    """Include new helpers in the browser total even if they start mid-download."""
+    sizes = {}
+    children = {}
+    for row in rows.splitlines():
+        pid, parent, rss = map(int, row.split())
+        sizes[pid] = rss
+        children.setdefault(parent, []).append(pid)
+    if browser_pid not in sizes:
+        raise ValueError("browser exited during sampling")
+    group = {browser_pid}
+    pending = [browser_pid]
+    while pending:
+        for child in children.get(pending.pop(), ()):
+            if child not in group:
+                pending.append(child)
+                group.add(child)
+    if not renderers or not renderers <= group:
+        raise ValueError("renderer left the test browser during sampling")
+    return (sum(sizes[p] for p in renderers) / 1024,
+            sum(sizes[p] for p in group) / 1024, len(group))
+
+
+@contextmanager
+def sample_memory(page, session):
+    """Sample a stable renderer set and the disposable browser's process tree."""
+    def processes(kind):
+        info = session.send("SystemInfo.getProcessInfo")["processInfo"]
+        return {p["id"] for p in info if p["type"] == kind}
+
+    browser_pid, = processes("browser")
+    renderers = processes("renderer")
 
     def resident_mib():
-        output = subprocess.check_output(["ps", "-o", "rss=", "-p", ",".join(pids)])
-        return sum(map(int, output.split())) / 1024
+        output = subprocess.check_output(["ps", "-axo", "pid=,ppid=,rss="])
+        return browser_rss(output, browser_pid, renderers)
 
-    for size, cancel in [(0, False), (1 << 20, False), (4 << 20, False),
-                         (LIMIT, False), (LIMIT, True), (LIMIT, False)]:
-        samples = [resident_mib()]
-        stop = threading.Event()
+    samples = [resident_mib()]
+    stop = threading.Event()
 
-        def sample():
-            while not stop.wait(0.01):
-                samples.append(resident_mib())
+    def sample():
+        while not stop.wait(0.01):
+            samples.append(resident_mib())
 
-        sampler = threading.Thread(target=sample)
-        sampler.start()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(sample)
         try:
-            check(page, root, str(size), "cancelled" if cancel else "verified")
+            yield
         finally:
             stop.set()
-            sampler.join()
-        page.wait_for_timeout(500)
-        assert pids == renderers() and len(samples) > 1
-        print("Renderer RSS in MiB before, peak, after", samples[0], max(samples), resident_mib())
+            future.result()
+    page.wait_for_timeout(500)
+    assert len(samples) > 1, "no in-operation memory samples"
+    stable = renderers == processes("renderer")
+    after = resident_mib()
+    print("Process counts", sorted({row[2] for row in samples}), "samples", len(samples))
+    for i, label in enumerate(("Renderer", "Browser tree")):
+        if i == 0 and not stable:
+            print("Renderer comparison unavailable because the renderer set changed")
+            continue
+        print(label, "RSS in MiB before, peak, after",
+              samples[0][i], max(row[i] for row in samples), after[i])
 
 
-def automate(root, rss):
+def automate(root, rss, handoff):
     from browser import browser
 
     assets = {
@@ -84,10 +187,20 @@ def automate(root, rss):
     }
     with browser(assets) as page:
         page.add_script_tag(path=root / "measure.js")
-        if rss:
-            return sample_memory(page, root)
-        for name, expected in CASES:
-            check(page, root, name, expected)
+        session = page.context.browser.new_browser_cdp_session() if rss else None
+        downloads = []
+        page.on("download", lambda event: downloads.append(event))
+        cases = RSS_CASES if rss else CASES
+        run = check
+        if handoff:
+            cases, run = HANDOFF, check_handoff
+        for name, expected in cases:
+            if handoff:
+                page.context.set_offline(False)
+            before = len(downloads)
+            with sample_memory(page, session) if rss else nullcontext():
+                run(page, root, name, expected)
+            assert len(downloads) == before + int(handoff and expected == "verified")
 
 
 def device_server(root, bind):
@@ -154,11 +267,18 @@ def serve(root, bind):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Enable Python assertions for browser verification checks")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", help="Playwright browser name or serve")
     parser.add_argument("--bind", default="127.0.0.1", help="private test interface for serve")
-    parser.add_argument("--rss", action="store_true", help="sample Chrome renderer memory")
+    parser.add_argument("--handoff", action="store_true", help="transfer a synthetic download marker")
+    parser.add_argument("--rss", action="store_true", help="sample Chromium renderer and process group memory")
     args = parser.parse_args()
+    if args.target == "serve" and (args.rss or args.handoff):
+        parser.error("--rss and --handoff require a desktop browser")
+    if args.rss and args.target not in ("chrome", "msedge", "chromium"):
+        parser.error("--rss requires a Chromium browser")
     with TemporaryDirectory() as tmp:
         root = Path(tmp) / "fixtures"
         subprocess.run(["target/release/examples/guest_probe", root], check=True)
@@ -175,4 +295,4 @@ if __name__ == "__main__":
         if args.target == "serve":
             serve(root, args.bind)
         else:
-            automate(root, args.rss)
+            automate(root, args.rss, args.handoff)

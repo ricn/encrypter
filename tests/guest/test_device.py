@@ -10,6 +10,15 @@ import verify
 
 
 class DeviceTest(unittest.TestCase):
+    def test_rss_includes_new_browser_children_but_not_unrelated_processes(self):
+        # pid, parent pid, RSS in KiB. The newest subprocess precedes its parent.
+        rows = b"44 43 1024\n42 41 2048\n41 1 512\n43 41 1024\n99 1 4096\n"
+        self.assertEqual(verify.browser_rss(rows, 41, {42}), (2, 4.5, 4))
+        with self.assertRaises(ValueError):
+            verify.browser_rss(rows, 41, {42, 99})
+        with self.assertRaises(ValueError):
+            verify.browser_rss(rows, 40, {42})
+
     def test_device_server_is_read_only_and_confined_to_test_assets(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)
