@@ -148,7 +148,7 @@ When changing a dependency or the lockfile, run the following command from the r
 cargo deny --workspace --locked check advisories sources --warn unmaintained
 ```
 
-The [dependency policy](deny.toml) checks direct and transitive dependencies for vulnerabilities, unsoundness and maintenance notices. Only maintenance notices are downgraded to warnings. Yanked releases and unapproved registries or Git sources fail the check. The sole approved registry is crates.io. Review the [local patches](Cargo.toml) separately in [compat/rpassword](compat/rpassword) and [compat/zbus](compat/zbus).
+The [dependency policy](deny.toml) checks direct and transitive dependencies for vulnerabilities, unsoundness and maintenance notices. Only maintenance notices are downgraded to warnings. Yanked releases and unapproved registries or Git sources fail the check. The sole approved registry is crates.io. Review the [local patch](Cargo.toml) in [compat/rpassword](compat/rpassword) separately.
 
 When upgrading the scanner, run the command once to populate the cache. Then add `--offline` before `check` for both versions and compare the RustSec IDs using the same lockfile and cached advisory database.
 

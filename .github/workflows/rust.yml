@@ -106,7 +106,7 @@ jobs:
       - name: Verify administrator provisioning in the native machine store
         run: python3 -B tests/managed_installation.py
       # Cargo 1.100 keeps compiled crates in each profile's build directory.
-      # The local patches are outside the workspace. Test the same package
+      # The local patch is outside the workspace. Test the same package
       # selection on PRs without deleting artifacts or publishing a cache.
       - &clean-cargo
         name: Check cache cleanup on PRs and remove local crates before caching
@@ -114,11 +114,6 @@ jobs:
         shell: bash
         run: |
           args=(--frozen --workspace -p rpassword)
-          # Only Linux builds zbus. Selecting it on other runners makes Cargo
-          # request registry versions missing from their offline cache.
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            args+=(-p zbus)
-          fi
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             args+=(--dry-run)
           fi

@@ -1,7 +1,7 @@
 [workspace]
 members = ["crates/*", "apps/cli", "apps/desktop"]
-# Keep patches standalone so tools can load each manifest individually.
-exclude = ["compat/rpassword", "compat/zbus"]
+# Keep the compatibility patch independently loadable by tooling.
+exclude = ["compat/rpassword"]
 default-members = ["apps/cli"]
 resolver = "3"
 
@@ -9,9 +9,6 @@ resolver = "3"
 # rpassword 7.5.5 displays the prompt before disabling terminal echo. Keep the
 # prompt inside the backend's guarded read until upstream includes this fix.
 rpassword = { path = "compat/rpassword" }
-# GPUI's Linux accessibility and portal clients require zbus 5. Backport
-# RUSTSEC-2026-0724 until they accept a patched upstream release.
-zbus = { path = "compat/zbus" }
 
 [workspace.package]
 version = "0.1.6"
