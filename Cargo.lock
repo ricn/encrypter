@@ -4722,7 +4722,7 @@ dependencies = [
  "cap-fs-ext",
  "cap-std",
  "directories",
- "io-lifetimes 2.0.4",
+ "io-lifetimes 3.0.2",
  "keyring",
  "libc",
  "rand 0.10.5",
