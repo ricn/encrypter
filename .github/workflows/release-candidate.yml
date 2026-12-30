@@ -21,6 +21,7 @@ on:
       - 'tests/check-macos-workspace.sh'
       - 'tests/managed_installation.py'
       - 'tests/install-release-tools.sh'
+      - 'compat/cargo-auditable/**'
       - 'tests/launch-linux.sh'
       - 'tests/release_exchange.py'
       - 'crates/mooseoft-app/tests/packaged_clients.rs'

@@ -68,9 +68,8 @@ def executable_name(client, target):
 
 
 def resolved_packages(metadata):
-    # Stable cargo-auditable follows non-dev edges of platform-filtered cargo
-    # metadata. Workspace feature unification can include optional packages
-    # which never produced a compiler artifact for this client.
+    # This is an upper bound. Optional features from other targets or
+    # workspace members can introduce packages this client never builds.
     nodes = {p["id"]: p["deps"] for p in metadata["resolve"]["nodes"]}
     pending = [metadata["resolve"]["root"]]
     resolved = set()
@@ -101,9 +100,9 @@ def check_inventory(client, metadata, actual, embedded):
         if p["source"] not in (None, REGISTRY):
             raise ValueError("Unexpected Cargo source")
         local = p["source"] is None
-        expected.add((name, version, "local" if local else "crates.io", package_id == root))
         if package_id not in actual:
             continue
+        expected.add((name, version, "local" if local else "crates.io", package_id == root))
         component = {"type": "application" if package_id == root else "library",
                      "name": name, "version": version}
         if name in patches:
@@ -122,8 +121,8 @@ def check_inventory(client, metadata, actual, embedded):
 
     records = embedded["packages"]
     reported = {(p["name"], p["version"], p["source"], p.get("root", False)) for p in records}
-    if patches or reported != expected or len(records) != len(resolved):
-        raise ValueError("Embedded inventory or compatibility patches differ from locked target")
+    if patches or reported != expected or len(records) != len(actual):
+        raise ValueError("Embedded inventory or compatibility patches differ from compiled packages")
     print(f"{client}: {len(actual)} compiled packages, {len(resolved - actual)} resolution-only")
     return components
 
@@ -265,7 +264,7 @@ def build(client, target):
     messages = subprocess.check_output([
         "cargo", "auditable", "build", "--locked", "--release", "-p", client,
         "--message-format=json-render-diagnostics",
-    ])
+    ], env={**os.environ, "MOOSEOFT_AUDIT_CLIENT": client})
     compiled, static = set(), {}
     binary = None
     for message in map(json.loads, messages.splitlines()):
