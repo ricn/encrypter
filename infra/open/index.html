@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Download test · Mooseoft Encrypter</title>
+  <link rel="icon" href="data:,">
+  <style>@STYLE@</style>
+</head>
+<body>
+  <header>
+    <div class="brand"><span aria-hidden="true">@MARK@</span>Mooseoft</div>
+    <span class="badge">Synthetic test</span>
+  </header>
+  <main>
+    <h1>Test a local download</h1>
+    <p class="intro">Try downloading two samples generated in your browser. This test never asks for a file or a key.</p>
+    <section aria-label="Sample downloads">
+      <div class="check">
+        <strong id="status" role="status">Checking your browser…</strong>
+        <output>Wait for the ready message before disconnecting.</output>
+        <noscript>Enable JavaScript to run this test.</noscript>
+      </div>
+      <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+        <symbol id="file" viewBox="0 0 36 42">
+          <path d="M5 1h16l12 12v24a4 4 0 0 1-4 4H5a4 4 0 0 1-4-4V5a4 4 0 0 1 4-4Z" fill="#fff1df"/>
+          <path d="M21 1v9a3 3 0 0 0 3 3h9" fill="#ffc795"/>
+        </symbol>
+        <symbol id="arrow" viewBox="0 0 24 24">
+          <path d="M12 3v12m-5-5 5 5 5-5M4 16v3q0 2 2 2h12q2 0 2-2v-3"/>
+        </symbol>
+      </svg>
+      <div class="row">
+        <svg class="file" aria-hidden="true" viewBox="0 0 36 42"><use href="#file"/></svg>
+        <div><h2>Empty file</h2><span>0 bytes</span></div>
+        <button disabled aria-label="Download empty file"><svg aria-hidden="true"><use href="#arrow"/></svg>Download</button>
+      </div>
+      <div class="row">
+        <svg class="file" aria-hidden="true" viewBox="0 0 36 42">
+          <use href="#file"/><path d="M9 21h16M9 26h16M9 31h9"/>
+        </svg>
+        <div><h2>Sample file</h2><span>4 MiB</span></div>
+        <button disabled aria-label="Download 4 MiB sample file"><svg aria-hidden="true"><use href="#arrow"/></svg>Download</button>
+      </div>
+    </section>
+    <p class="note">Both samples suggest the same filename. Use an empty folder and check your browser’s prompts before replacing a file.</p>
+  </main>
+  <script>@SCRIPT@</script>
+</body>
+</html>
