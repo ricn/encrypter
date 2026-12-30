@@ -24,7 +24,8 @@ curl -fsSL --retry 3 --max-time 60 --max-filesize 1048576 \
 verify_digest "$work/tool.crate" fb53604bb3adb21bf08e2ba8277a9b6aa33e3d67345adf53f9889a71b3978cf2
 tar -xzf "$work/tool.crate" -C "$work"
 patch="$PWD/compat/cargo-auditable/client-tree.patch"
-(cd "$work/$crate" && git apply --no-index "$patch")
+# Keep the archive's LF bytes even on Windows, where Git normally writes CRLF.
+(cd "$work/$crate" && git -c core.autocrlf=false apply --no-index "$patch")
 verify_digest "$work/$crate/src/collect_audit_data.rs" ca732f65207676640c160eb3285ea29fbd55837d8afe1e03874887b32d28f033
 for pin in serde_json@1.0.157 rustix@1.1.6 libc@0.2.191 linux-raw-sys@0.12.1 zmij@1.0.23; do
     cargo update --manifest-path "$work/$crate/Cargo.toml" -p "${pin%@*}" --precise "${pin#*@}"

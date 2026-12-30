@@ -7,3 +7,4 @@
 /docs/formats/guest-inputs-v1.md text eol=lf
 /testdata/guest/inputs-v1.json text eol=lf
 /testdata/packages/message.txt text eol=lf
+/compat/cargo-auditable/client-tree.patch text eol=lf
