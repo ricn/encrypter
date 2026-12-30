@@ -1,22 +1,37 @@
-const measure = (file, cancel, marker = false, beforeInput = null) => new Promise((resolve, reject) => {
+const measure = (file, cancel, options = {}) => new Promise((resolve, reject) => {
+    const {marker = false, beforeInput, signal} = options;
     const start = performance.now();
     const worker = new Worker("worker.js");
-    const timer = setTimeout(() => {
-        worker.terminate();
-        reject(Error("worker timed out"));
-    }, 15000);
     const metrics = {};
-    const fail = error => {
+    let timer;
+    const stop = () => {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
         worker.terminate();
+    };
+    const fail = error => {
+        stop();
         reject(error);
     };
+    const abort = () => fail(new DOMException("Canceled", "AbortError"));
+    if (signal?.aborted) return abort();
+    signal?.addEventListener("abort", abort);
+    const timeout = () => fail(Error("worker timed out"));
+    timer = setTimeout(timeout, 15000);
     worker.onerror = event => fail(Error(event.message));
     worker.onmessage = async ({data}) => {
         if (data.status === "ready") {
             metrics.startup = performance.now() - start;
             try {
-                if (beforeInput) await beforeInput();
+                if (beforeInput) {
+                    // Bound the manual disconnect step separately from worker execution.
+                    clearTimeout(timer);
+                    timer = setTimeout(() => fail(new DOMException("Trial expired", "TimeoutError")), 120000);
+                    await beforeInput();
+                    if (signal?.aborted) return;
+                    clearTimeout(timer);
+                    timer = setTimeout(timeout, 15000);
+                }
                 worker.postMessage({file, marker});
             } catch (error) {
                 fail(error);
@@ -25,8 +40,7 @@ const measure = (file, cancel, marker = false, beforeInput = null) => new Promis
         }
         if (data.status === "opened" && !cancel) return;
         const before = performance.now();
-        worker.terminate();
-        clearTimeout(timer);
+        stop();
         if (cancel && data.status === "opened") {
             metrics.terminate = performance.now() - before;
             worker.onmessage = () => reject(Error("late worker result"));
