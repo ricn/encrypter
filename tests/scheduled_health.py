@@ -18,6 +18,8 @@ class Result(NamedTuple):
     conclusion: Optional[str]
     run: int
     sha: str
+    attempt: Optional[float] = None
+    unassigned: bool = False
 
 
 class Check(NamedTuple):
@@ -31,7 +33,9 @@ class Check(NamedTuple):
         if result is None:
             return "overdue" if enabled < cutoff else "starting"
         if result.conclusion is None:
-            return "overdue" if now - result.start > 7200 else "running"
+            # A rerun keeps the original schedule date but waits from its own start.
+            pending = now - (result.attempt or result.start)
+            return "overdue" if pending > 7200 or result.start < cutoff else "running"
         failed = result.conclusion != "success"
         if result.start < cutoff:
             if not failed and enabled >= cutoff:
@@ -54,6 +58,11 @@ def timestamp(value):
 
 def latest_jobs(run):
     return api(f"runs/{int(run['id'])}/jobs?filter=latest")["jobs"]
+
+
+def never_assigned(job):
+    # GitHub cancels a queued job after repeated failures to find a hosted runner.
+    return job["conclusion"] == "cancelled" and job.get("runner_id") == 0 and job.get("steps") == []
 
 
 def successful_dispatches(workflow, failed_at):
@@ -90,7 +99,8 @@ def recent(workflow, checks, now):
             check = pending.pop(job["name"], None)
             if check is None:
                 continue
-            result = Result(timestamp(run["created_at"]), job["conclusion"], int(run["id"]), run["head_sha"])
+            result = Result(timestamp(run["created_at"]), job["conclusion"], int(run["id"]), run["head_sha"],
+                            timestamp(run.get("run_started_at") or run["created_at"]), never_assigned(job))
             results[check] = result
             # Only a failure within the scheduled interval can be cleared.
             if check.status(result, now, 0) == "failed" and job["completed_at"]:
@@ -106,7 +116,8 @@ def notice(repo, check, result):
     url = f"https://github.com/{repo}/actions"
     if result is None:
         return f"{check.name} {url}/workflows/{check.workflow}"
-    return f"{check.name} {result.sha} {url}/runs/{result.run}"
+    reason = " (no runner assigned)" if result.unassigned else ""
+    return f"{check.name} {result.sha} {url}/runs/{result.run}{reason}"
 
 
 def checks():

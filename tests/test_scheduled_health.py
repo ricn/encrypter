@@ -176,6 +176,43 @@ class ScheduleTests(unittest.TestCase):
         self.assertIn("overdue RustSec", output)
         self.assertEqual(len(paths), 1)
 
+    def test_rerun_of_an_older_schedule_gets_its_own_pending_limit(self):
+        keychain = health.Check("native-recovery.yml", "macOS Keychain", 7)
+        for age, waiting, expected in (
+            (health.DAY, 60, "running"),
+            (health.DAY, 7201, "overdue"),
+            # Repeated reruns cannot hide a missed weekly schedule.
+            (8 * health.DAY + 1, 60, "overdue"),
+        ):
+            with self.subTest(age=age, waiting=waiting):
+                rerun = run(101, self.now - age, conclusion=None)
+                rerun["run_started_at"] = timestamp(self.now - waiting)
+                code, output, _ = self.monitor([
+                    {"workflow_runs": [rerun]},
+                    {"jobs": [dict(name=keychain.name, conclusion=None)]},
+                ], [keychain])
+                self.assertEqual(code, int(expected == "overdue"))
+                self.assertIn(expected + " macOS Keychain", output)
+
+    def test_missing_runner_is_reported_and_still_fails(self):
+        keychain = health.Check("native-recovery.yml", "macOS Keychain", 7)
+        for conclusion, runner, steps, missing in (
+            ("cancelled", 0, [], True),
+            ("cancelled", 7, [dict(name="Set up job")], False),
+            ("failure", 7, [dict(name="Set up job")], False),
+            ("failure", 0, [], False),
+        ):
+            with self.subTest(conclusion=conclusion, runner=runner):
+                code, output, _ = self.monitor([
+                    {"workflow_runs": [run(101, self.now - health.DAY, conclusion="failure")]},
+                    {"jobs": [dict(name=keychain.name, conclusion=conclusion, runner_id=runner, steps=steps,
+                                   completed_at=timestamp(self.now - 600))]},
+                    {"workflow_runs": []},
+                ], [keychain])
+                self.assertEqual(code, 1)
+                self.assertIn("failed macOS Keychain", output)
+                self.assertEqual(output.endswith("/runs/101 (no runner assigned)\n"), missing)
+
     def test_schedule_and_dispatch_lookup_errors_fail_privately(self):
         error = ValueError("private diagnostic")
         for responses in ([error], [
