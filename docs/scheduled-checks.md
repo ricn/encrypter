@@ -17,14 +17,16 @@ After Monday's CodeQL run, [verify the downloadable Rust database](../CONTRIBUTI
 
 The [monitor](../tests/scheduled_health.py) checks the latest non-skipped scheduled attempt of each job. A failure or cancellation triggers an alert. To clear it before the next scheduled run, dispatch the same workflow on `main` after the failed job finishes. Both the workflow and the named job must succeed. The next monitor run reports `ok` with the manual run's revision and link. Pull requests and pushes do not count.
 
-Only scheduled runs count toward the deadline. A job is overdue after its usual interval plus 24 hours, or after two hours pending. A manual success cannot extend that deadline. After a cron change, the new interval starts at the merge on `main` if the last scheduled run succeeded or no run exists yet. If all Actions schedules stop, the monitor cannot alert. Check its own history weekly or run the command below independently from a full checkout of current `main`.
+Only scheduled runs count toward the deadline. A job is overdue after its usual interval plus 24 hours, or after two hours pending. Re-running a scheduled job restarts the two-hour limit but keeps the original schedule date. A manual success cannot extend that deadline. After a cron change, the new interval starts at the merge on `main` if the last scheduled run succeeded or no run exists yet. If all Actions schedules stop, the monitor cannot alert. Check its own history weekly or run the command below independently from a full checkout of current `main`.
 
 ```sh
 python3 -B tests/test_scheduled_health.py
 GITHUB_REPOSITORY=ricn/encrypter python3 -B tests/scheduled_health.py
 ```
 
-The live command needs an authenticated GitHub CLI with read access to Actions. It prints only statuses, job names, revisions and GitHub links. The offline tests simulate a failure, recovery, delays and missing runs.
+The live command needs an authenticated GitHub CLI with read access to Actions. It prints only statuses, job names, revisions, GitHub links and a fixed note for missing runners. The offline tests simulate a failure, recovery, delays, missing runs and missing runners.
+
+**No runner assigned** means the job was cancelled before any step ran, usually because GitHub had no hosted runner available. The check still counts as failed because nothing was tested. Re-run the failed job on the original schedule once capacity returns.
 
 ## Verify private alerts
 

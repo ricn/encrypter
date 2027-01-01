@@ -133,3 +133,25 @@ scope = "Traced recipient.rs wrapping and opening through single_shot.rs, aead.r
 evidence = "Compared the checksummed 0.15.2 and 0.15.3 archives. Linux job 163190253575 on 2d8d277 passed fresh encapsulation, randomness failure, the draft-04 receiver case and independent Python v1 archive exchange. Windows and format checks also passed."
 method = "ai-assisted"
 model = "OpenAI GPT-6"
+
+[[review]]
+name = "zbus"
+version = "5.19.3"
+checksum = "02fe17943936ef422f1e867126531aff27e0380c0d7e4485deb083601536085b"
+reviewer = "ricn"
+reviewed = 2027-01-01
+scope = "Changes since 5.19.2 that fix RUSTSEC-2026-0752 in the Linux accessibility and portal clients. Checked object tree locking in object_server and the fdo interfaces. Transports, authentication and unchanged code are outside this review."
+evidence = "Verified the release archive. ObjectServer::root returns a synchronous guard that each reviewed caller drops before awaiting an interface. Message parsing files match 5.19.2. The deadlock itself was not reproduced. Linux x86-64 CI job 164324907480 on 3c1a1b7 passed the four desktop D-Bus tests."
+method = "ai-assisted"
+model = "Anthropic Claude Opus 5.6"
+
+[[review]]
+name = "zbus"
+version = "6.12.0"
+checksum = "fd203c4e2f4b1ab4d0f23aa334d6efccbddb6d2b749602c57cf8a851a8fdc28f"
+reviewer = "ricn"
+reviewed = 2027-01-01
+scope = "Selected changes since 6.10.0 in the Linux notification, portal and keyring clients. Checked D-Bus decoding, message field and argument parsing, connection close handling and object change records. Match rules, other runtimes, handover and the remaining object server changes are outside this review."
+evidence = "Verified the release archive. ArrayDeserializer::new rejects a declared length beyond the data, and parser/args.rs stops at the first argument it cannot bound. Cargo trees omit zbus on macOS and Windows. Linux x86-64 CI job 164324907480 on 3c1a1b7 passed the four desktop D-Bus tests."
+method = "ai-assisted"
+model = "Anthropic Claude Opus 5.6"
