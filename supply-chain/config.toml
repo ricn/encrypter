@@ -3365,29 +3365,29 @@ version = "4.4.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.zbus]]
-version = "5.19.2"
+version = "5.19.3"
 criteria = "safe-to-deploy"
 notes = """
 reviewer = "ricn"
-reason = "The Linux accessibility and portal clients need the fixed upstream 5.x line to retire our backport."
+reason = "Clears RUSTSEC-2026-0752 for the Linux accessibility and portal clients."
 mitigation = "Pin this release, keep Linux D-Bus regressions in CI and seek peer coverage before renewal."
 expires = 2027-02-25
 method = "ai-assisted"
-model = "OpenAI GPT-6"
-evidence = "Compared the archived release with compat/zbus. Reviewed connection/socket_reader.rs invalid message handling, pending replies, field parsing and the null result check in connection/socket/unix.rs. Other transports and dispatch paths remain outside this review. The locked archive matched Cargo.lock. In an offline Linux ARM64 harness the four desktop D-Bus tests passed with and without a passwd entry, including header extensions, flag handling, field rejection and peer credentials."
+model = "Anthropic Claude Opus 5.6"
+evidence = "Compared the checksum-verified 5.19.2 and 5.19.3 archives. object_server/mod.rs and node.rs now take short synchronous locks on the object tree and release them before awaiting an interface. Changes and signals use a separate lock. Message parsing files did not change. Cargo trees select this version only on Linux. Transports and the code unchanged since 5.19.2 were not reviewed again. The deadlock was not reproduced."
 """
 
 [[exemptions.zbus]]
-version = "6.10.0"
+version = "6.12.0"
 criteria = "safe-to-deploy"
 notes = """
 reviewer = "ricn"
-reason = "The Linux desktop notification and portal clients use the fixed 6.x bus reader."
+reason = "Clears RUSTSEC-2026-0752 for the Linux notification, portal and keyring clients."
 mitigation = "Pin this release, keep Linux D-Bus regressions in CI and seek peer coverage before renewal."
 expires = 2027-02-25
 method = "ai-assisted"
-model = "OpenAI GPT-6"
-evidence = "Traced connection/socket_reader.rs ignore_message, pending reply errors and message/parser/fields.rs through the Linux desktop dependency graph. This review does not cover every executor or bus implementation. Compared the verified 6.9.0 and 6.10.0 archives. The Linux ARM64 desktop D-Bus tests passed in isolation, including reply serial preservation and rejection of invalid field codes and types."
+model = "Anthropic Claude Opus 5.6"
+evidence = "Compared selected files in the checksum-verified 6.10.0 and 6.12.0 archives, covering wire/dbus/de.rs, message/parser, connection close handling and object_server/records.rs. Declared array lengths are checked against the data before elements are read. The release spans 77 changed files. Match rules, other runtimes and most of the remaining object server changes were not read in full."
 """
 
 [[exemptions.zbus-lockstep]]
@@ -3405,29 +3405,29 @@ criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
 
 [[exemptions.zbus_macros]]
-version = "5.19.2"
+version = "5.19.3"
 criteria = "safe-to-deploy"
 notes = """
 reviewer = "ricn"
-reason = "The fixed upstream 5.x bus client requires matching macros."
+reason = "The fixed 5.x bus client requires matching macros."
 mitigation = "Pin this release, keep Linux D-Bus regressions in CI and seek peer coverage before renewal."
 expires = 2027-02-25
 method = "ai-assisted"
-model = "OpenAI GPT-6"
-evidence = "Compared src/iface.rs against 5.19.0. The source change propagates signal documentation and provides default text. Other generated paths retain baseline risk. The matching macros built in the offline Linux ARM64 header test harness."
+model = "Anthropic Claude Opus 5.6"
+evidence = "Compared src with 5.19.2. Only documentation changed. No build script. Existing macro expansion retains baseline risk."
 """
 
 [[exemptions.zbus_macros]]
-version = "6.10.0"
+version = "6.12.0"
 criteria = "safe-to-deploy"
 notes = """
 reviewer = "ricn"
-reason = "The fixed 6.x bus client needs matching procedural macros."
+reason = "The fixed 6.x bus client requires matching macros."
 mitigation = "Pin this release, keep Linux D-Bus regressions in CI and seek peer coverage before renewal."
 expires = 2027-02-25
 method = "ai-assisted"
-model = "OpenAI GPT-6"
-evidence = "The src trees in the verified 6.9.0 and 6.10.0 packages match. This comparison does not cover every macro expansion. The matching macros built in the offline Linux ARM64 header test harness."
+model = "Anthropic Claude Opus 5.6"
+evidence = "Read the full src delta from 6.10.0. The new wire.rs rejects GVariant-only types in signatures, and iface.rs returns two errors instead of replying directly. The delta adds no file, network, process or environment access. No build script. Unchanged expansion code was not reviewed again."
 """
 
 [[exemptions.zbus_names]]
@@ -3439,16 +3439,16 @@ version = "4.3.5"
 criteria = "safe-to-deploy"
 
 [[exemptions.zbus_utils]]
-version = "6.2.1"
+version = "6.3.0"
 criteria = "safe-to-deploy"
 notes = """
 reviewer = "ricn"
-reason = "The 6.x D-Bus code generator needs checked structure conversions."
+reason = "zbus 6.12.0 and zgvariant 2.1.0 need this release."
 mitigation = "Pin this release, keep Linux D-Bus regressions in CI and seek peer coverage before renewal."
 expires = 2027-02-25
 method = "ai-assisted"
-model = "OpenAI GPT-6"
-evidence = "Inspected src/derive/variant.rs against 6.2.0. Generated fields use iterator access and return IncorrectType for missing values. Other generated code was outside the delta. Verified the release archive and the Linux desktop dependency path."
+model = "Anthropic Claude Opus 5.6"
+evidence = "Read the src delta from 6.2.1, including signature/parser.rs depth limits and the new string.rs. Its one unchecked UTF-8 conversion runs only after every byte was checked as non-null ASCII. No build script. Unchanged code was not reviewed again."
 """
 
 [[exemptions.zbus_xml]]
@@ -3528,13 +3528,30 @@ criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
 
 [[exemptions.zgvariant]]
-version = "2.0.0"
+version = "2.1.0"
 criteria = "safe-to-deploy"
+notes = """
+reviewer = "ricn"
+reason = "Clears RUSTSEC-2026-0751 for the Linux keyring client."
+mitigation = "Pin this release, keep Linux D-Bus regressions in CI and seek peer coverage before renewal."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "Anthropic Claude Opus 5.6"
+evidence = "Read src/shared_signature.rs, whose unsafe pointer stays valid through the Arc it holds, and the signature length and structure error changes. A local test with the field types of the oo7 0.7.3 keyring file wrote identical bytes under 2.0.0 and 2.1.0, and each version read the other's files. The rest of the decoder was not reviewed in full."
+"""
 
 [[exemptions.zgvariant_derive]]
-version = "2.0.0"
+version = "2.1.0"
 criteria = "safe-to-deploy"
-notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
+notes = """
+reviewer = "ricn"
+reason = "zgvariant 2.1.0 requires matching macros."
+mitigation = "Pin this release, keep Linux D-Bus regressions in CI and seek peer coverage before renewal."
+expires = 2027-02-25
+method = "ai-assisted"
+model = "Anthropic Claude Opus 5.6"
+evidence = "Compared src with 2.0.0. Only documentation changed. The expansion lives in zbus_utils 6.3.0. No build script."
+"""
 
 [[exemptions.zlib-rs]]
 version = "0.6.9"
@@ -3544,19 +3561,6 @@ criteria = "safe-to-deploy"
 version = "1.0.23"
 criteria = "safe-to-deploy"
 notes = "Pre-existing at 2790bf6, review build-time execution, file and network access before renewal."
-
-[[exemptions.zocket]]
-version = "0.2.2"
-criteria = "safe-to-deploy"
-notes = """
-reviewer = "ricn"
-reason = "zbus and its runtime now use this socket implementation on Linux."
-mitigation = "Keep the exact lockfile pin and obtain review of descriptor ownership and ancillary data handling."
-expires = 2027-02-25
-method = "ai-assisted"
-model = "OpenAI GPT-6"
-evidence = "Read src/recv.rs and src/control.rs for truncation reporting, descriptor ownership and Linux close-on-exec flags. Other OS paths remain unverified."
-"""
 
 [[exemptions.zocket]]
 version = "0.3.0"
@@ -3572,7 +3576,7 @@ evidence = "Traced recv_with_space in src/recv.rs, control buffer sizing, OwnedF
 """
 
 [[exemptions.zoter]]
-version = "0.3.0"
+version = "0.3.1"
 criteria = "safe-to-deploy"
 notes = """
 reviewer = "ricn"
@@ -3580,8 +3584,8 @@ reason = "The lockfile includes the optional zbus handover dependency."
 mitigation = "Keep handover disabled pending review of inherited descriptors and state transfer."
 expires = 2027-02-25
 method = "ai-assisted"
-model = "OpenAI GPT-6"
-evidence = "Inspected src/memfd.rs and src/limit.rs. The Linux desktop feature graph omits zoter on both ARM64 and x86-64."
+model = "Anthropic Claude Opus 5.6"
+evidence = "The notifier.rs and queue.rs changes move to the zocket 0.3.0 API. The store module moved to store/mod.rs and was not compared line by line. Cargo trees for Linux ARM64 and x86-64 omit zoter."
 """
 
 [[exemptions.zruntime]]
