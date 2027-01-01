@@ -129,7 +129,7 @@ fn write_samples(
         }
         set_field(&view, cx, "pass", VAULT);
         click(cx, "run-file");
-        if length > 4 * 1024 * 1024 {
+        if length > 32 * 1024 * 1024 {
             refused(&view, cx);
             assert!(!out.exists());
             continue;
@@ -158,7 +158,7 @@ fn write_samples(
         // The last sample also exercises the actual clipboard image in the
         // offline browser. Keep it on the same private pipe as the test keys.
         #[cfg(target_os = "macos")]
-        if length == 4 * 1024 * 1024 && std::env::var_os("MOOSEOFT_GUEST_BROWSER").is_some() {
+        if length == 32 * 1024 * 1024 && std::env::var_os("MOOSEOFT_GUEST_BROWSER").is_some() {
             click(cx, "guest-qr");
             click(cx, "guest-qr-copy");
             cx.update(|_, cx| {
@@ -218,7 +218,7 @@ fn integrated_guest_exchange(tcx: &mut TestAppContext) {
             (1, true),
             (4027, true),
             (65535, false),
-            (4194305, false),
+            (33554433, false),
         ],
         &mut *receipts,
     );
@@ -231,7 +231,7 @@ fn integrated_guest_exchange(tcx: &mut TestAppContext) {
             (4029, false),
             (65536, true),
             (65537, false),
-            (4194304, true),
+            (33554432, true),
         ],
         &mut *receipts,
     );

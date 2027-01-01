@@ -22,7 +22,7 @@ def compile_worker():
     if version != "7.0.5":
         raise SystemExit("Use Emscripten 7.0.5")
     settings = ["STACK_SIZE=2097152", "INITIAL_MEMORY=8388608", "ALLOW_MEMORY_GROWTH=1",
-                "MAXIMUM_MEMORY=33554432", "EXPORTED_FUNCTIONS=_main,_mooseoft_approve_sample",
+                "MAXIMUM_MEMORY=134217728", "EXPORTED_FUNCTIONS=_main,_mooseoft_approve_sample",
                 "EXPORTED_RUNTIME_METHODS=FS,callMain,HEAPU8", "ENVIRONMENT=worker"]
     subprocess.run(["cargo", "rustc", "--release", "--locked", "-p", "mooseoft-app",
                     "--features", "guest-candidate", "--example", "guest_candidate",

@@ -21,7 +21,7 @@ impl GuestSource {
         let length = guest_input_length(&file)?;
         ensure!(
             length <= wire::MAX_FILE as u64,
-            "guest files may be at most 4 MiB"
+            "guest files may be at most 32 MiB"
         );
         Ok(Self {
             file,
@@ -195,7 +195,7 @@ impl Profile {
         ensure!(!path.try_exists()?, "destination already exists");
         plan.audience.check(&self.guest_authorization()?.audience)?;
         plan.source.check()?;
-        let bytes = wire::MAX_WIRE as u64;
+        let bytes = wire::max_wire(plan.length());
         space::check_file_space(bytes, Some((path, bytes)))?;
         let mut stage = private_stage()?;
         let receipt = wire::stage_file(

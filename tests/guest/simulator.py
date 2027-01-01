@@ -13,7 +13,7 @@ from threading import Event, Thread
 import time
 
 HERE = Path(__file__).resolve().parent
-SIZES = {"guest-only": 0, "size-65536": 65536, "required-company": 65537, "size-4194304": 4194304}
+SIZES = {"guest-only": 0, "size-65536": 65536, "required-company": 65537, "size-33554432": 33554432}
 
 
 def safari_rss(rows, safari_pid):
@@ -161,15 +161,15 @@ def run(call, udid, pairs):
         return result
 
     for name, action in (("guest-only", "review"), ("size-65536", "review"),
-                         ("required-company", "review"), ("size-4194304", "wrong"),
-                         ("size-4194304", "cancel"), ("size-4194304", "review")):
+                         ("required-company", "review"), ("size-33554432", "wrong"),
+                         ("size-33554432", "cancel"), ("size-33554432", "review")):
         print(name, action, flush=True)
         with sample(pid):
             result = trial(name, action)
             print("Elapsed ms", result["ms"], "peak reported heap bytes so far", result["heap"], flush=True)
 
     # Keep a live review across a real navigation. A reload cannot satisfy this check.
-    trial("size-4194304", "leave")
+    trial("size-33554432", "leave")
     call("/url", {"url": "about:blank"})
     assert call("/execute/sync", {"script": "return location.href === 'about:blank'", "args": []})
     call("/back", {})

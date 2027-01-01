@@ -2,7 +2,7 @@
 (() => {
     const $ = id => document.getElementById(id);
     const key = $("key");
-    const limit = 5 * 1024 * 1024;
+    const limit = 33 * 1024 * 1024;
     const ready = "Ready to open files offline";
     const unsupported = "This browser can’t download the decrypted file locally. Try a supported browser.";
     const badKey = "Check the guest key and try again with the matching attachment.";
@@ -74,7 +74,7 @@
         };
         current.onerror = event => { event.preventDefault(); fail(); };
         current.onmessageerror = fail;
-        timer = setTimeout(fail, 30000);
+        timer = setTimeout(fail, 120000);
         return current;
     }
 
@@ -114,7 +114,7 @@
         reset("Checking the attachment…");
         const current = epoch;
         if (count !== 1) return reset("Choose one guest attachment.", true);
-        if (file.size > limit) return reset("Choose a guest attachment of at most 5 MiB.", true);
+        if (file.size > limit) return reset("Choose a guest attachment of at most 33 MiB.", true);
         try {
             const prefix = new Uint8Array(await file.slice(0, 10).arrayBuffer());
             if (epoch !== current) return;

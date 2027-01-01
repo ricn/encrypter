@@ -8,7 +8,7 @@ The [model-assisted design review](../audits/2026-12-30-guest-v1.md) assessed th
 
 The statement that no client implements this format in the [pinned draft](guest-v1.md) describes the design review snapshot. This update supersedes that status only. The draft, input rules and candidate 1 vectors retain their published hashes. The [release decision](../guest-release.md) identifies the opt-in implementations and remaining approvals.
 
-The local clients use `MOOSEGT` version 1, suite 1 for one regular file up to 4 MiB. The 5 MiB attachment preflight cap does not relax the tighter framing limits. `MOOSECT` stays on the signed v1 path. Neither dispatch retries the other on failure. The browser checks the signed guest role for the supplied credential and package before review. Native recovery requires the matching retained or company role. Guest rewrap is unsupported. The reader accepts grouped or compact text after the prefix. Camera input passes the single 73-byte grouped payload to the QR parser. The compact form is manual only.
+The local clients use `MOOSEGT` version 1, suite 1 for one regular file up to 32 MiB. The 33 MiB attachment preflight cap does not relax the tighter framing limits. `MOOSECT` stays on the signed v1 path. Neither dispatch retries the other on failure. The browser checks the signed guest role for the supplied credential and package before review. Native recovery requires the matching retained or company role. Guest rewrap is unsupported. The reader accepts grouped or compact text after the prefix. Camera input passes the single 73-byte grouped payload to the QR parser. The compact form is manual only.
 
 ## Reproduce the checks
 
@@ -50,7 +50,7 @@ MOOSEOFT_GUEST_FIXTURES="$trial/fresh" cargo test --locked --release -p mooseoft
 
 On 30 December 2026 on macOS arm64, the [Rust exchange](../../crates/mooseoft-app/tests/guest_candidate.rs) matched all 84 pinned and 126 fresh decisions, including the refusal phase. The signed binding mismatch denied the guest and preserved both sender paths. The test overwrote the source buffer before approving each eligible guest result and compared the released digest with the original. It also checked a restored membership and a daily key presented for paper access.
 
-In the opposite direction, Rust staged nine fresh attachments from open regular files. The [Python check](../../tests/guest/check_rust.py) received the synthetic pairs over a private pipe, verified the signatures and header commitment, checked every original byte and compared the signed audience and native openings. The cases covered all six audience combinations, empty and one-byte files, both framing boundaries and 4 MiB. The [browser experiment](../guest-feasibility.md#guest-candidate-worker) separately tests the same Rust guest authorization in WebAssembly.
+In the opposite direction, Rust staged nine fresh attachments from open regular files. The [Python check](../../tests/guest/check_rust.py) received the synthetic pairs over a private pipe, verified the signatures and header commitment, checked every original byte and compared the signed audience and native openings. The cases covered all six audience combinations, empty and one-byte files, both framing boundaries and the largest permitted file. The [browser experiment](../guest-feasibility.md#guest-candidate-worker) separately tests the same Rust guest authorization in WebAssembly.
 
 ## Integrated client exchange
 
@@ -74,9 +74,9 @@ MOOSEOFT_LEGACY_CLI="$older/target/release/mooseoft" tests/guest/exchange.sh chr
 
 ### What the checks prove
 
-- The [GPUI test](../../apps/desktop/src/tests/guest_exchange.rs) saves nine attachments. The [terminal driver](../../tests/guest/test_exchange.py) creates nine more with the same disposable profiles. For each client the source lengths are 0, 1, 4,027, 4,028, 4,029, 65,535, 65,536, 65,537 and 4,194,304 bytes. Both refuse a source one byte over the limit. The [independent reader adapter](../../tests/guest/check_rust.py) checks the original counting bytes, signed name, signatures, header commitment, reference, guest binding and complete ordered identity roles against the public memberships. It independently opens the paper slots. Daily credentials stay in their test vaults and the native clients exercise daily access.
+- The [GPUI test](../../apps/desktop/src/tests/guest_exchange.rs) saves nine attachments. The [terminal driver](../../tests/guest/test_exchange.py) creates nine more with the same disposable profiles. For each client the source lengths are 0, 1, 4,027, 4,028, 4,029, 65,535, 65,536, 65,537 and 33,554,432 bytes. Both refuse a source one byte over the limit. The [independent reader adapter](../../tests/guest/check_rust.py) checks the original counting bytes, signed name, signatures, header commitment, reference, guest binding and complete ordered identity roles against the public memberships. It independently opens the paper slots. Daily credentials stay in their test vaults and the native clients exercise daily access.
 - The [Python writer](../../tests/guest/write_vectors.py) also addresses the test custodian’s public device and paper keys. The CLI and Desktop recover the file and reject malformed signed content inside otherwise authenticated streams. Refusal checks compare the contact book before and after, check that the destination stays absent and check for zero stdout bytes. A new device restored from the same words cannot use the old daily slot. The original paper credential can export the contents. Guest rewrap is unavailable.
-- The [offline page](../../tests/guest/test_reader.py) receives both clients’ outputs, the 14 pinned cases and additional independent inputs. It checks each requested download byte for byte, including an empty file. The same public label on two pairs never authorizes a swapped key. The test holds a worker result, switches files and delivers the stale callback. The [worker checks](../../tests/guest/test_candidate.py) also submit malformed QR payloads directly to Wasm. In the macOS browser run the [camera check](../../tests/guest/test_camera.py) also takes the last GPUI clipboard PNG over the private test pipe, presents it on synthetic video and checks the approved 4 MiB company download. It never uses the physical camera.
+- The [offline page](../../tests/guest/test_reader.py) receives both clients’ outputs, the 14 pinned cases and additional independent inputs. It checks each requested download byte for byte, including an empty file. The same public label on two pairs never authorizes a swapped key. The test holds a worker result, switches files and delivers the stale callback. The [worker checks](../../tests/guest/test_candidate.py) also submit malformed QR payloads directly to Wasm. In the macOS browser run the [camera check](../../tests/guest/test_camera.py) also takes the last GPUI clipboard PNG over the private test pipe, presents it on synthetic video and checks the approved maximum-size company download. It never uses the physical camera.
 - A signed v1 archive named `.mguest` still takes the signed path in both native clients and the page asks for a guest copy. The signed-only CLI and the optional older CLI reject guest bytes named `.moose` even with the correct recovery words. The [ordinary v1 exchange](interop-v1.md) continues to run separately.
 
 ### Recorded run
@@ -102,7 +102,7 @@ The [index](../../testdata/packages/guest-v1/vectors.json) lists six decisions f
 | `wrong-daily`, `wrong-paper` | One signed company digest differs. The guest remains eligible. Daily access requires both digests. Paper alone works only in the first case. Supplying the matching local head also requires both digests. |
 | `wrong-package`, `changed-header` | A valid signature covers another package ID or another stream header. Authentication of the received stream succeeds. Review fails on the signed comparison. |
 
-The fixed set covers 14 attachments and 84 access decisions. Fresh runs with `--boundaries` cover 21 and 126. They include one byte short of, exactly at and one byte past full final segments, 65,535 and 65,536 bytes alongside the fixed 65,537 case, and the 4 MiB ceiling. The tests also vary the local membership head, exercise bad text and QR payloads, and check dispatch, slot order and encodings, size limits, truncated or appended streams, altered tags and signatures, nested CBOR and unsafe names.
+The fixed set covers 14 attachments and 84 access decisions. Fresh runs with `--boundaries` cover 22 and 132. They include one byte short of, exactly at and one byte past full final segments, 65,535 and 65,536 bytes alongside the fixed 65,537 case, a 4 MiB file and the 32 MiB ceiling. The tests also vary the local membership head, exercise bad text and QR payloads, and check dispatch, slot order and encodings, size limits, truncated or appended streams, altered tags and signatures, nested CBOR and unsafe names.
 
 ## Provenance
 
@@ -110,10 +110,12 @@ The base checkout was `a760ba84ee71e9984e33fb1aba98432c4714ff7b` plus local gues
 
 | File | SHA-256 |
 | --- | --- |
-| [Reviewed specification](guest-v1.md) | `ccc5bf1e87aaedaf9051a26e28fc4bc00968715fa726071a861186e58b0a5cc3` |
-| [Candidate index](../../testdata/packages/guest-v1/vectors.json) | `fa45afc5c1d41a5c7ffeb0393698aa58bd7ad4f91f919b55b9208778a1cce380` |
-| [Python writer](../../tests/guest/write_vectors.py) | `984c24c7125689ff32c4193f10103447c5db58b8ba5c9958e6e2e77dbc6f180d` |
-| [Separate reviewer's reader](../../tests/guest/read_vectors.py) | `6f3c323c6709028d0b34af65e9cec921d93fde38148f4dce999e0f5400fee1c2` |
+| [Specification](guest-v1.md) | `36c481644f5a9f70c7770b9b38da65f1827fb2ef9392763ae852b30975717e8f` |
+| [Candidate index](../../testdata/packages/guest-v1/vectors.json) | `a217b9010064aecd095b6d49e8385715b4bd27b81eaff02aa75d5ab5c32f36fa` |
+| [Python writer](../../tests/guest/write_vectors.py) | `a3a7d425012632423083b9411c72c2f5a35ac2b087caee90c4663ed4f94ed798` |
+| [Separate reviewer's reader](../../tests/guest/read_vectors.py) | `ec10b7a368e55df75c6b1b31f7db0ce2adfb2350c0dcdde0847286ac898403b7` |
+
+On 1 January 2027 the file limit rose to 32 MiB. The specification, size constants and index reference above changed. All 14 attachments, both signed memberships and the replay inputs stayed byte-identical. The [design review](../audits/2026-12-30-guest-v1.md) covered the earlier 4 MiB limits and names the earlier hashes.
 
 Both programs are independent of Mooseoft's Rust writer. The reviewer wrote the reader separately from the Python writer. They share the [v1 Python helpers](../../tests/signature_interop.py) for key expansion, identity fingerprints and the HPKE schedule, the same provider libraries and synthetic input recipe. Run the [pinned HPKE example and v1 exchange](interop-v1.md#provenance-and-reproduction) alongside these checks. The writer builds the stream with HKDF and AES-GCM so it can commit to the stream header before signing. The reader uses [Tink streaming AEAD](https://developers.google.com/tink/streaming-aead/aes_gcm_hkdf_streaming) and parses the signed bytes independently.
 

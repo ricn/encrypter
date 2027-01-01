@@ -222,7 +222,7 @@ def write(target, replay, boundaries):
     add("foreign-retained", 39, company=1)
     add("duplicate-key", 40, company=2)
     if boundaries:
-        for size in (65535, 65536, 4194304, 4027):
+        for size in (65535, 65536, 4194304, 33554432, 4027):
             add(f"size-{size}", size)
         # One frame and a two-byte CBOR length throughout this range.
         full = 4027 + (-(cases[-1]["fields"]["inner_length"] + 40)) % 4080

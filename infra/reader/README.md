@@ -54,7 +54,7 @@ cmp "$trial/note.txt" "$trial/recovered.txt"
 - A preview makes no key. Creation requires a controlling terminal before publication. Enter `yes` to create the file and separately to reveal the key on that terminal. Shell redirection does not capture the key. Terminal recording and scrollback can.
 - Success exits with 0. Cancellation, missing terminal or a publication error returns 1. A conflicting command line can return 2. A refusal before publication leaves the source and any competing destination alone. If the terminal closes after publication or a directory sync fails, check the destination. If you missed the key, create a fresh pair at a new path. This cannot revoke the old pair.
 - With `--no-sender-copy` or **Include me** off, the sender has no identity access unless they are the required company custodian. There is no guest-key recovery or guest rewrap.
-- Choose one regular file of up to 4 MiB. The [input rules](../../docs/formats/guest-inputs-v1.md) exclude links and executable inputs. They cannot detect all harmful files. The client signs the bytes it reads from the pinned handle. Avoid editing the source during creation.
+- Choose one regular file of up to 32 MiB. The [input rules](../../docs/formats/guest-inputs-v1.md) exclude links and executable inputs. They cannot detect all harmful files. The client signs the bytes it reads from the pinned handle. Avoid editing the source during creation.
 
 ## Test company recovery
 
@@ -93,7 +93,7 @@ On macOS arm64, Chrome 159, Playwright Firefox 146 and Playwright WebKit 26.0 op
 
 For the [camera checks](../../tests/guest/test_camera.py) add `segno==1.6.6` to that Python environment. Run `python3 -B tests/guest/test_camera.py chrome` and repeat with `firefox` and `webkit`. These tests use synthetic video. Chrome additionally runs with a virtual capture device. The macOS browser exchange takes the image from the GPUI test clipboard and feeds it to the reader.
 
-Run `python3 -B tests/guest/test_privacy.py chrome` with OpenSSL available for a disposable HTTPS origin. The [browser matrix and reproduction guide](../../docs/guest-reader-checks.md) cover the other engines, request and storage inspection, cleanup, download collisions and the remaining device checks.
+Run `python3 -B tests/guest/test_privacy.py chrome` with OpenSSL available for a disposable HTTPS origin. The [browser matrix and reproduction guide](../../docs/guest-reader-checks.md) cover the other engines, request and storage inspection, cleanup, download collisions and the remaining browser checks.
 
 ## Delivery and rollback
 
@@ -103,4 +103,4 @@ The build embeds both Wasm modules, their workers, scripts, stylesheet and bundl
 
 Startup exposes ordinary request metadata such as browser headers, loopback address and timing to the local process. The server serves only the document, keeps no request log and sets no cookies. It denies framing, network connections from the page, form submissions and microphone use. Only the reader’s own origin may request the camera. No analytics, service worker, remote assets or persistent application storage are used. The verifier holds plaintext privately until approval. Cancellation and navigation terminate the worker and discard pending results. Browser memory, extensions, clipboard, downloads and operating system buffers remain outside the page’s control. Cleanup cannot guarantee erasure.
 
-The inventory and content policy help detect accidental changes. A compromised distributor could replace the page, hashes and policy together. The test server binds only to loopback. A reviewed HTTPS deployment, production permissions, independent review and device trials remain separate release work.
+The inventory and content policy help detect accidental changes. A compromised distributor could replace the page, hashes and policy together. The test server binds only to loopback. A reviewed HTTPS deployment, production permissions, independent review and human trials remain separate release work.

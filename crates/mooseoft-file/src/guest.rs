@@ -22,8 +22,14 @@ const MAGIC: &[u8; 9] = b"MOOSEGT\x01\x01";
 const INNER: &[u8; 8] = b"MOOSEGP\x01";
 const KIND: &str = "mooseoft.guest.file.v1";
 const FIXED: usize = 86;
-pub const MAX_FILE: usize = 4 * 1024 * 1024;
-pub const MAX_WIRE: usize = 5 * 1024 * 1024;
+pub const MAX_FILE: usize = 32 * 1024 * 1024;
+pub const MAX_WIRE: usize = 33 * 1024 * 1024;
+
+/// Upper bound for an attachment holding `length` original bytes.
+/// The allowance above the original covers the header, framing, records and tags.
+pub fn max_wire(length: u64) -> u64 {
+    length.min(MAX_FILE as u64) + (MAX_WIRE - MAX_FILE) as u64
+}
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Refused {

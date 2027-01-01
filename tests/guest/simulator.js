@@ -73,7 +73,7 @@ async function run() {
     const state = await auditReader();
     check(!Object.values(state.storage).some(Boolean));
     check(!state.downloads && !state.workers && !state.urls && !state.attempts && !state.violations);
-    check(state.heap > 0 && state.heap <= 32 * 1024 * 1024);
+    check(state.heap > 0 && state.heap <= 128 * 1024 * 1024);
     if (action !== "back") $("clear").click();
     done({ok:true, ms, heap:state.heap});
 }

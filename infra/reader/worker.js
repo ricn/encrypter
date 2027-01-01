@@ -42,7 +42,7 @@ onmessage = ({data}) => {
     }
     if (started) throw Error("worker already used");
     started = true;
-    if (data.file.byteLength > 5242880 || data.key.byteLength > 73) {
+    if (data.file.byteLength > 34603008 || data.key.byteLength > 73) {
         data.key.fill(0);
         postMessage({status: "size"});
         return;

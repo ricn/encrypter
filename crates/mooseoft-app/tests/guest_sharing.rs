@@ -141,7 +141,7 @@ fn source_and_destination_refusals_leave_no_new_share() -> Result<()> {
     fs::write(&out, b"occupied")?;
     assert!(profile.publish_guest(&device, preview()?, &out).is_err());
     assert_eq!(fs::read(out)?, b"occupied");
-    fs::File::create(&input)?.set_len(4194305)?;
+    fs::File::create(&input)?.set_len(mooseoft_file::guest::MAX_FILE as u64 + 1)?;
     assert!(preview().is_err());
     Ok(())
 }

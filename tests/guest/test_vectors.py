@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 from review_terminal import run_prompted
 
 CORPUS = ROOT / "testdata/packages/guest-v1"
-INDEX_SHA256 = "fa45afc5c1d41a5c7ffeb0393698aa58bd7ad4f91f919b55b9208778a1cce380"
+INDEX_SHA256 = "a217b9010064aecd095b6d49e8385715b4bd27b81eaff02aa75d5ab5c32f36fa"
 
 
 def check_mutations(index):
@@ -73,8 +73,8 @@ def check(binary):
     index = (CORPUS / "vectors.json").read_bytes()
     assert sha256(index).hexdigest() == INDEX_SHA256, "guest-v1 candidate index changed"
     for module, digest in (
-        (reader, "6f3c323c6709028d0b34af65e9cec921d93fde38148f4dce999e0f5400fee1c2"),
-        (writer, "984c24c7125689ff32c4193f10103447c5db58b8ba5c9958e6e2e77dbc6f180d"),
+        (reader, "ec10b7a368e55df75c6b1b31f7db0ce2adfb2350c0dcdde0847286ac898403b7"),
+        (writer, "a3a7d425012632423083b9411c72c2f5a35ac2b087caee90c4663ed4f94ed798"),
     ):
         assert sha256(Path(module.__file__).read_bytes()).hexdigest() == digest, module.__name__
     expected = json.loads(index)
@@ -95,7 +95,7 @@ def check(binary):
             assert fixed["sha256"] != new["sha256"]
             for field in ("id", "expect", "length", "content_sha256", "content_length", "name"):
                 assert fixed[field] == new[field], (fixed["id"], field)
-        assert any(c["content_length"] == 4 * 1024 * 1024 for c in generated["cases"])
+        assert any(c["content_length"] == 32 * 1024 * 1024 for c in generated["cases"])
         if binary:
             check_legacy(binary.resolve(), Path(tmp))
 

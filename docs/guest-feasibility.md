@@ -4,11 +4,29 @@
 
 **Decision on [#169](https://github.com/ricn/encrypter/issues/169)** · Allow browser-managed downloads for verified guest plaintext. Guests need no installation. CLI and Desktop retain [exclusive publication](../ARCHITECTURE.md#opening-and-export) for files and directories, including encrypted attachments and recovery. The [wire draft](formats/guest-v1.md) and [input rules](formats/guest-inputs-v1.md) remain candidates. The original verification experiment uses signed v1 archives. The [candidate worker](#guest-candidate-worker) separately exercises synthetic guest attachments.
 
+## File size limit
+
+**Decision on 1 January 2027: one original file of up to 32 MiB.** Attachments can reach 33 MiB. The reader allows 128 MiB of WebAssembly memory and two minutes per check. This replaces the 4 MiB, 5 MiB, 32 MiB and 30-second trial values for [#171](https://github.com/ricn/encrypter/issues/171). Ordinary signed archives have no such limit. Guest files need one because the browser holds the whole attachment and the checked copy in memory.
+
+Guest sharing is a browser feature, and desktop browsers are its test scope. **No physical phone or Android run is planned.** Describe iOS Safari and Android Chrome as untested, and never list them as supported on the strength of the results here. The earlier iPhone and simulator observations below used smaller files.
+
+These single observations used the largest permitted file on macOS 27.0.1, Apple M4, 16 GiB, at `1fef021` plus the limit change. The [worker run](../tests/guest/test_candidate.py) measured checking and retry. The [privacy run](../tests/guest/test_privacy.py) measured Wasm memory and compared every downloaded byte, connected and disconnected.
+
+| Browser | Check | Retry after cancellation | Peak Wasm memory |
+| --- | ---: | ---: | ---: |
+| Chrome 159.0.8154.113 | 1,194 ms | 640 ms | 79.8 MiB |
+| Playwright Firefox 146.0.1 | 8,523 ms | 8,352 ms | 79.8 MiB |
+| Playwright WebKit 26.0 | 668 ms | 598 ms | 79.8 MiB |
+
+Selecting, checking and downloading the file raised Chrome's renderers from 310.0 to 434.9 MiB connected and from 322.3 to 431.8 MiB disconnected. The whole browser peaked at 800.6 and 815.9 MiB. The [sampling limits](#verification-and-download-memory) apply. Cancelling returned within timer precision, and a fresh worker then opened the same file.
+
+Edge, retail Firefox and desktop Safari have results at 4 MiB only.
+
 ## Local client trial
 
 Follow the [local test guide](../infra/reader/README.md) to build the opt-in Desktop and CLI senders and run the standalone reader with synthetic inputs. Enter the guest key manually or [scan the code on a phone](../infra/reader/README.md#scan-a-key-from-a-phone) with the computer’s camera. The loopback server and the public sample site have separate builds. No changes to the hosted site are required.
 
-The [integrated reader matrix](guest-reader-checks.md) records the exact build, network and storage checks, startup and memory measurements and what happened to downloads during conflicts, interruptions and low storage. The [Safari simulator runs](guest-reader-checks.md#safari-on-the-iphone-simulator) cover the integrated verifier, cancellation, history restoration and download confirmation. Physical-device measurements remain open. The sample experiments below used earlier builds.
+The [integrated reader matrix](guest-reader-checks.md) records the exact build, network and storage checks, startup and memory measurements and what happened to downloads during conflicts, interruptions and low storage. The [Safari simulator runs](guest-reader-checks.md#safari-on-the-iphone-simulator) cover the integrated verifier, cancellation, history restoration and download confirmation. The sample experiments below used earlier builds.
 
 The [guest handoff trial](guest-usability.md) covers Desktop and browser accessibility, the ten planned setups and aggregate scoring. Human trials are pending. The [release decision](guest-release.md) keeps guest sharing off.
 
@@ -16,7 +34,7 @@ The [guest handoff trial](guest-usability.md) covers Desktop and browser accessi
 
 Guest v1 keeps a fresh sender-generated key per attachment. [Browser-generated identities](https://github.com/ricn/encrypter/issues/208) are a separate proposal. The [design review](audits/2026-12-30-guest-v1.md) and [input review](audits/2026-12-30-guest-inputs.md) cover candidate 1. At `f21a99f` the specification, input rules, examples, vector index and independent reader still matched the reviewed hashes. The [compatibility run](formats/interop-guest-v1.md) reproduced the 14 pinned cases byte for byte and checked 21 fresh cases. All 210 access decisions passed.
 
-Keep [#174](https://github.com/ricn/encrypter/issues/174) open. Finish the [browser and device checks](#browser-evidence), including physical memory and download observations, before accepting the size limits. Record the approved revision, vector set and remaining limitations together. Repeat the relevant review if a decision changes. The model-assisted review and synthetic experiments provide no release approval.
+Keep [#174](https://github.com/ricn/encrypter/issues/174) open. The reviews covered the earlier 4 MiB limits. Include the [32 MiB limit](#file-size-limit) in the next review. Finish the [desktop browser checks](#browser-evidence). Record the approved revision, vector set and remaining limitations together. Repeat the relevant review if a decision changes. The model-assisted review and synthetic experiments provide no release approval.
 
 ## Saving a verified file
 
@@ -41,7 +59,7 @@ The original experiment checked whether a browser could guarantee native exclusi
 
 ### Browser evidence
 
-The selected route is a local download on all targets. The probe checks synthetic downloads without a production reader. [MDN compatibility data](https://github.com/mdn/browser-compat-data/blob/main/api/Window.json) and the [Chromium API guide](https://developer.chrome.com/docs/capabilities/web-apis/file-system-access) informed the picker comparison. Picker support does not determine download eligibility.
+The selected route is a local download on all targets. Phone rows record past observations. [No further phone runs are planned](#file-size-limit). The probe checks synthetic downloads without a production reader. [MDN compatibility data](https://github.com/mdn/browser-compat-data/blob/main/api/Window.json) and the [Chromium API guide](https://developer.chrome.com/docs/capabilities/web-apis/file-system-access) informed the picker comparison. Picker support does not determine download eligibility.
 
 | Browser | Download evidence | Still to verify |
 | --- | --- | --- |
@@ -49,8 +67,8 @@ The selected route is a local download on all targets. The probe checks syntheti
 | Desktop Edge | 159.0.4402.72 delivered both files offline. Naming, races, low storage, interruption and forced paths tested. | Interactive prompts and user cancellation |
 | Desktop Firefox | Playwright Firefox 146.0.1 and 162.0.1 delivered both files offline. Retail 162.0.2 delivered both with the server stopped. Naming, races, low storage and interruption tested. | Interactive prompts and user cancellation |
 | Desktop Safari | [Safari 27.0.1 in Private Browsing](#desktop-safari-downloads) delivered both files with the server stopped. Permission cancellation, retry and naming conflicts tested. | Disconnected network, low storage and mid-write interruption |
-| iOS Safari | [Both samples downloaded offline](#iphone-safari-downloads). Safari asked for confirmation and renamed the second file. Both SHA-256 values matched. | Cancellation, concurrent writes, low storage and interruption |
-| Android Chrome | API review only | Physical device run |
+| iOS Safari | [Both samples downloaded offline](#iphone-safari-downloads). Safari asked for confirmation and renamed the second file. Both SHA-256 values matched. | Out of test scope |
+| Android Chrome | API review only, untested | Out of test scope |
 
 To complete #172, repeat ordinary downloads in clean profiles with disposable data, offline after startup. Record the browser, OS, settings, user gestures and any extra steps. Test empty and maximum files, an occupied name, concurrent writers, user cancellation, low storage and interruptions. Independently compare completed bytes, inspect existing files and record leftovers. Separate those observations from page-visible results. Repeat with the integrated reader in [#187](https://github.com/ricn/encrypter/issues/187), including denial before handoff, retry, network and storage checks. No target is release-qualified by this probe alone.
 
@@ -177,7 +195,7 @@ Base revision `a760ba8` plus this probe, Rust 1.101.0 release, Apple M4 with 16 
 
 Loading the 16 MiB case into the worker before Rust execution took another 5, 13, 10, 8, 5 and 18 ms respectively. All desktop builds passed all 16 cases. The simulator runs on the Mac. It establishes no phone memory or latency budget.
 
-At `f21a99f`, retail Firefox 162.0.2 passed all 16 cases headless through geckodriver 0.37.1 on the same Mac. The [loopback test](#reproduce) used the same Wasm module as the iPhone run below. Cold start took 26 ms. Rust execution took 16, 15, 18, 39, 92 and 282 ms for the six sizes above. Loading 4 and 16 MiB added 2 and 8 ms. The slower Playwright Firefox 146 measurement did not recur here. Physical Android measurements remain open.
+At `f21a99f`, retail Firefox 162.0.2 passed all 16 cases headless through geckodriver 0.37.1 on the same Mac. The [loopback test](#reproduce) used the same Wasm module as the iPhone run below. Cold start took 26 ms. Rust execution took 16, 15, 18, 39, 92 and 282 ms for the six sizes above. Loading 4 and 16 MiB added 2 and 8 ms. The slower Playwright Firefox 146 measurement did not recur here.
 
 #### Desktop Safari verification
 
@@ -203,7 +221,7 @@ On 30 December 2026, Safari 27.2 on an iPhone Air running iOS 27.2.1 passed all 
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 410 ms | 264 ms | 266 ms | 292 ms | 682 ms | 1,982 ms | 7,494 ms |
 
-The trial used the probe at `92ba4e3`, WebAssembly SHA-256 `4b9b73990fe90dd9e45b5e90f20ecc15a90a543c8bd5ce4c5bd6133a42cc6f4a`. Each worker fetched its assets over local Wi-Fi. Startup includes that transfer. The remaining columns measure execution after input loading. Loading the 4 and 16 MiB cases added 6 and 15 ms. The 4 MiB case used 8 MiB of linear memory plus a 4,238,285-byte input buffer. Linear memory reached 23,199,744 bytes in the stress case. These are allocation counts. Total device peak, reclamation and export copies remain unknown. Keep the 4 MiB proposal provisional.
+The trial used the probe at `92ba4e3`, WebAssembly SHA-256 `4b9b73990fe90dd9e45b5e90f20ecc15a90a543c8bd5ce4c5bd6133a42cc6f4a`. Each worker fetched its assets over local Wi-Fi. Startup includes that transfer. The remaining columns measure execution after input loading. Loading the 4 and 16 MiB cases added 6 and 15 ms. The 4 MiB case used 8 MiB of linear memory plus a 4,238,285-byte input buffer. Linear memory reached 23,199,744 bytes in the stress case. These are allocation counts. Total device peak, reclamation and export copies remain unknown.
 
 #### Desktop memory and cancellation
 
@@ -229,7 +247,9 @@ Each cell gives the browser tree's resident memory **before / highest sampled du
 
 The sampler ran `ps` every 10 ms plus collection time and summed resident sizes for the disposable browser and its current descendants. Chrome had seven processes, Edge six to ten and Firefox nine. Edge started additional processes during the first download, so its increase cannot be attributed to file copies. The harness reports renderer totals separately when the renderer set matches before and after the trial and each original renderer appears in every sample. If a renderer exits, the browser tree measurement remains available. Sampling can miss peaks, double-count shared pages and omit detached services. Memory can rise after the observation window. These values cannot establish a memory ceiling or erasure.
 
-### Proposed limits for the next experiment
+### Original trial limits
+
+The [32 MiB decision](#file-size-limit) supersedes the sizes in this section. The enforcement steps still apply.
 
 Use **4 MiB of original bytes, 5 MiB of attachment bytes and one 4 MiB private stage** on both ends for the next trial. This stays within the observed initial linear memory and leaves room to measure delivery copies. Keep one operation active. The 16 MiB run is a stress case. These are provisional budgets, pending real device, save and protocol review.
 
@@ -269,7 +289,7 @@ python3 -B tests/guest/test_candidate.py chrome
 python3 -B tests/guest/test_candidate.py chrome --fresh --rss
 ```
 
-Repeat both runs with `firefox`, `webkit` or an installed `msedge`. Omit `--rss` outside Chromium on macOS. This experiment used temporary profiles, simulated approval, synthetic QR payloads and automated download acceptance. It did not test Edge, retail Safari, physical phones, camera input, navigation races, the user-facing review or a deployed reader. Keep the limits provisional and public activation blocked.
+Repeat both runs with `firefox`, `webkit` or an installed `msedge`. Omit `--rss` outside Chromium on macOS. This experiment used temporary profiles, simulated approval, synthetic QR payloads and automated download acceptance. It did not test Edge, retail Safari, physical phones, camera input, navigation races, the user-facing review or a deployed reader. Keep public activation blocked. To repeat it with the [current limit](#file-size-limit), set `MAXIMUM_MEMORY` to 134217728.
 
 ## Guest input checks
 
@@ -292,7 +312,7 @@ The [private Safari run](#desktop-safari-verification) used the same pinned deco
 
 The five Playwright runs reported 22,282,240 bytes of WebAssembly linear memory after each decode. The proposed 24 MiB decoder cap leaves 2.75 MiB above that observation. Two full-size RGBA8 frames use 7,372,800 bytes of the separate 8 MiB buffer allowance. A third would exceed it. The 200 ms deadline includes frame handling and delivery. A 200 ms minimum interval bounds admissions to five per second. The 30-second scan window follows [Desktop's public-code flow](../apps/desktop/src/device_code.rs) with a separate decoder and credential parser for guest secrets.
 
-These are desktop measurements of individual decoder calls after startup. The probe constructs frames in memory and checks raw bytes. It does not enforce the production memory ceiling or scan lifecycle, test malformed symbols exhaustively or measure native camera buffers, total memory, permission handling, background suspension or track cleanup. A real decoder must enforce the budget before allocation. The test package is only a measurement tool. Before enabling Scan in a release, repeat with actual camera input, poor lighting, multiple codes, permission races and cancellation on the [target devices](https://github.com/ricn/encrypter/issues/171).
+These are desktop measurements of individual decoder calls after startup. The probe constructs frames in memory and checks raw bytes. It does not enforce the production memory ceiling or scan lifecycle, test malformed symbols exhaustively or measure native camera buffers, total memory, permission handling, background suspension or track cleanup. A real decoder must enforce the budget before allocation. The test package is only a measurement tool. Before enabling Scan in a release, repeat with actual camera input, poor lighting, multiple codes, permission races and cancellation on a desktop or laptop camera.
 
 ### File and scanner decisions
 

@@ -18,7 +18,7 @@ import read_vectors
 import write_vectors
 
 HERE = Path(__file__).resolve().parent
-LIMIT = 4 * 1024 * 1024
+LIMIT = 32 * 1024 * 1024
 
 
 def check_controls(engine):
@@ -187,7 +187,7 @@ class Audit:
         assert state["downloads"] == self.expected == len(self.downloads), self.phase
         assert state["workers"] == int(reviewing), "worker left running"
         assert state["urls"] == int(reviewing) + int(pending_url), "unexpected live object URL"
-        assert state["heap"] <= 32 * 1024 * 1024
+        assert state["heap"] <= 128 * 1024 * 1024
         return state
 
     def choose(self, pair):
@@ -205,8 +205,8 @@ class Audit:
 
     def review(self, pair):
         self.verify(pair[1])
-        # Allow the reader's 30-second worker deadline to fire first.
-        self.page.locator("#review").wait_for(timeout=32000)
+        # Allow the reader's two-minute worker deadline to fire first.
+        self.page.locator("#review").wait_for(timeout=122000)
         self.inspect(reviewing=True)
 
     def download(self, size):
@@ -310,7 +310,7 @@ def exercise(audit, root, empty, largest, rss):
     oversized = root / "oversized.mguest"
     oversized.write_bytes(largest[0].read_bytes().ljust(read_vectors.MAX_WIRE + 1, b"\0"))
     page.locator("#file").set_input_files(oversized)
-    page.get_by_text("5 MiB", exact=False).wait_for()
+    page.get_by_text("33 MiB", exact=False).wait_for()
     audit.clean()
     audit.inspect()
     audit.cancel_and_retry(empty, largest[1])

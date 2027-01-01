@@ -2,7 +2,7 @@
 
 [Issue #173](https://github.com/ricn/encrypter/issues/173) · [Trust model](../threat-model.md#guest-attachments-proposed) · [Browser decision and measurements](../guest-feasibility.md) · [Independent review #174](https://github.com/ricn/encrypter/issues/174)
 
-**Candidate for compatibility testing.** No client implements this format. See the [scoped design review](../audits/2026-12-30-guest-v1.md) and [candidate vectors](interop-guest-v1.md). Resolve the remaining [device measurements](https://github.com/ricn/encrypter/issues/171) and [download tests](https://github.com/ricn/encrypter/issues/172) before accepting the design. Keep production implementation gated on resolution of the open items and acceptance of a specific revision and vector set in #174. The [signed package v1](package-v1.md), named contact rules, [paper derivation](identity-v1.md#recovery-derivation) and published vectors stay unchanged.
+**Candidate for compatibility testing.** No client implements this format. See the [scoped design review](../audits/2026-12-30-guest-v1.md) and [candidate vectors](interop-guest-v1.md). Keep production implementation gated on resolution of the open items and acceptance of a specific revision and vector set in #174. The [signed package v1](package-v1.md), named contact rules, [paper derivation](identity-v1.md#recovery-derivation) and published vectors stay unchanged.
 
 A sender signs one regular file for one fresh guest credential. The optional retained sender and mandatory company recipient, when applicable, can independently read the same contents using their existing daily or paper credentials. An authorized reader may redistribute the contents. A signed guest role lets a conforming reader establish that the signing device authorized **this credential for this package**. It provides no evidence of the guest's identity.
 
@@ -18,15 +18,15 @@ Read exactly seven bytes at offset zero. Extensions, MIME types, filenames and m
 
 Legacy [v1 readers](../../crates/mooseoft-file/src/envelope.rs) require `MOOSECT` and reject guest bytes. Guest suite 1 selects **all** algorithms and encodings below. Each inner magic, signed record type and membership version must also match. Numbers are decimal unless prefixed with `0x`. `u8` and `u32` encode unsigned integers in one and four big-endian bytes. `||` denotes concatenation. Quoted labels in byte expressions are exact ASCII without a terminator. `H(x)` is the 32 raw bytes of SHA-256. `hex(x)` is lowercase hexadecimal text, two characters per byte.
 
-Apply the same provisional bounds in the writer, native reader and browser worker. These tighten the [trial ceilings](../guest-feasibility.md#proposed-limits-for-the-next-experiment) where the fixed layout permits it.
+Apply the same provisional bounds in the writer, native reader and browser worker. The [32 MiB decision](../guest-feasibility.md#file-size-limit) replaced the original 4 MiB trial ceiling.
 
 | Resource | Limit |
 | --- | ---: |
-| Input attachment or staged ciphertext | 5,242,880 bytes |
-| Original file and single private plaintext stage | 4,194,304 bytes each |
+| Input attachment or staged ciphertext | 34,603,008 bytes |
+| Original file and single private plaintext stage | 33,554,432 bytes each |
 | Recipient header | 6,938 bytes |
 | Native identity entries / native slots | 2 / 4 |
-| Inner file frames | 64 of at most 65,536 bytes each |
+| Inner file frames | 512 of at most 65,536 bytes each |
 | Signed records | Exactly 2 of at most 65,536 bytes each |
 | Original basename | 1–255 UTF-8 bytes |
 | Worker | One operation, one reviewed result, at most one export per approval |
@@ -107,7 +107,7 @@ Reuse the [v1 segmented implementation](../../crates/mooseoft-file/src/envelope.
 
 For segment index `j` starting at zero, AES-256-GCM uses nonce `R || u32(j) || u8(final)`, empty segment AAD and a 16-byte appended tag. The final flag is 1 only for the last segment, otherwise 0. First plaintext capacity is 4,040 bytes, then 4,080 bytes. Fill every nonfinal segment. A segment with exactly full capacity can be final. Require a nonempty final segment, no counter wrap and authenticated EOF. The inner package exists even for an empty original.
 
-For inner length `m`, the segment count is `ceil((m + 40) / 4080)`. The wire length is `86 + 1713 × n + 40 + m + 16 × segment_count`. The framing and record ceilings give an inner upper bound of 4,325,652 bytes, at most 1,061 segments and a wire upper bound of 4,349,606 bytes. The 5 MiB preflight limit does not permit larger individual fields or extra data.
+For inner length `m`, the segment count is `ceil((m + 40) / 4080)`. The wire length is `86 + 1713 × n + 40 + m + 16 × segment_count`. The framing and record ceilings give an inner upper bound of 33,687,572 bytes, at most 8,257 segments and a wire upper bound of 33,826,662 bytes. The 33 MiB preflight limit does not permit larger individual fields or extra data.
 
 The writer knows `A` and `T` before signing. It signs `H(A || T)` inside the manifest in addition to authenticating the stream. This fixes the exact wrap bytes, order and stream parameters under the sender's signature. Changing a wrap requires a newly authorized signature.
 
@@ -207,8 +207,8 @@ Have an independent writer produce complete attachments and machine-readable exp
 | --- | --- |
 | Guest only, guest plus retained sender, guest plus company, all three | Correct guest key reaches review in each case. Each included identity independently recovers the original with daily and paper credentials. An omitted or unrelated identity gets no access. |
 | Company is the signing membership | One native pair. Code 2 with retention off, code 3 with retention on. Reject conflicting heads or two entries for that root. |
-| Empty, 1 byte, 4,027/4,028/4,029 bytes, 65,535/65,536/65,537 bytes, 4 MiB | Exact round trip. The first frame’s data starts after 12 bytes, so 4,028 data bytes fill the first stream segment. Also create inner packages ending one byte before, at and after a full final segment. |
-| 4 MiB + 1 original, 5 MiB + 1 attachment, excess frame, oversized record, malformed length, deep or noncanonical CBOR | Refuse before exceeding the relevant allocation or staging bound. No truncation to fit. |
+| Empty, 1 byte, 4,027/4,028/4,029 bytes, 65,535/65,536/65,537 bytes, 32 MiB | Exact round trip. The first frame’s data starts after 12 bytes, so 4,028 data bytes fill the first stream segment. Also create inner packages ending one byte before, at and after a full final segment. |
+| 32 MiB + 1 original, 33 MiB + 1 attachment, excess frame, oversized record, malformed length, deep or noncanonical CBOR | Refuse before exceeding the relevant allocation or staging bound. No truncation to fit. |
 | Wrong key, wrong context, malformed text, bad checksum, unrelated or URL QR, extra characters, identical public reference on different pairs | Invalid encoding or unwrap fails. A matching label grants nothing. Both valid text forms and the canonical QR yield the same credential. |
 | Wrong prefix, unknown suite or version, v1 renamed as guest, guest renamed as v1, failed signed v1 read, guest bytes given to old client | Only the wire prefix selects a parser. No fallback. Old clients reject guest input. |
 | Changed header, reordered or duplicate slots, modified stream header or tag, truncated or appended input, extra final segment | Reject. Include a freshly authenticated stream with an unchanged original signature and changed header to isolate the signed header check. |
@@ -221,4 +221,4 @@ For every denied read require no plaintext release, download request or destinat
 
 ### Open review items
 
-Recheck the reviewed decisions whenever the contract changes. Confirm QR decoder budgets and the application policy for excluding executable inputs across platforms before enabling creation. Repeat the browser trials with the actual download copy and physical devices. Keep managed creation blocked until [#185](https://github.com/ricn/encrypter/issues/185) and public activation pending [#189](https://github.com/ricn/encrypter/issues/189).
+Recheck the reviewed decisions whenever the contract changes. Confirm QR decoder budgets and the application policy for excluding executable inputs across platforms before enabling creation. Repeat the browser trials with the actual download copy on the desktop engines. Keep managed creation blocked until [#185](https://github.com/ricn/encrypter/issues/185) and public activation pending [#189](https://github.com/ricn/encrypter/issues/189).

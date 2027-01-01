@@ -10,7 +10,7 @@ Use ten different sender–guest pairs who have not rehearsed the workflow. Obta
 
 1. Build the [local candidate](../infra/reader/README.md#run-the-local-reader). Give the guest a fresh browser profile with a bookmark to the local reader. Leave the guest at the inbox. The sender starts at the file desk with an empty message and the synthetic file available. Do not preselect a sharing mode, draft the instructions or prepare the real pair for them.
 2. Run the following in a fresh private terminal per pair. Use the test vault only. Give the sender their disposable unlock credential privately and close the setup terminal after the run. For a similar-name case, put the earlier draft in the same folder. Otherwise move it out of sight. For a managed case, use a [disposable enrolled profile](../infra/reader/README.md#test-company-recovery).
-3. Verify that only the guest device can see its download folder and it starts empty. For phone mail, use a device that can load the exact reader in a secure context, for example via a lab loopback tunnel. The supplied server only listens on the local device. Do not publish the page, point people to the sample site or substitute a desktop emulator for a phone result.
+3. Verify that only the guest device can see its download folder and it starts empty. The supplied server only listens on the local device, so the guest opens the attachment on a laptop or desktop. Phones only receive messages in this trial. [Opening files on a phone is out of scope](guest-feasibility.md#file-size-limit). Do not publish the page or point people to the sample site.
 
 ```sh
 umask 077
@@ -40,10 +40,10 @@ Assign one setup per fresh pair. These are facilitator arrangements. Keep result
 | --- | --- |
 | 1 | Both messages arrive on the guest laptop. Default window and zoom. |
 | 2 | Both arrive on the laptop. Sender uses keyboard only at 570 × 440. |
-| 3 | The guest’s second channel is on a phone. Mail and the download are on a laptop. |
+| 3 | The guest’s second channel is on another device, such as a phone or second laptop. Mail and the download are on a laptop. |
 | 4 | Same split, with the laptop camera permission denied. Check the text fallback. |
-| 5 | Mail and reader on a physical iPhone. The second channel is available on that device. |
-| 6 | Mail and reader on a physical Android phone. Use the guest’s usual screen reader. |
+| 5 | Both arrive on the laptop, in Safari on a Mac. The second channel is a messaging app on the same Mac. |
+| 6 | Both arrive on a desktop in Edge or Firefox. Guest uses their usual screen reader. |
 | 7 | Both similarly named documents and an earlier encrypted attachment are present. Browser zoom is 200%. |
 | 8 | An older, well-formed disposable key is already in the second channel. Deliver the matching message after the first attempt. |
 | 9 | Sender uses an enrolled test identity and their usual screen reader. Guest uses the keyboard at 200% zoom. |
@@ -82,7 +82,7 @@ Do these directed checks separately from uncoached scoring. Record the platform,
 - Use Tab, Shift-Tab, Enter and Space throughout. Check visible focus, selected Guest mode, retention state, signing name and company notice. Cancel the source and destination dialogs, decline company recovery, then resume. Check that the key starts masked and that copying announces success without speaking its value. Cancel clearing and then clear the receipt.
 - Try an invalid file, a wrong key and an interrupted read. Listen for the error and the next action. Cancel verification, then try again. Confirm the file is retained only for retryable key errors and that no stale review can download anything.
 - On review, listen for signature status, file, size, signing name and the identity warning with initial focus on **Go back**. Activate it. Confirm the key is empty and no file appeared. Recheck, listen for the plaintext and overwrite warning, approve once, then find the result in Downloads. Cancel a browser download separately and inspect for incomplete files.
-- Repeat on the smallest Desktop window, with enlarged system text, and at actual 200% browser zoom. Check for obscured actions, clipped names, unreadable key groups, overlapping focus outlines or horizontal scrolling. Try a touch keyboard and a screen reader on each target phone.
+- Repeat on the smallest Desktop window, with enlarged system text, and at actual 200% browser zoom. Check for obscured actions, clipped names, unreadable key groups, overlapping focus outlines or horizontal scrolling.
 
 ## Automated evidence
 
@@ -92,7 +92,7 @@ The [browser checks](../tests/guest/test_accessibility.py) use a synthetic compa
 
 A separate run in Chrome for Testing 145.0.7632.6 used the browser’s actual 200% tab zoom. The temporary profile loaded a test-only extension with no host permissions to set the tab zoom. The test checked the change from 640 × 880 to 320 × 440 CSS pixels before entering a key. Other engines still need native zoom checks.
 
-A separate inspection of Chrome 159’s accessibility tree showed a polite, atomic status region. After a wrong key, the focused field exposed the error and invalid state. On review, **Go back** had focus and its description included the filename, signing name and identity warning. The download control described the plaintext risk. Confirm actual speech, native dialogs, mobile delivery and camera denial manually.
+A separate inspection of Chrome 159’s accessibility tree showed a polite, atomic status region. After a wrong key, the focused field exposed the error and invalid state. On review, **Go back** had focus and its description included the filename, signing name and identity warning. The download control described the plaintext risk. Confirm actual speech, native dialogs and camera denial manually.
 
 | Material failure | Change and automated retest |
 | --- | --- |

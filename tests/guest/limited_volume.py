@@ -39,8 +39,8 @@ def low_space(mount):
     if not mount.is_mount() or not (5 << 20) < usage.free <= usage.total <= (32 << 20):
         raise ValueError("Refusing to fill anything except a small test volume")
     with NamedTemporaryFile(dir=mount) as filler:
-        filler.write(os.urandom(usage.free - (1 << 20)))
+        filler.write(os.urandom(usage.free - (512 << 10)))
         filler.flush()
-        if disk_usage(mount).free >= 2 << 20:
+        if disk_usage(mount).free >= 1 << 20:
             raise RuntimeError("Could not limit available space")
         yield

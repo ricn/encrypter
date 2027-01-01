@@ -22,8 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from signature_interop import fingerprint, keys_from_seed, signed_keys, slot_cipher, stream_primitive
 
 
-MAX_FILE = 4 * 1024 * 1024
-MAX_WIRE = 5 * 1024 * 1024
+MAX_FILE = 32 * 1024 * 1024
+MAX_WIRE = 33 * 1024 * 1024
 MAX_BLOCK = 65_536
 PROTECTED = bytes.fromhex("a1013831")
 ROOT = Path(__file__).resolve().parents[2]
@@ -132,8 +132,8 @@ def decrypt_stream(header, stream, secret):
     try:
         primitive = stream_primitive(secret)
         with primitive.new_decrypting_stream(BytesIO(stream), sha256(header).digest()) as reader:
-            inner = reader.read(4_325_652 + 1)
-            require(len(inner) <= 4_325_652 and not reader.read(1), "integrity")
+            inner = reader.read(33_687_572 + 1)
+            require(len(inner) <= 33_687_572 and not reader.read(1), "integrity")
     except TinkError:
         raise Refusal("integrity") from None
     segments = (len(inner) + 40 + 4079) // 4080
