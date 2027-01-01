@@ -51,14 +51,14 @@ def run(page, directory, case, salt, action, expected):
     # Transfer the test input only after the worker and its Wasm have loaded.
     page.evaluate("""async () => {
         const source = document.querySelector("input").files[0];
-        if (source.size > 5242880) throw Error("invalid fixture size");
+        if (source.size > 34603008) throw Error("invalid fixture size");
         window.input = await source.arrayBuffer();
     }""")
     page.locator("input").set_input_files([])
     page.context.set_offline(True)
     try:
         result = page.evaluate("""async ({payload, action}) => {
-            const file = action === "oversize" ? new ArrayBuffer(5242881) : window.input;
+            const file = action === "oversize" ? new ArrayBuffer(34603009) : window.input;
             delete window.input;
             const key = new Uint8Array(payload);
             const start = performance.now();

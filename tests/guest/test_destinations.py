@@ -10,6 +10,7 @@ import time
 
 from limited_volume import low_space, volume
 
+# Browser download behavior, on a volume too small for the largest attachment.
 EXPECTED = bytes(range(256)) * 16384
 MARKER = b"occupied"
 
@@ -141,7 +142,7 @@ if __name__ == "__main__":
     parser.add_argument("--tmpfs", type=Path, help="empty 8 MiB tmpfs on a disposable Linux runner")
     args = parser.parse_args()
     with TemporaryDirectory() as root, volume(args.tmpfs) as mount:
-        empty, maximum = fixtures(Path(root))
+        empty, sample = fixtures(Path(root), ("guest-only", f"size-{len(EXPECTED)}"))
         for case in ("empty", "occupied", "race", "low", "cancel", "interrupt"):
             with TemporaryDirectory(dir=mount) as folder:
-                trial(args.browser, mount, Path(folder), case, empty if case == "empty" else maximum)
+                trial(args.browser, mount, Path(folder), case, empty if case == "empty" else sample)

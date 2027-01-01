@@ -558,7 +558,7 @@ impl Desktop {
         );
         let Some(Document::Pinned(source)) = &self.draft.file else {
             anyhow::bail!(
-                "Choose one regular file of at most 4 MiB. Links, executable files, folders and streams are unavailable for guests."
+                "Choose one regular file of at most 32 MiB. Links, executable files, folders and streams are unavailable for guests."
             );
         };
         let name = self.value("display", cx);

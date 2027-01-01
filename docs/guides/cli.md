@@ -69,7 +69,7 @@ target/guest-test/mooseoft --home "$trial/home" encrypt --guest "$trial/note.txt
 target/guest-test/mooseoft --home "$trial/home" encrypt --guest "$trial/note.txt" --out "$trial/attachment.mguest"
 ```
 
-Use one regular file up to 4 MiB, no `--to`, and a new output path. Guest creation excludes pipes, folders, links and executable inputs. Add `--no-sender-copy` to both commands to omit your own recovery access. A required company recipient still has access. A preview prints no key.
+Use one regular file up to 32 MiB, no `--to`, and a new output path. Guest creation excludes pipes, folders, links and executable inputs. Add `--no-sender-copy` to both commands to omit your own recovery access. A required company recipient still has access. A preview prints no key.
 
 Use a private, unrecorded controlling terminal. Confirm creation, then confirm separately to show the key. Redirecting standard output or errors cannot capture it. A skipped reveal or interruption can leave an attachment without a usable key. If a sync error reports publication, check the destination. Preserve the original and make a fresh pair at a new path when needed.
 

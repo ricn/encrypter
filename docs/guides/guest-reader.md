@@ -12,7 +12,7 @@ Keep the encrypted attachment and the guest key in separate trusted conversation
 
 ## Check the file and sender
 
-Choose or drop a single guest attachment up to 5 MiB. The original can be one regular file up to 4 MiB. For an ordinary signed archive, ask for a guest copy or use the native app with the included identity.
+Choose or drop a single guest attachment up to 33 MiB. The original can be one regular file up to 32 MiB. Many mail services refuse attachments that large, so the sender may need another way to deliver it. For an ordinary signed archive, ask for a guest copy or use the native app with the included identity.
 
 Match the four-character reference in the two messages. If they differ, ask the sender for the matching pair. A match cannot verify the sender or the reader address. Never enter a passphrase or recovery words here.
 

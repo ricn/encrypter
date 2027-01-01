@@ -84,7 +84,7 @@ def exchange(binary, root, fixtures):
         result = subprocess.run([binary, "--home", root / "sender", "encrypt", folder / "sample.bin",
                                  "--guest", *option], capture_output=True, timeout=10,
                                 start_new_session=True, stdin=subprocess.DEVNULL)
-        assert result.returncode == 1 and b"4 MiB" in result.stderr and not result.stdout
+        assert result.returncode == 1 and b"32 MiB" in result.stderr and not result.stdout
         assert not list(folder.glob("*.mguest"))
     return pairs
 
@@ -255,7 +255,7 @@ def browser_cases(root, pairs, keys, index):
     for name, key in keys.items():
         path = root / (name + ".mguest")
         if name in ("oversize-wire", "version", "unsupported"):
-            cases.append((path, None, "5 MiB" if name == "oversize-wire" else "supported Mooseoft"))
+            cases.append((path, None, "33 MiB" if name == "oversize-wire" else "supported Mooseoft"))
         else:
             # A different native digest invalidates that role only.
             expected = 65537 if name in ("independent", "wrong-paper", "wrong-root") else failed

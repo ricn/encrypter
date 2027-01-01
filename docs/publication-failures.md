@@ -39,7 +39,7 @@ visible. Inspect it before retrying. Reopen state after a state sync error.
 
 The [hosted workspace jobs](../.github/workflows/rust.yml) build the opt-in CLI and Desktop test binary and run the [guest disk checks](../tests/guest/test_space.py) on Linux and macOS. The [runner](../tests/guest/check-space.sh) uses a private 8 MiB tmpfs on Linux. It first runs the platform test above and requires exactly one pass. macOS uses a fresh 32 MiB HFS+ image mounted with ownership enabled. Keep the sender home and normal staging folder on the main test volume.
 
-The test leaves about 1 MiB free on the destination. The guest sender checks space for a 5 MiB attachment even for a short note.
+The test leaves about 512 KiB free on the destination. The guest sender checks space for the file plus 1 MiB of overhead, even for a short note.
 
 - The CLI uses a controlling terminal and an enrolled disposable sender with **Include me** off. It must report insufficient destination space, leave stdout and the destination empty, and disclose no key. After the test releases the reserved space, the same path must work.
 - The Desktop test selects Guest in a GPUI window. The failed save must leave no file, receipt or key action. The same draft must save on a drive with enough room. A separate [company test](../apps/desktop/src/tests.rs) expires approval while the picker is open, then tests a fresh review with a same-device renewal that extends the old deadline.

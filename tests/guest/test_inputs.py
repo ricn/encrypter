@@ -17,8 +17,8 @@ class InputRules(unittest.TestCase):
     def test_revision(self):
         table = (ROOT / "testdata/guest/inputs-v1.json").read_bytes()
         spec = (ROOT / "docs/formats/guest-inputs-v1.md").read_bytes()
-        self.assertEqual(sha256(table).hexdigest(), "0bad6bc322eb1617e28acccf62b3c59975d6444b86c132c651e0881af8af8087")
-        self.assertEqual(sha256(spec).hexdigest(), "1856b68df37342d49faaeedae5cc628937e5e53139d56bce2e089837a9363086")
+        self.assertEqual(sha256(table).hexdigest(), "4b36f5c84775f53e58c8592b25a4173a468dd7039c008160e51b45d73c466551")
+        self.assertEqual(sha256(spec).hexdigest(), "31276df3ba2ee0e003b21b46217cba483d21495ced11a5126cb27624371b9ad0")
         wire = (ROOT / "docs/formats/guest-v1.md").read_bytes()
         self.assertEqual(PROFILE["wire_spec_sha256"], sha256(wire).hexdigest())
         self.assertEqual(PROFILE["format"], "mooseoft.guest-inputs.v1.1")

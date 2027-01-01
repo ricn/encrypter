@@ -39,7 +39,8 @@ def start_offline(page):
 
     page.on("download", lambda d: downloads.append(d))
     page.on("pageerror", lambda _: errors.append(True))
-    page.set_default_timeout(10000)
+    # Playwright Firefox 146 needs most of ten seconds to check the largest file.
+    page.set_default_timeout(30000)
     with reader() as server:
         origin = f"http://127.0.0.1:{server.server_port}"
         page.route(origin + "/", lambda r: r.continue_())
@@ -84,9 +85,9 @@ def check(page, folder, key, source, attachment):
     picker.set_input_files(bad)
     page.get_by_text("Ask the sender for a guest copy", exact=False).wait_for()
     assert field.is_hidden()
-    bad.write_bytes(bytes(5242881))
+    bad.write_bytes(bytes(34603009))
     picker.set_input_files(bad)
-    page.get_by_text("5 MiB", exact=False).first.wait_for()
+    page.get_by_text("33 MiB", exact=False).first.wait_for()
     assert field.is_hidden()
 
     def verify(text):

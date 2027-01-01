@@ -101,7 +101,7 @@ Choose **Return to sharing draft**. Your files, other recipients and **Include m
 
 Guest sharing is [on hold for release](../guest-release.md). These steps require the [test build](../../infra/reader/README.md), a disposable identity and a synthetic document. For a known colleague, keep using verified sharing.
 
-1. Choose **File desk → Share**, select one regular file of at most 4 MiB and choose **Guest**. Review the signing identity, **Include me** and any required company recovery. Anyone with both parts can reopen or forward the file. You cannot revoke that access.
+1. Choose **File desk → Share**, select one regular file of at most 32 MiB and choose **Guest**. Review the signing identity, **Include me** and any required company recovery. Anyone with both parts can reopen or forward the file. You cannot revoke that access.
 2. Choose **Save guest attachment…** and a new path. If you cancel or the destination exists, retry with the draft. After saving, choose **Show in folder**. Check that you attach only the saved `.mguest` file. If it has changed or moved unexpectedly, create a fresh pair.
 3. Edit **Attachment instructions** and choose **Copy instructions**. Paste into the attachment message and check it before sending. Desktop adds the public reference and the fixed local address. The guest needs the test server running on their own computer. Keep the receipt open.
 4. In a separate private chat, choose **Copy key message** for the matching reference, address check and grouped key. For a guest using their phone, choose **Show QR**. Paste **Copy QR caption** into the private chat, then use **Copy QR** on macOS or Windows to add the image. Linux can display the code or copy text. **Reveal key** and **Copy key** still give the key alone.

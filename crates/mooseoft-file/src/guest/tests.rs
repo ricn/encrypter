@@ -23,6 +23,23 @@ fn portable_profile_agrees_with_published_tables() -> Result<()> {
 }
 
 #[test]
+fn limits_cover_every_permitted_file_without_reserving_the_maximum() {
+    // The largest header and both signed records at their ceilings, from the specification.
+    let largest = |length: usize| {
+        let inner = INNER.len() + length + 4 * length.div_ceil(FRAME) + 4 + 2 * (4 + 65_536);
+        let segments = (inner + HEADER).div_ceil(4080);
+        FIXED + 4 * WRAP_BYTES + HEADER + inner + 16 * segments
+    };
+    assert_eq!(MAX_FILE, 32 * 1024 * 1024);
+    assert_eq!(largest(MAX_FILE), 33_826_662);
+    for length in [0, 1, FRAME, FRAME + 1, MAX_FILE - 1, MAX_FILE] {
+        let bound = max_wire(length as u64);
+        assert!(largest(length) as u64 <= bound && bound <= MAX_WIRE as u64);
+    }
+    assert!(max_wire(14) < 2 * 1024 * 1024);
+}
+
+#[test]
 fn supported_roles_and_boundaries_round_trip() -> Result<()> {
     let owner = Recovery::derive(&new_phrase()?)?;
     let (device, sender) = Device::enroll(&owner, "Writer")?;

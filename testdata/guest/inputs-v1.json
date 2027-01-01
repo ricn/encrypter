@@ -1,6 +1,6 @@
 {
   "format": "mooseoft.guest-inputs.v1.1",
-  "wire_spec_sha256": "ccc5bf1e87aaedaf9051a26e28fc4bc00968715fa726071a861186e58b0a5cc3",
+  "wire_spec_sha256": "36c481644f5a9f70c7770b9b38da65f1827fb2ef9392763ae852b30975717e8f",
   "scan": {
     "max_side": 1280,
     "max_pixels": 921600,
