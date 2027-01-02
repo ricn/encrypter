@@ -76,6 +76,11 @@ def enter_key(field, text):
 
 def check(page, folder, key, source, attachment):
     requests, downloads, errors = start_offline(page)
+    assert page.locator(".badge").inner_text() == "Beta"
+    assert "Local test" not in page.content()
+    intro = page.locator(".intro").inner_text()
+    assert "https://open.mooseoft.com/" in intro
+    assert "pre-freeze" in intro.lower()
     status = page.locator("#status")
     picker = page.locator("#file")
     field = page.locator("#key")

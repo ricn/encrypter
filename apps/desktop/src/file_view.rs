@@ -377,7 +377,7 @@ impl Desktop {
                         "Your device and recovery words will have no access to this attachment."
                     }))
                 })
-                .child(note("Local testing only · One non-executable file up to 32 MiB. Use the local reader with synthetic files."));
+                .child(note("Beta · Pre-freeze format, independent review pending. One non-executable file up to 32 MiB; opens at https://open.mooseoft.com/ on desktop browsers."));
             body = body.child(guest);
         } else if mode == Mode::Share {
             let mut people = v_flex().gap_2().px_4().py_3().child(

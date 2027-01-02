@@ -232,6 +232,20 @@ class Audit:
         }""")
         page.get_by_text("Check the guest key", exact=False).wait_for()
         self.inspect()
+        assert page.evaluate("""() => {
+            const field = document.getElementById("key");
+            const event = new Event("paste", {cancelable:true});
+            Object.defineProperty(event, "clipboardData", {
+                value: { getData: type => type === "text/plain"
+                    ? "Mooseoft · ABCD\\nKeep this key private.\\nMG1-AAAA" : "" }
+            });
+            field.dispatchEvent(event);
+            return event.defaultPrevented;
+        }""")
+        page.get_by_text("Paste only the single line starting with MG1-", exact=False).wait_for()
+        assert page.locator("#key").get_attribute("aria-invalid") == "true"
+        assert not page.locator("#key").input_value()
+        self.inspect()
         self.verify(wrong_key)
         page.get_by_text("Check the guest key", exact=False).wait_for()
         assert not page.locator("#key").input_value()

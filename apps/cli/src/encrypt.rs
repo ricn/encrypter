@@ -79,6 +79,9 @@ fn run_with(
 }
 
 #[cfg(feature = "guest-candidate")]
+const GUEST_READER: &str = "https://open.mooseoft.com/";
+
+#[cfg(feature = "guest-candidate")]
 fn guest_share(
     args: Encrypt,
     profile: &Profile,
@@ -100,7 +103,7 @@ fn guest_share(
     let describe = |out: &mut dyn Write| -> Result<()> {
         writeln!(
             out,
-            "Guest attachment · local testing only\nSigned name  {}\nInput  {} bytes\nInclude me  {}",
+            "Guest attachment · Beta (pre-freeze format, independent review pending)\nReader  {GUEST_READER}\nSigned name  {}\nInput  {} bytes\nInclude me  {}",
             plan.name(),
             plan.length(),
             if plan.retained() { "yes" } else { "no" }
@@ -149,13 +152,13 @@ fn guest_share(
     (|| -> Result<()> {
         writeln!(
             tty,
-            "Public reference  {}  (match the two messages only)",
+            "Public reference  {}  (match the two messages only)\nReader  {GUEST_READER}  (ask the guest to check this address independently)",
             receipt.reference
         )?;
         terminal::confirm("Type yes to show the guest key: ")?;
         writeln!(
             tty,
-            "Send the key separately · {}\n{}",
+            "Send the key separately · {}\nCheck the reader address independently before entering the key: {GUEST_READER}\n{}",
             receipt.reference,
             receipt.key.text().as_str()
         )?;
@@ -282,6 +285,8 @@ fn managed_preview_and_stream_use_the_same_required_recipient() -> Result<()> {
             &mut bytes,
         )?;
         let report = String::from_utf8(bytes)?;
+        assert!(report.contains("Beta") && report.contains("https://open.mooseoft.com/"));
+        assert!(!report.contains("local testing") && !report.contains("127.0.0.1"));
         assert!(report.contains("Required company recovery  Vault"));
         assert!(report.contains(&profile.company_policy().unwrap().recipient));
         assert!(report.contains(&app::test_support::managed_vector().2));

@@ -6,6 +6,7 @@
     const ready = "Ready to open files offline";
     const unsupported = "This browser can’t download the decrypted file locally. Try a supported browser.";
     const badKey = "Check the guest key and try again with the matching attachment.";
+    const badPaste = "Paste only the single line starting with MG1- (not the full message).";
     const failed = "We couldn’t verify the attachment. Ask the sender for a fresh pair.";
     let bundle, workerUrl, active, selected, checked, downloadUrl, timer, epoch = 0;
     let available = false;
@@ -16,7 +17,7 @@
     function display(step, message, error = false) {
         if ($("status").textContent !== message) $("status").textContent = message;
         $("status").dataset.error = error;
-        key.setAttribute("aria-invalid", String(message === badKey));
+        key.setAttribute("aria-invalid", String(message === badKey || message === badPaste));
         key.setAttribute("aria-describedby", step === "entry" && error
             ? "status selection key-help" : "selection key-help");
         $("select").hidden = !["select", "entry"].includes(step);
@@ -225,7 +226,7 @@
         const text = event.clipboardData?.getData("text/plain");
         if (!text || text.length > 73 || /[\r\n]/.test(text)) {
             event.preventDefault();
-            retry(badKey);
+            retry(text && /[\r\n]/.test(text) ? badPaste : badKey);
         }
     };
     key.oninput = () => {

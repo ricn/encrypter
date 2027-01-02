@@ -8,9 +8,8 @@ use gpui_component::{
 };
 use mooseoft_app::guest::GuestKey;
 
-// The public sample cannot read attachments. Change this together with the
-// reader guidance only after the actual HTTPS origin has been approved.
-const READER: &str = "http://127.0.0.1:8765/";
+// Closed beta reader origin. Keep in sync with infra/reader and beta guidance.
+const READER: &str = "https://open.mooseoft.com/";
 const INSTRUCTIONS: &str = "Save the attached .mguest file. Open the Mooseoft guest reader and choose the saved file. I’ll send the key separately in our usual private chat. No account or app needed.";
 
 #[derive(Clone, Copy, PartialEq)]
@@ -55,7 +54,7 @@ fn attachment_message(reference: &str, body: &str) -> Option<String> {
         return None;
     }
     Some(format!(
-        "Mooseoft · {reference}\n{text}\n\nLocal test reader on your computer\n{READER}"
+        "Mooseoft · {reference}\n{text}\n\nMooseoft guest reader (Beta)\n{READER}"
     ))
 }
 
@@ -77,7 +76,7 @@ impl GuestReceipt {
 
     fn private_note(&self) -> String {
         format!(
-            "Mooseoft · {}\nCheck the reader address independently before entering the key. For this local test use {READER}",
+            "Mooseoft · {}\nCheck the reader address independently before entering the key: {READER}",
             self.reference
         )
     }
@@ -165,7 +164,7 @@ impl GuestReceipt {
             .when(scroll && copied_instructions, reveal_feedback);
         let mut messages = v_flex().gap_2()
             .child(ink("Attachment instructions"))
-            .child(note(format!("Edit the message below. We’ll include reference {} and the local test address {READER}", self.reference)))
+            .child(note(format!("Edit the message below. We’ll include reference {} and the beta reader address {READER}", self.reference)))
             .child(div().id("guest-instructions").test_support()
                 .capture_action(|_: &IndentInline, w, cx| {
                     w.focus_next(cx);
