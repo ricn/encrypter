@@ -1,0 +1,8 @@
+{
+  "name": "mooseoft-guest-reader-tools",
+  "private": true,
+  "description": "Pinned Wrangler CLI lockfile for deploying mooseoft-guest-reader",
+  "devDependencies": {
+    "wrangler": "4.177.0"
+  }
+}

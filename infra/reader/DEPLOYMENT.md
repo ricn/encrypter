@@ -1,16 +1,56 @@
 # Guest reader deployment and cutover runbook
 
-This runbook covers deploying the static guest reader Worker (`mooseoft-guest-reader`) to `https://open.mooseoft.com/` for the closed beta, verifying the live HTTPS origin with [`check_live.py`](check_live.py), rolling back immediately with `wrangler rollback`, and running the offline loopback rehearsal.
+This runbook covers deploying the static guest reader Worker (`mooseoft-guest-reader`) to `https://open.mooseoft.com/` for the closed beta, verifying the live HTTPS origin with [`check_live.py`](check_live.py), rolling back immediately, and running the offline loopback rehearsal.
 
-The staged `wrangler.json` intentionally has no route, account ID, bindings, server code, preview URL, or `workers.dev` endpoint (`not_found_handling: "none"`). No CI job publishes either package. Formal GA release gates ([#174](https://github.com/ricn/encrypter/issues/174), [#188](https://github.com/ricn/encrypter/issues/188), [#189](https://github.com/ricn/encrypter/issues/189), and the [release record](../../docs/guest-release.md)) remain separate from closed beta.
+The staged `wrangler.json` intentionally has no route, account ID, bindings, server code, preview URL, or `workers.dev` endpoint (`not_found_handling: "none"`). For **closed beta only**, [`.github/workflows/guest-reader-beta.yml`](../../.github/workflows/guest-reader-beta.yml) automates building and deploying `mooseoft-guest-reader` from `main` using a `main`-restricted GitHub Environment. **Production GA keeps the no-CI-credentials rule:** formal GA release gates ([#174](https://github.com/ricn/encrypter/issues/174), [#188](https://github.com/ricn/encrypter/issues/188), [#189](https://github.com/ricn/encrypter/issues/189), and the [release record](../../docs/guest-release.md)) still require manual, separated-role publishing with no CI deployment secrets (remove the `guest-reader-beta` environment secrets before GA).
 
-## Prerequisites
+## Closed-beta CI deploy (recommended)
 
-Run from a clean repository checkout on the approved commit using the [pinned reader environment](README.md#run-the-local-reader) (pinned Rust toolchain with `wasm32-unknown-emscripten`, Emscripten `7.0.5`, CMake 3.21+, Python 3.12, and the verified ZXing-C++ `3.2.3` archive under `target/`). Install pinned Wrangler once outside any upload directory:
+[`.github/workflows/guest-reader-beta.yml`](../../.github/workflows/guest-reader-beta.yml) runs on pushes to `main` that touch reader inputs and on manual **Run workflow** (`target: reader` or `target: hold`):
+
+- **No PR access to secrets:** the workflow has no `pull_request` trigger, enforces `github.repository == 'ricn/encrypter' && github.ref == 'refs/heads/main'`, uses minimal `contents: read` permissions, and isolates credentials inside GitHub Environment `guest-reader-beta`.
+- **Safe before setup:** while `CLOUDFLARE_API_TOKEN` or `CLOUDFLARE_ACCOUNT_ID` is unset, the workflow skips cleanly with a notice and exits green.
+- **Automatic `--hold` bootstrap:** on the very first deploy (when `mooseoft-guest-reader` has no existing deployments), [`ci_deploy.py`](ci_deploy.py) detects the empty Worker and deploys `--hold` before the reader so `wrangler rollback` always has an inert fallback.
+- **No route changes in CI:** Custom Domains stay outside CI; `wrangler.json` remains unrouted.
+- **Cutover-aware live check:** [`ci_deploy.py`](ci_deploy.py) runs [`check_live.py`](check_live.py) against `https://open.mooseoft.com/` only once the domain emits `X-Mooseoft-Reader`, so deploys succeed before the one-time dashboard cutover and verify automatically afterward.
+
+### One-time setup (phone-friendly)
+
+Because `ricn/encrypter` is a **public** repository, GitHub Environments, environment secrets, and branch protection rules (`main` only) work on all GitHub plans, including GitHub Free.
+
+1. **Create a scoped Cloudflare API token:** in Cloudflare Dashboard → **My Profile → API Tokens → Create Token → Create Custom Token**:
+   - Permission: **Account → Workers Scripts → Edit** (only this permission is needed; no Zone or Routes scope).
+   - Account Resources: **Include → your `mooseoft.com` account**.
+   - Copy the token, and copy your 32-character **Account ID** from **Workers & Pages → Overview**.
+2. **Create the `guest-reader-beta` GitHub Environment:** in GitHub → **`ricn/encrypter` → Settings → Environments → New environment**:
+   - Name: `guest-reader-beta`.
+   - **Deployment branches and tags:** select **Selected branches and tags** → add `main`.
+   - **Environment secrets:** add `CLOUDFLARE_API_TOKEN` (the token) and `CLOUDFLARE_ACCOUNT_ID` (the 32-char Account ID).
+3. **Run the initial deploy:** in GitHub → **Actions → Guest reader beta deploy → Run workflow** (`Branch: main`, `target: reader`). It builds with pinned Emscripten `7.0.5`, ZXing-C++ `3.2.3`, and Wrangler `4.177.0`, deploys `--hold` first and the reader second, and skips live verification until cutover.
+4. **Move `open.mooseoft.com` once in Cloudflare Dashboard:**
+   - **Workers & Pages → `mooseoft-open-synthetic` → Settings → Domains & Routes** → remove `open.mooseoft.com`.
+   - **Workers & Pages → `mooseoft-guest-reader` → Settings → Domains & Routes** → add Custom Domain `open.mooseoft.com` and wait for **Active** (confirm zone-wide **Network Error Logging** stays **Off** and `workers.dev`/Preview URLs stay disabled).
+5. **Confirm live origin:** tap **Run workflow** again (`target: reader`, `verify_live: true`) to verify `https://open.mooseoft.com/` with `check_live.py`. If Cloudflare returns stale cached bytes from `mooseoft-open-synthetic`, purge `https://open.mooseoft.com/` under **Caching → Configuration → Custom Purge** and re-run.
+
+### Emergency `--hold` from GitHub Actions
+
+To replace the live reader with the inert script-free, input-free hold page without a terminal, open **Actions → Guest reader beta deploy → Run workflow**, choose `target: hold`, and run. It skips Wasm compilation, deploys `--hold` in seconds, and runs `check_live.py` against `https://open.mooseoft.com/`.
+
+---
+
+## Manual Wrangler CLI deployment (local / GA path)
+
+Use the manual path below for local publishing, incident rollback from a workstation, or separated-role GA publishing without CI credentials.
+
+### Prerequisites
+
+Run from a clean repository checkout on the approved commit using the [pinned reader environment](README.md#run-the-local-reader) (pinned Rust toolchain with `wasm32-unknown-emscripten`, Emscripten `7.0.5`, CMake 3.21+, Python 3.12, and the verified ZXing-C++ `3.2.3` archive under `target/`). Install pinned Wrangler `4.177.0` from the checked-in lockfile outside any upload directory:
 
 ```sh
 tools="$PWD/target/reader-tools"
-npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --save-exact wrangler@4.177.0
+mkdir -p "$tools"
+cp infra/reader/tools/package.json infra/reader/tools/package-lock.json "$tools/"
+npm ci --prefix "$tools" --ignore-scripts --no-audit --no-fund
 export PATH="$tools/node_modules/.bin:$PATH"
 export WRANGLER_SEND_METRICS=false
 export CARGO_NET_OFFLINE=true
@@ -31,13 +71,14 @@ Confirm in the Cloudflare Dashboard before deploying:
 - The `mooseoft.com` zone is active and zone-wide **Network Error Logging (NEL)** remains **Off** (a Worker rollback does not change zone settings).
 - `open.mooseoft.com` is currently attached only as a Custom Domain on `mooseoft-open-synthetic` ([synthetic demo](../open/README.md)); leave `mooseoft.com` and `www.mooseoft.com` untouched.
 
-## 1. Stage `--hold` and the real reader bundle
+### 1. Stage `--hold` and the real reader bundle
 
 Choose **fresh** output directories (`--stage` refuses to overwrite existing bundles) and run the offline tests before staging:
 
 ```sh
 python3 -B infra/reader/test_build.py
 python3 -B infra/reader/test_check_live.py
+python3 -B infra/reader/test_ci_deploy.py
 
 hold=target/guest-deployment/hold
 reader=target/guest-deployment/reader
@@ -57,7 +98,7 @@ Record `commit`, `hold_id`, and `reader_id` outside the bundle. Each staged dire
 - The `--hold` page (`X-Mooseoft-Reader: hold-v1`) has no script, worker, camera permission, or inputs.
 - Cloudflare [applies `site/_headers`](https://developers.cloudflare.com/workers/static-assets/headers/) to asset responses without serving `/_headers`.
 
-## 2. Deploy `--hold` first to `mooseoft-guest-reader`
+### 2. Deploy `--hold` first to `mooseoft-guest-reader`
 
 Deploy the inert `--hold` bundle first from a temporary copy (so Wrangler's local `.wrangler/` state never alters the retained `$hold` directory). Having `--hold` deployed as an earlier version ensures `wrangler rollback` always has an instant script-free, input-free fallback:
 
@@ -72,7 +113,7 @@ wrangler deployments list --cwd "$deploy_hold" --config wrangler.json
 
 Record the deployed Worker version UUID as `hold_version`.
 
-## 3. Deploy the real reader bundle to `mooseoft-guest-reader`
+### 3. Deploy the real reader bundle to `mooseoft-guest-reader`
 
 Deploy the verified reader bundle from a separate temporary copy:
 
@@ -87,7 +128,7 @@ wrangler deployments list --cwd "$deploy_reader" --config wrangler.json
 
 Record the new Worker version UUID as `reader_version`. Confirm in Cloudflare Dashboard → **Workers & Pages** → **`mooseoft-guest-reader`** → **Settings** that `workers.dev`, Preview URLs, and Observability remain disabled.
 
-## 4. Move the `open.mooseoft.com` Custom Domain
+### 4. Move the `open.mooseoft.com` Custom Domain
 
 Because `open.mooseoft.com` is currently bound as a Custom Domain on `mooseoft-open-synthetic`, switch it cleanly in the Cloudflare Dashboard (keeping `wrangler.json` unrouted):
 
@@ -95,7 +136,7 @@ Because `open.mooseoft.com` is currently bound as a Custom Domain on `mooseoft-o
 2. Open **Workers & Pages** → **`mooseoft-guest-reader`** → **Settings** → **Domains & Routes**, add `open.mooseoft.com` as a **Custom Domain**, and wait until its certificate status shows **Active**.
 3. Never point `open.mooseoft.com` at the main website Worker, and do not place the reader on a subpath (the reader enforces `location.href === location.origin + "/"`).
 
-## 5. Verify `https://open.mooseoft.com/` with `check_live.py`
+### 5. Verify `https://open.mooseoft.com/` with `check_live.py`
 
 Run [`infra/reader/check_live.py`](check_live.py) against the live origin using the retained `$reader` bundle and recorded `$reader_id`:
 
@@ -123,7 +164,7 @@ wrangler logout
 rm -rf "$XDG_CONFIG_HOME"
 ```
 
-## 6. Instant rollback (`wrangler rollback`)
+### 6. Instant rollback (`wrangler rollback`)
 
 To immediately replace the live reader with the pre-deployed inert `--hold` page (or restore a previously verified reader version), run [Workers rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) against `mooseoft-guest-reader` and confirm with `check_live.py`:
 
@@ -160,11 +201,11 @@ Every step checks the body, MIME type, headers, forbidden headers, `404` exclusi
 
 ## Permission review for a future release
 
-The local configuration needs no cloud credentials. The following is the proposed permission split for a production GA release. Confirm effective access against [Cloudflare’s Workers role table](https://developers.cloudflare.com/workers/authorization/workers/) before GA sign-off.
+For production GA, keep **no CI deployment secrets** and retire the closed-beta `guest-reader-beta` GitHub Environment credentials. Confirm effective access against [Cloudflare’s Workers role table](https://developers.cloudflare.com/workers/authorization/workers/) before GA sign-off.
 
 | Task | Access to review |
 | --- | --- |
-| Build, CI and rehearsal | No cloud permissions or deployment secrets. Use the pinned local tools and retain the evidence privately. |
+| Build, CI and rehearsal | No cloud permissions or deployment secrets for GA. Use the pinned local tools and retain the evidence privately. |
 | Create the dedicated Worker | An account administrator with product-level Workers Admin provisions the reviewed Worker once. Verify the name is unused and record its ID. |
 | Publish or restore versions | Scope the authorized publisher to Editor on this Worker only. Keep deployments separate from routing and disable [version URLs](https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/) and [workers.dev](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/). |
 | Connect or remove the reviewed hostname | A separate routing operator needs Editor on this Worker and Workers Routes Write on the affected zone. Check the existing route and require a reviewed migration if the proposed hostname is occupied. |
