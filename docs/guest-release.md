@@ -28,12 +28,12 @@ The [release builder](../tests/release_candidate.py) rejects either client if Ca
 
 ### Build identity and delivery
 
-**32 MiB closed-beta build (2 January 2027).** Built cleanly on Linux (`rustc 1.101.0 (4fe83d837 2026-12-22)`, Emscripten `7.0.5`, CMake `3.28.3`, Python `3.12.3`) at commit `9d7304eeefc4a720c684035fee4c35131a7427f9`. The table below replaces the superseded pre-32 MiB inventory (`503a902a0b22e1f10d376f30f216de76fd3614ba`) and identifies the staged beta reader and inert hold packages verified in the loopback Wrangler drill. Re-stage and record new `SHA256SUMS` digests whenever `base_commit` or any non-Markdown source input changes; `index.html`, `headers.txt`, `site/_headers`, `guest_candidate.wasm`, and `source_sha256` remain identical across Markdown-only commits.
+**32 MiB closed-beta build (2 January 2027).** Built cleanly on Linux (`rustc 1.101.0 (4fe83d837 2026-12-22)`, Emscripten `7.0.5`, CMake `3.28.3`, Python `3.12.3`) at commit `5f06a8fedb3d24f11855e58a11ecfaa7bf2d02cd`. The table below replaces the superseded pre-32 MiB inventory (`503a902a0b22e1f10d376f30f216de76fd3614ba`) and identifies the staged beta reader and inert hold packages verified in the loopback Wrangler drill. Re-stage and record new `SHA256SUMS` digests whenever `base_commit` or any non-Markdown source input changes; `index.html`, `headers.txt`, `site/_headers`, `guest_candidate.wasm`, and `source_sha256` remain identical across Markdown-only commits.
 
 | Input or output | Value / SHA-256 |
 | --- | --- |
-| Staged build commit (`base_commit`) | `9d7304eeefc4a720c684035fee4c35131a7427f9` |
-| Reader `source_sha256` | `022d6eb9a0d1f8abb48e22a7a925cd45c99c11eba896886d07248d980b0a973d` |
+| Staged build commit (`base_commit`) | `5f06a8fedb3d24f11855e58a11ecfaa7bf2d02cd` |
+| Reader `source_sha256` | `3dfcc4155573e91e3af472f68657aea53075cdfdaf236209b48d3b3d39166a2d` |
 | Hold `source_sha256` | `110a7b5998353546e606c0d46dc122c68a76939d789c2c49f13128923c7fdd22` |
 | Workspace Cargo.lock | `1da58a8a911e08bd40a4cb2467280649f5489c291be7e9f360237d58f1d8317f` |
 | Fuzz Cargo.lock | `4a815b845e1e04baad15cb905c95cdab07483b4e31da3e8d00190a39b49941cd` |
@@ -41,8 +41,8 @@ The [release builder](../tests/release_candidate.py) rejects either client if Ca
 | Self-contained `index.html`, 2,868,839 bytes | `df98db345abe04bb58b268c0dfb32312092ed73211919f87a9195275d71bfb33` |
 | `headers.txt`, 701 bytes | `a8dda34ba3a948a118167d4ae9e950a8e9b043b43bf75d18c73d75729fb84e96` |
 | Staged `site/_headers`, 722 bytes | `0f976e4747f45ac43bbb07313a0609d93219f9dd14f32d4b4f6dc4b93603960d` |
-| Staged reader `SHA256SUMS` (at `9d7304e…`) | `320b28523ca8caf2a509a341385aee482909e562ba4f26972159f407cabb1a08` |
-| Staged hold `SHA256SUMS` (at `9d7304e…`) | `830020127642cfae1f62b7ab11bb1a97d13a6abcff9c79df966ea563784c6da5` |
+| Staged reader `SHA256SUMS` (at `5f06a8f…`) | `2102979f9b5ce1e5f2d140738b4f82213898a5426778b122d479af9147832937` |
+| Staged hold `SHA256SUMS` (at `5f06a8f…`) | `778d58bdec78f95981382b4c5954faba1f0082b90fb90177dcbf0e40b4469ac0` |
 | ZXing-C++ 3.2.3 source archive (`ec4fed3…`) | `4d46b95dd4e9da3fe9496b102b3ed9f2369f03c64a02d50f6105fe26d1cb390e` |
 | Verification Wasm before encoding (`guest_candidate.wasm`) | `95d08d2ba23853377f43b5dfa85b459695d8ac499fddb6b7f4fad7b3d99c18c5` |
 
@@ -62,7 +62,7 @@ sha256sum Cargo.lock fuzz/Cargo.lock target/guest-reader/index.html target/guest
 
 [Rebuild and compare](../infra/reader/README.md#run-the-local-reader) using Emscripten 7.0.5. A fresh `--check` rebuild matched both the preview reader and the staged reader/hold inventories byte-for-byte. The local server returned the expected page and headers and refused to start when either file differed from its inventory. A distributor could change all three. Same-origin checks cannot authenticate the deployment. The privacy tests used disposable loopback HTTPS with a test certificate.
 
-**Isolated recovery.** Wrangler `4.177.0` ran locally with a disposable HTTPS certificate against the staged 32 MiB beta reader (`320b2852…`) and hold (`83002012…`) packages. Chrome `159.0.8154.112`, Playwright Firefox `146.0.1` and WebKit `26.0` each exercised reader → hold → restored reader on the same address. After the server stopped, the restored reader verified the 65,537-byte company case and downloaded exactly the expected bytes after approval with zero processing requests. No public route, credentials or cloud permissions were used. Close previous tabs after a change. Restoration cannot recall a pair or remove a download.
+**Isolated recovery.** Wrangler `4.177.0` ran locally with a disposable HTTPS certificate against the staged 32 MiB beta reader (`2102979f…`) and hold (`778d58bd…`) packages. Chrome `159.0.8154.112`, Playwright Firefox `146.0.1` and WebKit `26.0` each exercised reader → hold → restored reader on the same address. After the server stopped, the restored reader verified the 65,537-byte company case and downloaded exactly the expected bytes after approval with zero processing requests. No public route, credentials or cloud permissions were used. Close previous tabs after a change. Restoration cannot recall a pair or remove a download.
 
 Before public deployment record the approved commit, build tools, artifact digests, permitted publishers, independent approval and the last known good asset set. Compare the served bytes and headers from outside the deployment. Rehearse restoring the previous reviewed page and headers together, clearing intermediary caches and testing in a fresh profile. If no approved version exists, disable the route. An already open tab can retain the old code.
 
