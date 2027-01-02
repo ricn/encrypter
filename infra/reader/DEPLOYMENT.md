@@ -1,56 +1,166 @@
-# Guest reader deployment rehearsal
+# Guest reader deployment and cutover runbook
 
-**Local testing only.** [#176](https://github.com/ricn/encrypter/issues/176) prepares the two static packages for review. The [release decision](../../docs/guest-release.md) still holds public activation. The existing [download demo](../open/README.md) at `open.mooseoft.com` cannot accept an attachment. Leave its Worker, route and settings unchanged. The new configuration has no route, account ID, bindings, server code, preview URL or workers.dev endpoint. No CI job publishes either package.
+This runbook covers deploying the static guest reader Worker (`mooseoft-guest-reader`) to `https://open.mooseoft.com/` for the closed beta, verifying the live HTTPS origin with [`check_live.py`](check_live.py), rolling back immediately with `wrangler rollback`, and running the offline loopback rehearsal.
 
-## Build and verify
+The staged `wrangler.json` intentionally has no route, account ID, bindings, server code, preview URL, or `workers.dev` endpoint (`not_found_handling: "none"`). No CI job publishes either package. Formal GA release gates ([#174](https://github.com/ricn/encrypter/issues/174), [#188](https://github.com/ricn/encrypter/issues/188), [#189](https://github.com/ricn/encrypter/issues/189), and the [release record](../../docs/guest-release.md)) remain separate from closed beta.
 
-Use the repository root and the [pinned reader environment](README.md#run-the-local-reader), including the checked ZXing-C++ archive. Build the ordinary loopback preview first. For the rehearsal install the [exchange dependencies](../../docs/formats/interop-guest-v1.md#integrated-client-exchange), Playwright 1.58.0 with the three browsers, OpenSSL with `-addext`, Node and npm. The recorded run used Node 26.13.1. Install Wrangler once outside the upload directory.
+## Prerequisites
+
+Run from a clean repository checkout on the approved commit using the [pinned reader environment](README.md#run-the-local-reader) (pinned Rust toolchain with `wasm32-unknown-emscripten`, Emscripten `7.0.5`, CMake 3.21+, Python 3.12, and the verified ZXing-C++ `3.2.3` archive under `target/`). Install pinned Wrangler once outside any upload directory:
 
 ```sh
 tools="$PWD/target/reader-tools"
 npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --save-exact wrangler@4.177.0
 export PATH="$tools/node_modules/.bin:$PATH"
+export WRANGLER_SEND_METRICS=false
 export CARGO_NET_OFFLINE=true
+```
+
+Authenticate Wrangler in a temporary config directory outside the repository and confirm the account and zone before touching Cloudflare:
+
+```sh
+export XDG_CONFIG_HOME="$(mktemp -d)"
+export WRANGLER_LOG_PATH="$XDG_CONFIG_HOME/logs"
+wrangler login --device --scopes account:read user:read zone:read workers_scripts:write workers_routes:write
+wrangler whoami
+```
+
+Confirm in the Cloudflare Dashboard before deploying:
+
+- `wrangler whoami` shows the expected Cloudflare account for `mooseoft.com`.
+- The `mooseoft.com` zone is active and zone-wide **Network Error Logging (NEL)** remains **Off** (a Worker rollback does not change zone settings).
+- `open.mooseoft.com` is currently attached only as a Custom Domain on `mooseoft-open-synthetic` ([synthetic demo](../open/README.md)); leave `mooseoft.com` and `www.mooseoft.com` untouched.
+
+## 1. Stage `--hold` and the real reader bundle
+
+Choose **fresh** output directories (`--stage` refuses to overwrite existing bundles) and run the offline tests before staging:
+
+```sh
 python3 -B infra/reader/test_build.py
-python3 -B infra/reader/build.py --check
-```
+python3 -B infra/reader/test_check_live.py
 
-For a new trial choose a **fresh** output directory. Staging refuses to overwrite a retained version. If using the retained builds, skip these two build commands and use the checks below.
-
-```sh
-python3 -B infra/reader/build.py --stage target/guest-deployment/reader
-python3 -B infra/reader/build.py --stage target/guest-deployment/hold --hold
-```
-
-Each command prints the SHA-256 of that package’s `SHA256SUMS`. Record it outside the package with the source revision, review decision and deployment version. The [packager](deployment.py) includes the base commit and a digest over sorted relative paths and file hashes so a modified checkout is distinguishable. The candidate records the Rust toolchain, lockfile, Python, CMake, Emscripten and decoder identity. The fallback needs only the Python build sources and Git. For a release repeat from an independently checked out approved commit and compare the results before any upload.
-
-- Only `site/index.html` and `site/_headers` belong in the static asset directory. Cloudflare [applies the header rules](https://developers.cloudflare.com/workers/static-assets/headers/) to asset responses. Retain the matching `wrangler.json`, `provenance.json` and `SHA256SUMS` outside it. Reject extra files, symlinks, missing inputs or changed hashes.
-- The candidate embeds the code and both Wasm modules. The HTML, CSS and startup script carry a common revision. The response exposes it in `X-Mooseoft-Reader`. The browser requires the bare root address, a matching revision and a ready verification worker before enabling input. The CSP pins inline code and style, permits local Blob workers and blocks connections, forms and framing. Only explicit Scan requests video. The hold page has no script, worker, camera or inputs.
-- A host can observe ordinary startup metadata including IP address, time, hostname, request path and browser headers. Avoid parent-domain cookies, injected scripts, analytics, network error reporting and edge transformations. Never put a reference, key, filename or other share data into a URL. See the [reader trust boundary](../../docs/threat-model.md#trust-in-the-reader-and-local-devices). A compromised distributor could replace the page, policy and any checks it serves. Compare delivered bytes against an independently retained digest.
-
-## Verify the retained pair and exercise rollback
-
-These example digests identify the [30 December test builds](../../docs/guest-release.md#build-identity-and-delivery). For a different revision or toolchain use its separately recorded values. The checks below do not require a login.
-
-```sh
-reader=target/guest-deployment/reader
 hold=target/guest-deployment/hold
-reader_id=e3801a42d39d699b70c03f4cf8ccfe218a3f736735bd8d305c6a8b68c2584717
-hold_id=0aa8c7a29c2f6ec0e8207bd213b500ad5d7e3ab7e79121690483a7cff85d1d11
-python3 -B infra/reader/build.py --stage "$reader" --check
+reader=target/guest-deployment/reader
+hold_id="$(python3 -B infra/reader/build.py --stage "$hold" --hold)"
+reader_id="$(python3 -B infra/reader/build.py --stage "$reader")"
+printf 'commit=%s\nhold_id=%s\nreader_id=%s\n' "$(git rev-parse HEAD)" "$hold_id" "$reader_id"
+
 python3 -B infra/reader/build.py --stage "$hold" --hold --check
-python3 -B infra/reader/deployment.py "$reader" "$reader_id"
+python3 -B infra/reader/build.py --stage "$reader" --check
 python3 -B infra/reader/deployment.py "$hold" "$hold_id"
+python3 -B infra/reader/deployment.py "$reader" "$reader_id"
+```
+
+Record `commit`, `hold_id`, and `reader_id` outside the bundle. Each staged directory keeps only `site/index.html` and `site/_headers` inside `./site`, while `wrangler.json`, `provenance.json`, and `SHA256SUMS` remain outside `./site`. Keep `$hold` and `$reader` unmodified so `deployment.py` and `check_live.py` can re-verify them at any time.
+
+- The reader embeds both Wasm modules, workers, script, CSS, and SVG mark in one `index.html` bound by `X-Mooseoft-Reader`. The browser requires bare root `/`, a matching revision, and a ready verifier worker before enabling input.
+- The `--hold` page (`X-Mooseoft-Reader: hold-v1`) has no script, worker, camera permission, or inputs.
+- Cloudflare [applies `site/_headers`](https://developers.cloudflare.com/workers/static-assets/headers/) to asset responses without serving `/_headers`.
+
+## 2. Deploy `--hold` first to `mooseoft-guest-reader`
+
+Deploy the inert `--hold` bundle first from a temporary copy (so Wrangler's local `.wrangler/` state never alters the retained `$hold` directory). Having `--hold` deployed as an earlier version ensures `wrangler rollback` always has an instant script-free, input-free fallback:
+
+```sh
+deploy_hold="$XDG_CONFIG_HOME/deploy-hold"
+cp -R "$hold" "$deploy_hold"
+python3 -B infra/reader/deployment.py "$deploy_hold" "$hold_id"
+wrangler deploy --cwd "$deploy_hold" --no-autoconfig --config wrangler.json \
+  --message "Guest hold v1 - $(git rev-parse --short HEAD)"
+wrangler deployments list --cwd "$deploy_hold" --config wrangler.json
+```
+
+Record the deployed Worker version UUID as `hold_version`.
+
+## 3. Deploy the real reader bundle to `mooseoft-guest-reader`
+
+Deploy the verified reader bundle from a separate temporary copy:
+
+```sh
+deploy_reader="$XDG_CONFIG_HOME/deploy-reader"
+cp -R "$reader" "$deploy_reader"
+python3 -B infra/reader/deployment.py "$deploy_reader" "$reader_id"
+wrangler deploy --cwd "$deploy_reader" --no-autoconfig --config wrangler.json \
+  --message "Guest beta reader - $(git rev-parse --short HEAD)"
+wrangler deployments list --cwd "$deploy_reader" --config wrangler.json
+```
+
+Record the new Worker version UUID as `reader_version`. Confirm in Cloudflare Dashboard → **Workers & Pages** → **`mooseoft-guest-reader`** → **Settings** that `workers.dev`, Preview URLs, and Observability remain disabled.
+
+## 4. Move the `open.mooseoft.com` Custom Domain
+
+Because `open.mooseoft.com` is currently bound as a Custom Domain on `mooseoft-open-synthetic`, switch it cleanly in the Cloudflare Dashboard (keeping `wrangler.json` unrouted):
+
+1. Open **Workers & Pages** → **`mooseoft-open-synthetic`** → **Settings** → **Domains & Routes** and remove the `open.mooseoft.com` Custom Domain.
+2. Open **Workers & Pages** → **`mooseoft-guest-reader`** → **Settings** → **Domains & Routes**, add `open.mooseoft.com` as a **Custom Domain**, and wait until its certificate status shows **Active**.
+3. Never point `open.mooseoft.com` at the main website Worker, and do not place the reader on a subpath (the reader enforces `location.href === location.origin + "/"`).
+
+## 5. Verify `https://open.mooseoft.com/` with `check_live.py`
+
+Run [`infra/reader/check_live.py`](check_live.py) against the live origin using the retained `$reader` bundle and recorded `$reader_id`:
+
+```sh
+python3 -B infra/reader/check_live.py "$reader" \
+  --https-url https://open.mooseoft.com/ \
+  --sha256 "$reader_id"
+```
+
+`check_live.py` verifies:
+
+- `GET http://open.mooseoft.com/` returns `301` to `https://open.mooseoft.com/` with no reader body and no forbidden headers.
+- `GET https://open.mooseoft.com/` returns `200`, `Content-Type: text/html`, no unexpected `Content-Encoding`, and exact `index.html` bytes and SHA-256 matching `site/index.html`.
+- Every security header in `site/_headers` matches verbatim (single value, no duplicates).
+- Forbidden headers (`NEL`, `Report-To`, `Reporting-Endpoints`, `Set-Cookie`, `Link`, `Refresh`) are absent across HTTP redirects, HTTPS responses, `404` probes, and `405` responses.
+- `/_headers`, `/wrangler.json`, `/provenance.json`, `/SHA256SUMS`, `/unknown`, and `/nonexistent/subpath` all return `404` without leaking reader or header contents.
+- `POST /` returns `405`.
+
+**Cache note:** Cloudflare can emit `cf-cache-status: HIT` on static assets even with `Cache-Control: no-store, no-transform`. If `check_live.py` reports a digest mismatch immediately after cutover (serving cached `mooseoft-open-synthetic` bytes), purge `https://open.mooseoft.com/` under Cloudflare **Caching → Configuration → Custom Purge** and re-run `check_live.py`.
+
+After live verification succeeds, sign out and discard the temporary Wrangler config directory:
+
+```sh
+wrangler logout
+rm -rf "$XDG_CONFIG_HOME"
+```
+
+## 6. Instant rollback (`wrangler rollback`)
+
+To immediately replace the live reader with the pre-deployed inert `--hold` page (or restore a previously verified reader version), run [Workers rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) against `mooseoft-guest-reader` and confirm with `check_live.py`:
+
+```sh
+# If starting in a fresh shell, log in with a temporary XDG_CONFIG_HOME first:
+# export XDG_CONFIG_HOME="$(mktemp -d)"
+# export WRANGLER_LOG_PATH="$XDG_CONFIG_HOME/logs"
+# wrangler login --device --scopes account:read user:read zone:read workers_scripts:write
+
+wrangler deployments list --name mooseoft-guest-reader
+wrangler rollback "$hold_version" --name mooseoft-guest-reader \
+  --message "Rollback open.mooseoft.com to inert hold-v1"
+
+python3 -B infra/reader/check_live.py "$hold" \
+  --https-url https://open.mooseoft.com/ \
+  --sha256 "$hold_id"
+```
+
+To restore a verified reader build after investigating, roll back to `$reader_version` and re-run `check_live.py "$reader" --https-url https://open.mooseoft.com/ --sha256 "$reader_id"`. If account trust is in doubt, detach the `open.mooseoft.com` Custom Domain from `mooseoft-guest-reader` first. Purge `https://open.mooseoft.com/` in Cloudflare cache if stale bytes remain after rollback.
+
+A rollback cannot replace code in already-open browser tabs, recover disclosed keys, or recall downloaded files. Close existing tabs and reopen after verification.
+
+## Local rehearsal (offline loopback HTTPS)
+
+The [isolated drill](../../tests/guest/test_deployment.py) rehearses reader → hold → restored reader on loopback HTTPS with no Cloudflare login, using Playwright 1.58.0, OpenSSL with `-addext`, and Wrangler `4.177.0`:
+
+```sh
 for engine in chrome firefox webkit; do
   python3 -B tests/guest/test_deployment.py "$engine" "$reader" "$reader_id" "$hold" "$hold_id"
 done
 ```
 
-The [drill](../../tests/guest/test_deployment.py) uses a temporary copy, disposable profile, local certificate and Wrangler 4.177.0 in dry-run and local modes. It checks the candidate, switches to the hold page, then restores the exact retained candidate at the same loopback HTTPS address. Every step checks the body, MIME type and headers, rejects unexpected cookies or reporting, checks 404 for private files and unknown paths and expects 405 for POST. A fresh browser confirms the hold page has no input. After restoration the server stops **before** the guest file or key is selected. The browser verifies the synthetic company attachment and downloads exactly 65,537 bytes after approval. Repeat the broader [privacy tests](../../docs/guest-reader-checks.md#reproduce) for browser history and application storage.
+Every step checks the body, MIME type, headers, forbidden headers, `404` exclusions, and `POST /` `405`. A fresh browser confirms the hold page has no input. After restoring the reader, the local server stops **before** selecting a synthetic attachment or key, and the browser verifies and downloads the exact 65,537-byte test file offline. Repeat the broader [privacy tests](../../docs/guest-reader-checks.md#reproduce) for browser history and application storage.
 
 ## Permission review for a future release
 
-The local configuration needs no cloud credentials. The following is the proposed permission split for the dedicated reader. Live account membership, tokens, zone settings, hostname ownership and publisher approval remain unverified. Confirm effective access against [Cloudflare’s Workers role table](https://developers.cloudflare.com/workers/authorization/workers/) at release time.
+The local configuration needs no cloud credentials. The following is the proposed permission split for a production GA release. Confirm effective access against [Cloudflare’s Workers role table](https://developers.cloudflare.com/workers/authorization/workers/) before GA sign-off.
 
 | Task | Access to review |
 | --- | --- |
@@ -58,12 +168,4 @@ The local configuration needs no cloud credentials. The following is the propose
 | Create the dedicated Worker | An account administrator with product-level Workers Admin provisions the reviewed Worker once. Verify the name is unused and record its ID. |
 | Publish or restore versions | Scope the authorized publisher to Editor on this Worker only. Keep deployments separate from routing and disable [version URLs](https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/) and [workers.dev](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/). |
 | Connect or remove the reviewed hostname | A separate routing operator needs Editor on this Worker and Workers Routes Write on the affected zone. Check the existing route and require a reviewed migration if the proposed hostname is occupied. |
-| Verify the result | A separate reviewer compares public HTTPS responses to the retained inventory. Record version IDs, reviewers, timestamps and sanitized counts. Keep credentials, traces, camera data and guest inputs out of evidence. |
-
-Before activation resolve #174 and the independent release review. Approve a fixed HTTPS root and update Desktop’s [delivery address](../../apps/desktop/src/guest_delivery.rs), the local-test wording and the guest guide together. Review all resulting hashes again. Confirm certificate, HTTP redirect, no extra routes, no cookies or response injection and network error logging off. Test under the final hostname using synthetic data. A successful local drill cannot establish those live settings.
-
-## Recovery on an approved origin
-
-1. Stop promotion. Identify the affected version, previous approved version and inventory from the independent record. Verify the retained package with `deployment.py` before using it. When trust in the account is in doubt, have the routing operator disable the affected route and investigate first.
-2. Use [Workers rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) on the dedicated reader to restore the previous approved version for all traffic. If there is no approved reader version, switch to a verified hold version or disable the route. Keep the synthetic demo separate.
-3. Recheck routing, permissions, certificate, reporting and cache settings separately. Purge stale intermediary caches as necessary. Compare the page and headers externally to the saved version, check rejects and offline behavior in a fresh profile and record the outcome. A rollback cannot replace code in already-open tabs, recover disclosed keys or recall files. Close old tabs and reopen after verification.
+| Verify the result | A separate reviewer compares public HTTPS responses to the retained inventory using `check_live.py`. Record version IDs, reviewers, timestamps and sanitized counts. Keep credentials, traces, camera data and guest inputs out of evidence. |
