@@ -20,7 +20,7 @@ These single observations used the largest permitted file on macOS 27.0.1, Apple
 
 Selecting, checking and downloading the file raised Chrome's renderers from 310.0 to 434.9 MiB connected and from 322.3 to 431.8 MiB disconnected. The whole browser peaked at 800.6 and 815.9 MiB. The [sampling limits](#verification-and-download-memory) apply. Cancelling returned within timer precision, and a fresh worker then opened the same file.
 
-Edge, retail Firefox and desktop Safari have results at 4 MiB only.
+On 2 January 2027 on Ubuntu 24.04.5 LTS (`x86_64`, 4-vCPU Intel Xeon, 15 GiB RAM) at `4016d27`, Edge 159.0.4402.72, retail Firefox 162.0.2 (via geckodriver 0.37.1) and Chrome 159.0.8154.112 completed the 32 MiB connected and disconnected privacy runs and 32 MiB destination suite ([Linux 32 MiB matrix](guest-reader-checks.md)). Peak Wasm linear memory was 79.8 MiB on all three; 32 MiB check/retry took 1,626 / 878 ms on Edge, 1,530 / 890 ms on Chrome and 1,041–1,096 ms on retail Firefox. Desktop Safari still has results at 4 MiB only.
 
 ## Local client trial
 
@@ -63,9 +63,9 @@ The selected route is a local download on all targets. Phone rows record past ob
 
 | Browser | Download evidence | Still to verify |
 | --- | --- | --- |
-| Desktop Chrome | 159.0.8154.113 delivered both files offline. Naming, races, low storage, interruption and forced paths tested. | Interactive prompts and user cancellation |
-| Desktop Edge | 159.0.4402.72 delivered both files offline. Naming, races, low storage, interruption and forced paths tested. | Interactive prompts and user cancellation |
-| Desktop Firefox | Playwright Firefox 146.0.1 and 162.0.1 delivered both files offline. Retail 162.0.2 delivered both with the server stopped. Naming, races, low storage and interruption tested. | Interactive prompts and user cancellation |
+| Desktop Chrome | 159.0.8154.113 (macOS, 4 & 32 MiB) and 159.0.8154.112 (Linux, 32 MiB) delivered empty and maximum files offline. Naming, races, low storage, interruption and forced paths tested. | Interactive prompts and user cancellation |
+| Desktop Edge | 159.0.4402.72 (macOS 4 MiB; Linux 4 & 32 MiB) delivered empty and maximum files offline. Naming, races, low storage, interruption and forced paths tested. | Interactive prompts and user cancellation |
+| Desktop Firefox | Playwright Firefox 146.0.1 (macOS, 4 & 32 MiB) and 162.0.1 delivered offline. Retail 162.0.2 (macOS 4 MiB; Linux 32 MiB) delivered offline with the server stopped. Naming, races, low storage and interruption tested. | Interactive prompts and user cancellation |
 | Desktop Safari | [Safari 27.0.1 in Private Browsing](#desktop-safari-downloads) delivered both files with the server stopped. Permission cancellation, retry and naming conflicts tested. | Disconnected network, low storage and mid-write interruption |
 | iOS Safari | [Both samples downloaded offline](#iphone-safari-downloads). Safari asked for confirmation and renamed the second file. Both SHA-256 values matched. | Out of test scope |
 | Android Chrome | API review only, untested | Out of test scope |

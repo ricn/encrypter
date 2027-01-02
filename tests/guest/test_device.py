@@ -34,6 +34,36 @@ class DeviceTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 inspect_downloads(path)
 
+    def test_download_volume_refuses_unmounted_or_nonempty_separate_volume(self):
+        from test_destinations import download_volume
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            with patch.object(Path, "is_mount", return_value=False):
+                with self.assertRaises(ValueError), download_volume(path, 32 << 20, path):
+                    self.fail("unexpected unmounted download volume")
+            (path / "existing").write_bytes(b"data")
+            with patch.object(Path, "is_mount", return_value=True):
+                with self.assertRaises(ValueError), download_volume(path, 32 << 20, path):
+                    self.fail("unexpected non-empty download volume")
+
+    def test_firefox_capabilities_block_external_network_and_stay_headless(self):
+        from test_firefox import firefox_capabilities
+
+        with TemporaryDirectory() as folder:
+            caps = firefox_capabilities(Path(folder), binary="/opt/firefox/firefox")
+            self.assertEqual(caps["browserName"], "firefox")
+            self.assertTrue(caps["acceptInsecureCerts"])
+            self.assertEqual(caps["proxy"]["proxyType"], "manual")
+            self.assertEqual(caps["proxy"]["httpProxy"], "127.0.0.1:1")
+            self.assertEqual(caps["proxy"]["sslProxy"], "127.0.0.1:1")
+            self.assertEqual(caps["proxy"]["noProxy"], ["127.0.0.1"])
+            opts = caps["moz:firefoxOptions"]
+            self.assertIn("-headless", opts["args"])
+            self.assertEqual(opts["binary"], "/opt/firefox/firefox")
+            self.assertEqual(opts["prefs"]["browser.download.dir"], folder)
+            self.assertEqual(opts["prefs"]["browser.download.folderList"], 2)
+
     def test_space_probe_refuses_an_ordinary_directory_or_large_filesystem(self):
         from limited_volume import low_space
 
