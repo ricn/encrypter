@@ -400,10 +400,10 @@ fn keyboard_handoff(cx: &mut TestAppContext, large_text: bool) {
         assert!(receipt.path.as_deref() == Some(output.as_path()));
         assert!(public.contains("For our trip.") && public.contains("separately"));
         assert!(public.contains(&guest.reference));
-        assert!(public.contains("http://127.0.0.1:8765/"));
-        assert!(!public.contains("example.invalid"));
+        assert!(public.contains("https://open.mooseoft.com/") && public.contains("Beta"));
+        assert!(!public.contains("http://127.0.0.1:8765/") && !public.contains("example.invalid"));
         assert!(!public.contains("MG1-") && !public.contains("Travel plan"));
-        assert!(!public.contains("attachment.mguest") && !public.contains("open.mooseoft.com"));
+        assert!(!public.contains("attachment.mguest"));
     });
     focused_control(cx, "guest-copy-instructions");
     assert!(
@@ -443,6 +443,7 @@ fn keyboard_handoff(cx: &mut TestAppContext, large_text: bool) {
             .as_ref()
             .unwrap();
         assert!(private.contains(&guest.reference) && private.contains("independently"));
+        assert!(private.contains("https://open.mooseoft.com/") && !private.contains("127.0.0.1"));
         assert!(private.ends_with(guest.key.text().as_str()));
         assert!(!private.contains("For our trip.") && !private.contains("Travel plan"));
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
@@ -492,6 +493,7 @@ fn keyboard_handoff(cx: &mut TestAppContext, large_text: bool) {
             .as_ref()
             .unwrap();
         assert!(caption.contains(&guest.reference) && caption.contains("independently"));
+        assert!(caption.contains("https://open.mooseoft.com/") && !caption.contains("127.0.0.1"));
         assert!(!caption.contains("MG1-") && !caption.contains("Travel plan"));
     });
     #[cfg(any(target_os = "macos", windows))]

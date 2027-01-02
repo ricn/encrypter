@@ -60,6 +60,8 @@ def create(cli, source, out, *, extra=(), cancel=False, collision=False, reveal=
 
     def commit(report):
         assert b"Anyone with" in report and not out.exists() and b"MG1-" not in report
+        assert b"Beta" in report and b"https://open.mooseoft.com/" in report
+        assert b"local testing" not in report
         assert (b"Include me  yes" in report) == ("--no-sender-copy" not in extra)
         assert all(value in report for value in company)
         return b"no" if cancel else b"yes"
@@ -75,7 +77,8 @@ def create(cli, source, out, *, extra=(), cancel=False, collision=False, reveal=
     def show(prompt):
         nonlocal reference
         reference = re.search(rb"Public reference  ([A-Z2-7]{4})  ", prompt)[1]
-        assert b"Public reference" in prompt and b"MG1-" not in prompt and out.is_file()
+        assert b"Public reference" in prompt and b"https://open.mooseoft.com/" in prompt
+        assert b"MG1-" not in prompt and out.is_file()
         return b"yes" if reveal else b"no"
 
     replies = [(COMMIT, commit)]
@@ -99,6 +102,7 @@ def create(cli, source, out, *, extra=(), cancel=False, collision=False, reveal=
     match = re.search(KEY, feedback)
     assert match and len(re.findall(KEY, feedback)) == 1
     assert b"Send the key separately " in feedback and reference in feedback
+    assert b"https://open.mooseoft.com/" in feedback
     if with_reference:
         return match[0], reference
     return match[0].decode("ascii")
@@ -154,6 +158,8 @@ def check(binary, folder):
     guest = cli + ["encrypt", "--guest"]
     preview = subprocess.check_output(guest + [source, "--preview"])
     assert b"Anyone with" in preview and b"Include me  yes" in preview and b"MG1-" not in preview
+    assert b"Beta" in preview and b"https://open.mooseoft.com/" in preview
+    assert b"local testing" not in preview
     for args in ([source, "--out", out], [source, "--preview", "--to", "A"],
                  ["-", "--preview"], [source, "--out", "-"], [folder, "--preview"],
                  [source, source, "--preview"], [source, "--preview", "--out", out]):

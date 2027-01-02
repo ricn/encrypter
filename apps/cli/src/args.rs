@@ -110,7 +110,7 @@ pub enum Command {
 
 #[derive(Args)]
 pub struct Encrypt {
-    /// Make a local-test guest attachment. Send the key over a separate trusted channel.
+    /// Make a beta guest attachment for https://open.mooseoft.com/. Send the key over a separate trusted channel.
     #[cfg(feature = "guest-candidate")]
     #[arg(long, conflicts_with = "to")]
     pub guest: bool,
