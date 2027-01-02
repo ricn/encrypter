@@ -1,8 +1,8 @@
 # Guest sharing release decision
 
-30 December 2026 · [Release review #189](https://github.com/ricn/encrypter/issues/189) · [Parent #169](https://github.com/ricn/encrypter/issues/169)
+30 December 2026 (updated 2 January 2027 for closed beta) · [Release review #189](https://github.com/ricn/encrypter/issues/189) · [Parent #169](https://github.com/ricn/encrypter/issues/169)
 
-**Hold guest sharing.** Keep it out of release builds and keep the reader off the public site. The opt-in clients and local reader are ready for supervised testing with disposable identities and synthetic files. There is no supported public reader address or production browser list.
+**Hold GA guest sharing.** Keep it out of release builds. The opt-in clients (`--features guest-candidate`) and static beta reader are prepared for a pre-freeze closed beta at `https://open.mooseoft.com/` while independent review (#174) and human usability trials remain open. There is no GA release approval or general-availability browser list.
 
 The [release builder](../tests/release_candidate.py) rejects either client if Cargo reports `guest-candidate` in a compiled workspace package, including cached dependencies. Keep this check until an approved decision replaces this one. This guard covers the release workflow. Anyone building from source can still opt in.
 
@@ -18,7 +18,7 @@ The [release builder](../tests/release_candidate.py) rejects either client if Ca
 | Scope | Evidence and limits |
 | --- | --- |
 | Native clients | macOS 27.0.1 (26A434), Apple M4, 16 GiB. Rust 1.101.0, release profile. CLI with a controlling terminal and Desktop with GPUI test dialogs, disposable vaults and simulated managed policies. Native saves require a new destination. |
-| Local reader | On the machine running the [test server](../infra/reader/README.md#run-the-local-reader), open [http://127.0.0.1:8765/](http://127.0.0.1:8765/). This address refers to the current device. The [public sample](../infra/open/README.md) only generates synthetic downloads. Never direct a recipient there with a file or key. |
+| Beta and local reader | Closed beta reader origin is `https://open.mooseoft.com/` (pre-freeze format, independent security review pending). For local loopback testing, the [test server](../infra/reader/README.md#run-the-local-reader) serves the same self-contained page on `http://127.0.0.1:8765/`. Before cutover, confirm the live origin serves the exact staged bytes and headers rather than the [synthetic sample](../infra/open/README.md). |
 | Input | One regular file [up to 32 MiB](guest-feasibility.md#file-size-limit). The reader rejects attachments over 33 MiB before verification. [Format limits](formats/guest-v1.md#dispatch-and-limits) and [input exclusions](formats/guest-inputs-v1.md) still apply. Manual entry and paste accept grouped or compact keys. The optional camera path accepts only the full grouped form. |
 | Verification worker | The [build](../infra/reader/build.py) starts with 8 MiB of Wasm memory and caps it at 128 MiB. The [page](../infra/reader/reader.js) allows two minutes for a check and schedules revocation of a dispatched download URL after 60 seconds. Browser memory and download history may outlive the tab. |
 | Camera | A [separate decoder](../infra/reader/decoder.py) has 24 MiB of fixed Wasm memory and no access to the attachment. The scanner allows 30 seconds including permission, 200 ms per frame and one live video track. [Virtual camera results and remaining device checks](guest-reader-checks.md#camera-follow-up). |
@@ -28,35 +28,41 @@ The [release builder](../tests/release_candidate.py) rejects either client if Ca
 
 ### Build identity and delivery
 
-**These builds predate the [32 MiB limit](guest-feasibility.md#file-size-limit).** Record a new inventory for the final build. They used the working tree recorded in `503a902a0b22e1f10d376f30f216de76fd3614ba` before integration with main. The deployment provenance records the original base `a298a981825e6496631bb58ae700221977776f33`. To reproduce that provenance, apply the patch below on that base without committing it. Record new inventories for any other checkout. The table identifies the retained test builds after the Desktop delivery and deployment rehearsal. It makes no claim that an archived release or a deployed page exists.
+**32 MiB closed-beta build (2 January 2027).** Built cleanly on Linux (`rustc 1.101.0 (4fe83d837 2026-12-22)`, Emscripten `7.0.5`, CMake `3.28.3`, Python `3.12.3`) at commit `9d7304eeefc4a720c684035fee4c35131a7427f9`. The table below replaces the superseded pre-32 MiB inventory (`503a902a0b22e1f10d376f30f216de76fd3614ba`) and identifies the staged beta reader and inert hold packages verified in the loopback Wrangler drill. Re-stage and record new `SHA256SUMS` digests whenever `base_commit` or any non-Markdown source input changes; `index.html`, `headers.txt`, `site/_headers`, `guest_candidate.wasm`, and `source_sha256` remain identical across Markdown-only commits.
 
-| Input or output | SHA-256 |
+| Input or output | Value / SHA-256 |
 | --- | --- |
-| Code and test patch specified below | `8568fac2bf24c91fdba53e270b8c9aeefe0d970abefc3e9047f5852c5fae4c42` |
-| Workspace Cargo.lock | `baae4f939df8a322463479c6d9a1d90d21107612107fdc15c2d0c3b95b90bba9` |
-| Fuzz Cargo.lock | `2398c9ae21fe2d27ffefb1cc0ce03dbed4838cf994abe87b011865611f007f0c` |
-| Local opt-in CLI | `a14e2155a4c32cae3ccea9451e1c81013ae299f915457fc84b792bb6d7b54a35` |
-| Local opt-in Desktop | `9c3addc833cde16c35324858e0b58189c70080098ca3aa9f0a6df47285b531b1` |
-| Self-contained index.html, 2,868,660 bytes | `29f1530571f287fc7bf69072d43d672e88489b2ece73fd992b7a6e0eec39d638` |
-| headers.txt | `0b4a43dac6e1b327b9dd6e896dc943219fee6477c1f267e827818ff2af3967b3` |
-| Staged reader SHA256SUMS | `e3801a42d39d699b70c03f4cf8ccfe218a3f736735bd8d305c6a8b68c2584717` |
-| Staged hold SHA256SUMS | `0aa8c7a29c2f6ec0e8207bd213b500ad5d7e3ab7e79121690483a7cff85d1d11` |
-| ZXing-C++ 3.2.3 source archive | `4d46b95dd4e9da3fe9496b102b3ed9f2369f03c64a02d50f6105fe26d1cb390e` |
-| Verification Wasm before encoding | `0efe19fe412216157615d5f25a95aac387b1a8eafc7b582e11190778c43968fc` |
+| Staged build commit (`base_commit`) | `9d7304eeefc4a720c684035fee4c35131a7427f9` |
+| Reader `source_sha256` | `022d6eb9a0d1f8abb48e22a7a925cd45c99c11eba896886d07248d980b0a973d` |
+| Hold `source_sha256` | `110a7b5998353546e606c0d46dc122c68a76939d789c2c49f13128923c7fdd22` |
+| Workspace Cargo.lock | `1da58a8a911e08bd40a4cb2467280649f5489c291be7e9f360237d58f1d8317f` |
+| Fuzz Cargo.lock | `4a815b845e1e04baad15cb905c95cdab07483b4e31da3e8d00190a39b49941cd` |
+| `X-Mooseoft-Reader` revision | `guest-v1-b33eeeb9824285c7debf75129779914e861f69fbb5077c6fd526bce1c1ccb365` |
+| Self-contained `index.html`, 2,868,839 bytes | `df98db345abe04bb58b268c0dfb32312092ed73211919f87a9195275d71bfb33` |
+| `headers.txt`, 701 bytes | `a8dda34ba3a948a118167d4ae9e950a8e9b043b43bf75d18c73d75729fb84e96` |
+| Staged `site/_headers`, 722 bytes | `0f976e4747f45ac43bbb07313a0609d93219f9dd14f32d4b4f6dc4b93603960d` |
+| Staged reader `SHA256SUMS` (at `9d7304e…`) | `320b28523ca8caf2a509a341385aee482909e562ba4f26972159f407cabb1a08` |
+| Staged hold `SHA256SUMS` (at `9d7304e…`) | `830020127642cfae1f62b7ab11bb1a97d13a6abcff9c79df966ea563784c6da5` |
+| ZXing-C++ 3.2.3 source archive (`ec4fed3…`) | `4d46b95dd4e9da3fe9496b102b3ed9f2369f03c64a02d50f6105fe26d1cb390e` |
+| Verification Wasm before encoding (`guest_candidate.wasm`) | `95d08d2ba23853377f43b5dfa85b459695d8ac499fddb6b7f4fad7b3d99c18c5` |
 
-For comparison the Git tree after applying only this patch to the base is `b00167d192044c77aac6497177801c59ef92640f`. Markdown is outside this identifier. The [protocol and vector hashes](formats/interop-guest-v1.md#provenance) identify the frozen test inputs separately.
+The [protocol and vector hashes](formats/interop-guest-v1.md#provenance) identify the frozen test inputs separately.
 
 ```sh
-git diff --binary a298a981825e6496631bb58ae700221977776f33 503a902a0b22e1f10d376f30f216de76fd3614ba -- \
-  .github Cargo.lock Cargo.toml apps compat crates infra/reader tests testdata \
-  fuzz supply-chain rust-toolchain.toml ':(exclude)*.md' | shasum -a 256
-shasum -a 256 target/guest-test/mooseoft target/guest-test/mooseoft-desktop \
-  target/guest-reader/index.html target/guest-reader/headers.txt
+python3 -B infra/reader/build.py
+python3 -B infra/reader/build.py --check
+READER_SUM=$(python3 -B infra/reader/build.py --stage target/guest-deployment/reader)
+HOLD_SUM=$(python3 -B infra/reader/build.py --stage target/guest-deployment/hold --hold)
+python3 -B infra/reader/deployment.py target/guest-deployment/reader "$READER_SUM"
+python3 -B infra/reader/deployment.py target/guest-deployment/hold "$HOLD_SUM"
+sha256sum Cargo.lock fuzz/Cargo.lock target/guest-reader/index.html target/guest-reader/headers.txt \
+  target/guest-deployment/reader/site/_headers \
+  target/wasm32-unknown-emscripten/release/examples/guest_candidate.wasm
 ```
 
-[Rebuild and compare](../infra/reader/README.md#run-the-local-reader) using Emscripten 7.0.5. A fresh rebuild matched the reader bytes. The local server returned the expected page and headers and refused to start when either file differed from its inventory. A distributor could change all three. Same-origin checks cannot authenticate the deployment. The privacy tests used disposable loopback HTTPS with a test certificate.
+[Rebuild and compare](../infra/reader/README.md#run-the-local-reader) using Emscripten 7.0.5. A fresh `--check` rebuild matched both the preview reader and the staged reader/hold inventories byte-for-byte. The local server returned the expected page and headers and refused to start when either file differed from its inventory. A distributor could change all three. Same-origin checks cannot authenticate the deployment. The privacy tests used disposable loopback HTTPS with a test certificate.
 
-**Isolated recovery.** A second checkout of the base with the exact code patch applied produced byte-identical [reader and hold packages](../infra/reader/DEPLOYMENT.md). Wrangler 4.177.0 ran locally with a disposable HTTPS certificate. Chrome 159, Playwright Firefox 146 and WebKit 26 each exercised reader → hold → restored reader on the same address. After the server stopped, the restored reader verified the 65,537-byte company case and downloaded exactly the expected bytes after approval. No public route, credentials or cloud permissions were used. Close previous tabs after a change. Restoration cannot recall a pair or remove a download.
+**Isolated recovery.** Wrangler `4.177.0` ran locally with a disposable HTTPS certificate against the staged 32 MiB beta reader (`320b2852…`) and hold (`83002012…`) packages. Chrome `159.0.8154.112`, Playwright Firefox `146.0.1` and WebKit `26.0` each exercised reader → hold → restored reader on the same address. After the server stopped, the restored reader verified the 65,537-byte company case and downloaded exactly the expected bytes after approval with zero processing requests. No public route, credentials or cloud permissions were used. Close previous tabs after a change. Restoration cannot recall a pair or remove a download.
 
 Before public deployment record the approved commit, build tools, artifact digests, permitted publishers, independent approval and the last known good asset set. Compare the served bytes and headers from outside the deployment. Rehearse restoring the previous reviewed page and headers together, clearing intermediary caches and testing in a fresh profile. If no approved version exists, disable the route. An already open tab can retain the old code.
 
@@ -81,7 +87,7 @@ The numbers follow [#169](https://github.com/ricn/encrypter/issues/169) in order
 | 11 | Local | [Native exchange](formats/interop-guest-v1.md#what-the-checks-prove) covers both clients, daily and paper recovery, refusal and disabled guest rewrap. |
 | 12 | Local | [Desktop tests](../apps/desktop/src/tests/guest_exchange.rs) and [Share controls](../apps/desktop/src/file_view.rs) exercise choosing Guest, review and draft retention. Verify native dialogs manually. |
 | 13 | Partial | [Separate receipt actions](../apps/desktop/src/views.rs) expose the committed path, reference, masked key and deliberate text or QR reveal. The GPUI test clipboard image opens the matching attachment. Confirm Finder selection and native paste. |
-| 14 | Partial | The [editable instructions, private key message and QR caption](../apps/desktop/src/guest_delivery.rs) use a common reference and fixed local test address. The private message asks for an independent address check. Recheck both channels with the approved HTTPS address. |
+| 14 | Partial | The [editable instructions, private key message and QR caption](../apps/desktop/src/guest_delivery.rs) use a common reference and the closed-beta reader address `https://open.mooseoft.com/`. The private message asks for an independent address check. Recheck both channels after live cutover. |
 | 15 | Local | [Desktop handoff](guides/desktop.md#try-a-guest-attachment-locally) covers redisplay, confirmation, clipboard risks and fresh pairs after loss. There is no revocation. |
 | 16 | Local | [CLI terminal checks](../tests/guest/test_share.py) cover explicit mode, conflicting flags, stream refusal, missing terminal and deliberate reveal only after publication. |
 | 17 | Partial | [Static page and policy](../infra/reader/README.md#delivery-and-rollback) cover local offline startup and restrictive headers. No production origin. |
@@ -98,6 +104,8 @@ The numbers follow [#169](https://github.com/ricn/encrypter/issues/169) in order
 | 28 | Partial | [Verification](#verification) and updated guides below. Independent review, final platform results and release sign-off remain outstanding. |
 
 ## Verification
+
+**Closed beta preparation on 2 January 2027.** Updated the static reader (`infra/reader/index.html`, `infra/reader/reader.js`) and both opt-in senders (`apps/desktop`, `apps/cli`) to `https://open.mooseoft.com/` with `Beta` pre-freeze labeling and a clearer multi-line paste hint (`Paste only the single line starting with MG1- (not the full message).`) while keeping bare-root `/` enforcement and the `tests/release_candidate.py` GA guard intact. On Linux (Rust 1.101.0, Emscripten 7.0.5, Wrangler 4.177.0), formatting, Clippy with warnings denied, locked release builds and workspace tests passed in both default (189 passed, 5 ignored) and `--features guest-candidate` (220 passed, 8 ignored) configurations; `infra/reader/test_build.py` (3/3) and `tests/test_release_candidate.py` (29/29) passed; `tests/guest/exchange.sh chrome` passed all GPUI, CLI, independent-vector, accessibility, 49-trial exchange, and 32 MiB Wasm runs (79.8 MiB peak); `tests/guest/test_privacy.py` passed connected and offline checks including multi-line paste rejection on Chrome and Firefox; and `tests/guest/test_deployment.py` passed the loopback Wrangler cutover/hold/restore drill on Chrome 159.0.8154.112, Playwright Firefox 146.0.1 and WebKit 26.0.
 
 **Size limit follow-up on 1 January 2027.** With the [32 MiB limit](guest-feasibility.md#file-size-limit), formatting, Clippy with warnings denied, locked release builds and tests passed on macOS in both configurations. The default run passed 179 tests with 3 ignored. The guest run passed 210 with 6 ignored. The small-volume and terminal checks passed for both clients. Chrome, Playwright Firefox and WebKit each passed 49 exchange trials with 29 approved downloads. Fuzzing, line coverage, Linux and Windows were not rerun locally.
 
