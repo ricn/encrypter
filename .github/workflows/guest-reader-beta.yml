@@ -1,0 +1,270 @@
+name: Guest reader beta deploy
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'infra/reader/**'
+      - '!infra/reader/*.md'
+      - 'apps/desktop/assets/moose-mark.svg'
+      - 'crates/mooseoft-app/**'
+      - 'crates/mooseoft-file/**'
+      - 'crates/mooseoft-identity/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
+      - '.github/workflows/guest-reader-beta.yml'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Bundle to deploy to mooseoft-guest-reader'
+        type: choice
+        required: true
+        default: 'reader'
+        options:
+          - 'reader'
+          - 'hold'
+      verify_live:
+        description: 'Run check_live.py against https://open.mooseoft.com/ once it serves mooseoft-guest-reader'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guest-reader-beta-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy mooseoft-guest-reader (closed beta)
+    if: github.repository == 'ricn/encrypter' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: guest-reader-beta
+    permissions:
+      contents: read
+    steps:
+      - name: Check deployment secrets and inputs
+        id: config
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TARGET: ${{ inputs.target }}
+          INPUT_VERIFY_LIVE: ${{ inputs.verify_live }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          target="reader"
+          verify_live="true"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            case "$INPUT_TARGET" in
+              reader|hold) target="$INPUT_TARGET" ;;
+              *) echo "Unsupported target input" >&2; exit 1 ;;
+            esac
+            if [[ "$INPUT_VERIFY_LIVE" == "false" ]]; then
+              verify_live="false"
+            fi
+          fi
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          echo "verify_live=$verify_live" >> "$GITHUB_OUTPUT"
+
+          if [[ -z "${CLOUDFLARE_API_TOKEN}" || -z "${CLOUDFLARE_ACCOUNT_ID}" ]]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Guest reader beta deploy skipped::Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the guest-reader-beta GitHub Environment to enable beta deployments."
+            {
+              echo "### Guest reader beta deploy skipped"
+              echo ""
+              echo "Secrets \`CLOUDFLARE_API_TOKEN\` and/or \`CLOUDFLARE_ACCOUNT_ID\` are not configured in the \`guest-reader-beta\` environment yet."
+              echo "Follow the one-time setup in \`infra/reader/DEPLOYMENT.md\` to enable closed-beta deployments."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout main
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run offline reader and deployment helper tests
+        if: steps.config.outputs.configured == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B infra/reader/test_build.py
+          python3 -B infra/reader/test_check_live.py
+          python3 -B infra/reader/test_ci_deploy.py
+
+      - name: Install pinned Wrangler 4.177.0
+        if: steps.config.outputs.configured == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/reader-tools"
+          mkdir -p "$tools"
+          cp infra/reader/tools/package.json infra/reader/tools/package-lock.json "$tools/"
+          npm ci --prefix "$tools" --ignore-scripts --no-audit --no-fund
+          export PATH="$tools/node_modules/.bin:$PATH"
+          version="$(WRANGLER_SEND_METRICS=false WRANGLER_HIDE_BANNER=true WRANGLER_CHECK_FOR_UPDATE=false wrangler --version)"
+          if [[ "$version" != "4.177.0" ]]; then
+            echo "Expected wrangler 4.177.0, got $version" >&2
+            exit 1
+          fi
+          echo "$tools/node_modules/.bin" >> "$GITHUB_PATH"
+
+      - name: Install pinned Emscripten 7.0.5, ZXing-C++ 3.2.3, and Rust Wasm target
+        if: steps.config.outputs.configured == 'true' && steps.config.outputs.target == 'reader'
+        shell: bash
+        run: |
+          set -euo pipefail
+          emsdk_rev="5ae2b4675db7bf3f066f9b2c74f6e45837e2c0dd"
+          emsdk_sha="42c2dc85cde8c0ad47da168611365a880d9a8911f6d0a7b64fd9356fec1460a8"
+          curl --fail --silent --show-error --location --retry 3 --max-filesize 5242880 \
+            "https://codeload.github.com/emscripten-core/emsdk/tar.gz/$emsdk_rev" \
+            -o "$RUNNER_TEMP/emsdk.tar.gz"
+          printf '%s  %s\n' "$emsdk_sha" "$RUNNER_TEMP/emsdk.tar.gz" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/emsdk"
+          tar -xzf "$RUNNER_TEMP/emsdk.tar.gz" -C "$RUNNER_TEMP/emsdk" --strip-components=1
+          "$RUNNER_TEMP/emsdk/emsdk" install 7.0.5
+          "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.5
+
+          zxing_rev="ec4fed3acc534e1c53b83f2c172dfc5d2b07fb82"
+          zxing_sha="4d46b95dd4e9da3fe9496b102b3ed9f2369f03c64a02d50f6105fe26d1cb390e"
+          mkdir -p target
+          curl --fail --silent --show-error --location --retry 3 --max-filesize 2097152 \
+            "https://codeload.github.com/zxing-cpp/zxing-cpp/tar.gz/$zxing_rev" \
+            -o "target/zxing-cpp-$zxing_rev.tar.gz"
+          printf '%s  %s\n' "$zxing_sha" "target/zxing-cpp-$zxing_rev.tar.gz" | sha256sum --check --strict
+
+          rustup target add wasm32-unknown-emscripten
+
+      - name: Stage and verify static bundles
+        id: stage
+        if: steps.config.outputs.configured == 'true'
+        env:
+          TARGET: ${{ steps.config.outputs.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          hold_dir="$RUNNER_TEMP/staged/hold"
+          hold_id="$(python3 -B infra/reader/build.py --stage "$hold_dir" --hold)"
+          python3 -B infra/reader/build.py --stage "$hold_dir" --hold --check
+          python3 -B infra/reader/deployment.py "$hold_dir" "$hold_id"
+          echo "hold_dir=$hold_dir" >> "$GITHUB_OUTPUT"
+          echo "hold_id=$hold_id" >> "$GITHUB_OUTPUT"
+
+          if [[ "$TARGET" == "reader" ]]; then
+            reader_dir="$RUNNER_TEMP/staged/reader"
+            reader_id="$(
+              # Keep emsdk's bundled Node scoped to the Wasm build subshell.
+              # shellcheck disable=SC1091
+              source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
+              python3 -B infra/reader/build.py --stage "$reader_dir"
+            )"
+            (
+              # shellcheck disable=SC1091
+              source "$RUNNER_TEMP/emsdk/emsdk_env.sh" >/dev/null
+              python3 -B infra/reader/build.py --stage "$reader_dir" --check
+            )
+            python3 -B infra/reader/deployment.py "$reader_dir" "$reader_id"
+            echo "reader_dir=$reader_dir" >> "$GITHUB_OUTPUT"
+            echo "reader_id=$reader_id" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy to Worker mooseoft-guest-reader
+        id: deploy
+        if: steps.config.outputs.configured == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TARGET: ${{ steps.config.outputs.target }}
+          HOLD_DIR: ${{ steps.stage.outputs.hold_dir }}
+          HOLD_ID: ${{ steps.stage.outputs.hold_id }}
+          READER_DIR: ${{ steps.stage.outputs.reader_dir }}
+          READER_ID: ${{ steps.stage.outputs.reader_id }}
+          WRANGLER_SEND_METRICS: 'false'
+          WRANGLER_HIDE_BANNER: 'true'
+          WRANGLER_CHECK_FOR_UPDATE: 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/wrangler-config"
+          export WRANGLER_LOG_PATH="$RUNNER_TEMP/wrangler-logs"
+          mkdir -p "$XDG_CONFIG_HOME" "$WRANGLER_LOG_PATH"
+          short_sha="$(git rev-parse --short HEAD)"
+          full_sha="$(git rev-parse HEAD)"
+
+          deploy_bundle() {
+            local src="$1"
+            local digest="$2"
+            local name="$3"
+            local message="$4"
+            local work="$RUNNER_TEMP/upload-$name"
+            rm -rf "$work"
+            cp -R "$src" "$work"
+            python3 -B infra/reader/deployment.py "$work" "$digest"
+            wrangler deploy --cwd "$work" --no-autoconfig --config wrangler.json --message "$message"
+            wrangler deployments list --cwd "$work" --config wrangler.json
+          }
+
+          bootstrapped_hold="false"
+          if [[ "$TARGET" == "hold" ]]; then
+            deploy_bundle "$HOLD_DIR" "$HOLD_ID" "hold" "Guest hold v1 - $short_sha"
+          else
+            needs_hold="$(python3 -B infra/reader/ci_deploy.py needs-hold-bootstrap)"
+            if [[ "$needs_hold" == "true" ]]; then
+              echo "First deployment to mooseoft-guest-reader: deploying --hold fallback first so wrangler rollback has an inert target."
+              deploy_bundle "$HOLD_DIR" "$HOLD_ID" "hold" "Guest hold v1 (bootstrap) - $short_sha"
+              bootstrapped_hold="true"
+            fi
+            deploy_bundle "$READER_DIR" "$READER_ID" "reader" "Guest beta reader - $short_sha"
+          fi
+
+          {
+            echo "### Deployed \`mooseoft-guest-reader\` (closed beta)"
+            echo ""
+            echo "- Commit: \`$full_sha\`"
+            echo "- Target: \`$TARGET\`"
+            echo "- Hold inventory SHA-256: \`$HOLD_ID\`"
+            if [[ "$TARGET" == "reader" ]]; then
+              echo "- Reader inventory SHA-256: \`$READER_ID\`"
+              echo "- Bootstrapped initial \`--hold\` fallback: \`$bootstrapped_hold\`"
+            fi
+            echo "- Custom Domain routing: untouched by CI (\`wrangler.json\` stays unrouted)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify https://open.mooseoft.com/ when serving mooseoft-guest-reader
+        if: steps.config.outputs.configured == 'true' && steps.config.outputs.verify_live == 'true'
+        env:
+          TARGET: ${{ steps.config.outputs.target }}
+          HOLD_DIR: ${{ steps.stage.outputs.hold_dir }}
+          HOLD_ID: ${{ steps.stage.outputs.hold_id }}
+          READER_DIR: ${{ steps.stage.outputs.reader_dir }}
+          READER_ID: ${{ steps.stage.outputs.reader_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$TARGET" == "hold" ]]; then
+            bundle="$HOLD_DIR"
+            digest="$HOLD_ID"
+          else
+            bundle="$READER_DIR"
+            digest="$READER_ID"
+          fi
+          output="$(python3 -B infra/reader/ci_deploy.py verify-live "$bundle" \
+            --https-url https://open.mooseoft.com/ \
+            --sha256 "$digest" \
+            --retries 6 \
+            --retry-delay 5)"
+          echo "$output"
+          {
+            echo ""
+            echo "### Live origin check"
+            echo ""
+            echo "\`$output\`"
+          } >> "$GITHUB_STEP_SUMMARY"
